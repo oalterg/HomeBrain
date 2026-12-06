@@ -267,7 +267,9 @@ default Vault bootstrap.
       changes nothing).
 - [ ] From Telegram, "pair a new Zigbee device": the agent opens joining,
       you reset the device, the agent names the new device and asks for its
-      name and room, and HA shows both.
+      name and room, and HA shows both. Say "now" only after the window has
+      closed: the device still joins (`zigbee_join.reopen` in the HA audit
+      log), and its entity ids follow the name you give.
 - [ ] Moving a device to another integration keeps its entity ids
       (`ha.device_update entity_ids`), so its automations still match.
 
