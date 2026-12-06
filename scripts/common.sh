@@ -1859,7 +1859,7 @@ nextcloud_step_through() {
         tag=$(jq -r --arg m "$m" '.nextcloud.step_through[$m] // empty' "$INSTALL_DIR/config/versions.json")
         [[ -n "$tag" ]] || die "Nextcloud data is at ${have} and cannot reach ${want}: versions.json has no ${m} image to step through."
         log_info "Nextcloud data is at ${have}, the image at ${want}: upgrading through nextcloud:${tag}..."
-        docker run --rm --network "$net" -v "${vol}:/var/www/html" -v "${data}:/var/www/html/data" \
+        docker run --rm --quiet --network "$net" -v "${vol}:/var/www/html" -v "${data}:/var/www/html/data" \
             --entrypoint sh "nextcloud:${tag}" -c '
                 set -e
                 rsync -rlDog --chown www-data:www-data --delete --exclude-from=/upgrade.exclude /usr/src/nextcloud/ /var/www/html/

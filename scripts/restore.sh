@@ -504,7 +504,8 @@ if [ "$HAS_NC_DB" = true ]; then
         
         # We need the container running to run 'occ'
         docker compose --env-file "$ENV_FILE" $(get_compose_args) up -d nextcloud
-        wait_for_healthy "nextcloud" 120 || log_warn "NC failed to start for password sync."
+        # Starting it may upgrade the restored data to this image (minutes on a Pi).
+        wait_for_healthy "nextcloud" 600 || log_warn "NC failed to start for password sync."
 
         NC_CID=$(get_nc_cid)
         if [[ -n "$NC_CID" ]]; then

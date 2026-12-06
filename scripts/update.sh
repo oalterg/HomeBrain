@@ -553,7 +553,9 @@ docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} up -d --re
 
 # Teach Nextcloud the HTTPS names. A box that still has overwriteprotocol=http
 # and http://homebrain.local:8080 would fight the new Caddy routes.
-wait_for_healthy "nextcloud" 180 || die "Nextcloud is not ready for proxy migration."
+# A Nextcloud major upgrade runs before the container reports healthy: over
+# three minutes on a Pi 4. The wait ends as soon as it is healthy.
+wait_for_healthy "nextcloud" 600 || die "Nextcloud is not ready for proxy migration."
 configure_nc_ha_proxy_settings || die "Failed to apply LAN HTTPS proxy settings."
 
 # 6c. Nextcloud schema reconcile — a docker image bump lands new code in the
