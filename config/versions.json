@@ -67,8 +67,8 @@
     "git_ref": "v1.8.4"
   },
   "openclaw": {
-    "version": "2026.10.33",
-    "searxng_plugin": "2026.10.33"
+    "version": "2026.10.35",
+    "searxng_plugin": "2026.10.35"
   },
   "vaultwarden": {
     "tag": "1.37.5"
@@ -80,7 +80,7 @@
     "version": "1.76.0"
   },
   "tailscale": {
-    "version": "1.104.7"
+    "version": "1.106.4"
   },
   "camofox": {
     "browser": {

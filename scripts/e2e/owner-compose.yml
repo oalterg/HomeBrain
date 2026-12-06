@@ -1,7 +1,7 @@
 name: homebrain-owner-e2e
 services:
   db:
-    image: mariadb:11.4.13
+    image: mariadb:11.4.14
     environment:
       MYSQL_ROOT_PASSWORD: ${E2E_PASSWORD:?}
       MYSQL_DATABASE: nextcloud
