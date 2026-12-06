@@ -2013,10 +2013,16 @@ patch_openclaw_config() {
         "${SCRIPT_DIR}/../src" "$(dirname "$config_file")" 2>/dev/null) || true
     [[ -n "$elevated_telegram" ]] || elevated_telegram='[]'
 
+    # Chat timestamps and the prompt's date are in this zone. Without it the
+    # agent sees the box's UTC and answers "09:20 UTC" when the owner means
+    # 10:20. HA's zone is the owner's, and the one HA automations run in.
+    local user_tz
+    user_tz=$(ha_time_zone)
+
     jq --arg id "$model_id" --argjson ctx "${ctx_size:-131072}" --argjson origins "$origins" \
         --argjson max_tokens "$max_tokens" --arg think "$think_level" --arg vision "$vision" \
         --argjson transcript_bytes "$transcript_bytes" --argjson elevated_telegram "$elevated_telegram" \
-        "${jq_extra_args[@]}" '
+        --arg user_tz "$user_tz" "${jq_extra_args[@]}" '
         # OpenClaw 2026.5+ schema makes both required and refuses to start
         # without them ("missing baseUrl" / "missing gateway.mode" → exit 78).
         # Existing configs migrated from older releases lacked these keys, so
@@ -2134,6 +2140,7 @@ patch_openclaw_config() {
         # one permitted.
         del(.agents.defaults.models) |
         .agents.defaults.modelPolicy.allow = [("llamacpp/" + $id)] |
+        (if $user_tz == "" then . else .agents.defaults.userTimezone = $user_tz end) |
         # The OpenClaw schema default is 30m. HomeBrain wakes the local GPU
         # agent once an hour.
         .agents.defaults.heartbeat.every = "1h" |

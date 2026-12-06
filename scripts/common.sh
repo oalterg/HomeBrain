@@ -1548,6 +1548,17 @@ print(next((c['data']['username'] for c in d['credentials']
             and c['user_id'] in owners), ''))" 2>/dev/null | tr -d '\r\n'
 }
 
+# The owner's time zone, as set in Home Assistant (Settings > System >
+# General), or "" when HA is not running. The box itself runs on UTC.
+ha_time_zone() {
+    local cid
+    cid=$(get_ha_cid)
+    [[ -n "$cid" ]] || return 0
+    docker exec "$cid" python3 -c "
+import json
+print(json.load(open('/config/.storage/core.config'))['data'].get('time_zone') or '')" 2>/dev/null | tr -d '\r\n'
+}
+
 ha_login_works() {
     local pw="$1" user="$2" flow_id payload
     [[ -n "$user" ]] || return 1
