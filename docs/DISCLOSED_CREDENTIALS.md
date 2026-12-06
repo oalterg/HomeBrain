@@ -1,6 +1,6 @@
 # Disclosed credentials — what to rotate, in what order
 
-**Status:** open. Nothing here has been rotated. Written 2026-08-02 at the owner's request;
+**Status:** open. Nothing here has been rotated; #4 and #5 were retired on 2026-12-06. Written 2026-08-02 at the owner's request;
 no production box was touched to produce it.
 
 The gitignored `misc` file at the repo root holds live credentials for the production boxes.
@@ -28,7 +28,7 @@ you can decide the order to burn them in.
 | 1 | **Recovery phrase** (6 words, production box) | Resets the master password *without knowing it* | Complete takeover of the box: dashboard, Nextcloud, Home Assistant, Vault. Highest blast radius on this list. |
 | 2 | **Master password** (production, and the AMD64 test server) | Dashboard, Nextcloud, Home Assistant, Vault | Same as above, minus the need to reset anything. |
 | 3 | **Home Assistant long-lived token** (berlin, valid into 2036) | Full HA REST/WebSocket API | Every device HA controls — locks, cameras, alarms — plus anything HA is configured to shell out to. Does not expire on its own. |
-| 4 | **Registrar secret** (+ URL) | `Authorization: Bearer` on the Cloudflare Worker in `registrar/worker.js` | Creates Zitadel accounts in your org at will. Account-creation abuse against the identity provider, billed to you. |
+| 4 | **Registrar secret** (+ URL) | `Authorization: Bearer` on the registrar Cloudflare Worker | Creates Zitadel accounts in your org at will. Account-creation abuse against the identity provider, billed to you. HomeBrain no longer calls the registrar, so no box needs this secret; the deployed Worker is what keeps it useful. |
 | 5 | **Pangolin `NEWT_ID` / `NEWT_SECRET`** (in the provisioning command lines) | Connects a tunnel client as *your site* | Impersonating the box at the tunnel edge — traffic for your domain can be answered by someone else's machine. HomeBrain no longer runs a tunnel, so no box needs this pair; the site in the Pangolin control plane is what keeps it useful. |
 | 6 | **SSH logins** for the production and test boxes | Shell on the box, and the boxes' SSH passwords are weak (`admin`) | Root, via the `docker` group. See the trust-boundary note in `AGENTS.md`. |
 | 7 | **Factory password** (`42`, in the provisioning command lines) | The box before setup completes, and during the handover window | Low on a long-provisioned box; high on a freshly reset one. |
@@ -48,9 +48,8 @@ Dependencies first, so nothing you rotate gets rolled back by a step that follow
    the master-password rotation touches. It must be revoked in Home Assistant itself.
 4. **SSH (#6).** Independent, and the cheapest to do.
 5. **Registrar secret (#4) and Pangolin credentials (#5).** Both live outside the box — a
-   Cloudflare Worker env var and the Pangolin control plane. The registrar secret will break a box
-   that still holds the old value until it is updated; the Pangolin pair is no longer used by any
-   box, so retire it rather than rotate it.
+   Cloudflare Worker env var and the Pangolin control plane. No box uses either any more, so
+   retire them rather than rotate them.
 6. **Factory password (#7)** only matters at the next reset or reprovision. Use a new one then.
 
 ---
@@ -86,20 +85,26 @@ token, so the agent keeps working.
 returns `200`. A revoked HA token fails immediately — there is no cache to wait out.
 
 ### 4. Registrar secret
-Set a new `REGISTRAR_SECRET` on the Cloudflare Worker (dashboard or `wrangler secret put`). Then
-put the same value in `/opt/homebrain/factory_config` on each box that signs users up, as
-`REGISTRAR_SECRET`. Boxes holding the old secret get `401 Unauthorized: Invalid Secret` from the
-Worker, and only during signup — nothing else on the box uses it.
+**Done** 2026-12-06 (owner).
 
-**Verify:** a signup from a rotated box succeeds; a request with the old secret returns 401.
+HomeBrain no longer signs boxes up: the Cloud Account flow and the registrar went in v2026.11.14,
+and an update drops `REGISTRAR_*` from `factory_config.txt`. In Cloudflare, delete the registrar
+Worker with its secrets and KV namespace. Delete the Zitadel accounts it created once you no
+longer need them.
+
+**Verify:** the Worker URL no longer answers.
 
 ### 5. Pangolin `NEWT_ID` / `NEWT_SECRET`
-HomeBrain no longer runs a tunnel: an update drops the keys from `.env` and removes the `newt`
-container. Once every box has updated, delete the site (and its resources) in the Pangolin control
-plane, and remove the DNS records that point the box's domains at it. Until then the leaked pair
-can still connect as the site.
+**Done** 2026-12-06 (owner): the Pangolin server and its sites are deleted.
 
-**Verify:** the site is gone from the control plane, and the old public hostnames no longer
+HomeBrain no longer runs a tunnel: an update drops the keys from `.env` and `factory_config.txt`,
+and removes the `newt` container and its image. Once every box has updated, delete the sites (and
+their resources) in the Pangolin control plane, and remove the DNS records that point the boxes'
+domains at it. Until then the leaked pair can still connect as the site. Nothing needs the
+Pangolin server behind `pangolin.homebrain.house` after that; if you run it yourself, shut it
+down.
+
+**Verify:** the sites are gone from the control plane, and the old public hostnames no longer
 resolve or no longer answer.
 
 ### 6. SSH

@@ -50,17 +50,12 @@ below).
 - [ ] Nextcloud: log in, upload a file, confirm it persists
 - [ ] Reboot the box: the four addresses answer again with nothing restarted by hand
 
-### A2 — Former tunnel box (update migration)
+### A2 — Tunnel leftovers (update cleanup)
 
 A box that ran Pangolin or Cloudflare before tunnels were removed.
 
-- [ ] Before the update, note `NEWT_*`/`PANGOLIN_*`/`CF_*` in `.env` and a running `newt` (or `cloudflared-*`) container
-- [ ] After the update: the update log warns that tunnels were removed; `.env` has `DEPLOYMENT_MODE=local`, no tunnel key, and `VAULT_DOMAIN=https://vault-homebrain.local`
-- [ ] `docker ps -a` shows no `newt` or `cloudflared-*` container
-- [ ] `occ config:system:get trusted_domains` lists only the local names (no old tunnel domain)
-- [ ] The dashboard header says Local Network; Connectivity shows the Remote access card; Settings still shows Home Assistant Hardware
-- [ ] Turning Remote access on afterwards brings the box to section A
-- [ ] On a box that replicates off-site to or from a tunnel address, replication fails until it is re-paired over the private network
+- [ ] Before the update, note `NEWT_*`/`PANGOLIN_*`/`CF_*` keys in `.env`, `NEWT_*`/`PANGOLIN_*`/`REGISTRAR_*` keys in `factory_config.txt` (`/boot/firmware/` on a Pi, `/opt/homebrain/` on x86), and `fosrl/newt` or `cloudflare/cloudflared` in `docker images`
+- [ ] After the update: none of those keys or images is left; `factory_config.txt` still holds `FACTORY_PASSWORD`; `DEPLOYMENT_MODE` and `MESH_DOMAIN` are unchanged
 
 ### B — Local Network Only (mDNS)
 
@@ -102,7 +97,6 @@ No private network; access via `homebrain.local`.
 - [ ] Fresh-install: run `provision.sh` end-to-end without errors
 - [ ] Setup wizard is reachable as soon as provision finishes (reboot is not a gate)
 - [ ] Wizard has no access-mode choice; setup writes `DEPLOYMENT_MODE=local`. HomeBrain (GPU) copy names Telegram; both variants point at Remote access in the dashboard for away access
-- [ ] `provision.sh` with the old tunnel arguments (`--newt-id …`, or ID/SECRET positionals) refuses with a pointer to Remote access and changes nothing
 - [ ] Credentials page shows generated username + password exactly once, then deletes staging file
 - [ ] Re-running `deploy.sh` is idempotent (no errors, services remain healthy)
 

@@ -23,20 +23,11 @@ if [[ $EUID -ne 0 ]]; then echo "Run as root."; exit 1; fi
 # Usage: provision.sh [FACTORY_PASS]
 #        provision.sh --factory-pass PASS
 #
-# Pangolin and Cloudflare tunnels were removed. Remote access is the owner's
-# private network, turned on from the dashboard after setup
-# (docs/plans/REMOTE_ACCESS.md). The old tunnel arguments are refused, not
-# ignored: a factory script that still passes them expects a tunnel it would
-# not get. --registrar-url / --registrar-secret, --local and --no-apply are
-# accepted and ignored; they ask for nothing this script does any more.
+# Remote access is the owner's private network, turned on from the dashboard
+# after setup (docs/plans/REMOTE_ACCESS.md). --registrar-url /
+# --registrar-secret, --local and --no-apply are accepted and ignored; they
+# ask for nothing this script does any more.
 PROV_FACTORY_PASS=""
-
-tunnel_args_removed() {
-    echo "Tunnel arguments were removed. Remote access is the owner's private network,"
-    echo "turned on from the dashboard after setup (Connectivity -> Remote access)."
-    echo "Usage: $0 [FACTORY_PASS]   or   $0 --factory-pass PASS"
-    exit 1
-}
 
 if [[ "${1:-}" == --* ]]; then
     while [[ $# -gt 0 ]]; do
@@ -44,14 +35,14 @@ if [[ "${1:-}" == --* ]]; then
             --factory-pass)     PROV_FACTORY_PASS="${2:?--factory-pass needs a value}"; shift 2;;
             --registrar-url|--registrar-secret) shift; [[ $# -gt 0 ]] && shift;;
             --local|--no-apply) shift;;
-            --newt-id|--newt-secret|--domain|--endpoint) tunnel_args_removed;;
             *) echo "Unknown flag: $1"; exit 1;;
         esac
     done
 elif [[ $# -le 1 ]]; then
     PROV_FACTORY_PASS="${1:-}"
 else
-    tunnel_args_removed
+    echo "Usage: $0 [FACTORY_PASS]   or   $0 --factory-pass PASS"
+    exit 1
 fi
 
 # Resilience: Ensure time is correct

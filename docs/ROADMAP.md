@@ -43,9 +43,8 @@ Track planned features and shipped releases against that. For questions or contr
 Remote access with no HomeBrain server and nothing a third party can read:
 [`REMOTE_ACCESS.md`](plans/REMOTE_ACCESS.md). The private-network join is in
 tree, with phone setup and encrypted identity recovery. The registrar, the
-Cloud Account flow and the Pangolin/Cloudflare tunnels are removed; a box that
-used a tunnel returns to the local network on update. The signed-in hardware
-walk and moving the factory-provisioned boxes onto the private network remain. Why it is the missing element:
+Cloud Account flow and the Pangolin/Cloudflare tunnels are removed, and every
+box is on the private network. The signed-in hardware walk remains. Why it is the missing element:
 [`PRODUCT_REVIEW_2026-11.md`](plans/PRODUCT_REVIEW_2026-11.md).
 
 Current action list: [`PRODUCT_REVIEW_2026-08.md`](plans/PRODUCT_REVIEW_2026-08.md) —

@@ -1790,18 +1790,6 @@ def index():
     )
 
 
-# --- Routes: Deployment Mode ---
-@app.route("/api/deployment-mode")
-def deployment_mode_api():
-    """Returns current deployment mode and away-from-home domain (if any)."""
-    env = get_env_config()
-    local = is_local_mode()
-    tunnel_domain = None
-    if not local:
-        tunnel_domain = env.get("NEXTCLOUD_TRUSTED_DOMAINS") or None
-    return jsonify({"mode": "local" if local else "remote", "tunnelDomain": tunnel_domain})
-
-
 HEALTH_FILE = "/var/lib/homebrain/health.json"
 
 @app.route("/api/health")
@@ -2990,8 +2978,7 @@ def point_mesh_at(dns_name):
 
     One set of facts says where the apps live away from home, and everything
     downstream (Nextcloud trusted domains, Vaultwarden's DOMAIN, pairing QR
-    codes, the replica URL) reads them. common.sh:retire_tunnel leaves a box
-    that had a tunnel in the same shape as dns_name="" does.
+    codes, the replica URL) reads them.
     """
     dns_name = sanitize_domain(dns_name)
     on = bool(dns_name)
