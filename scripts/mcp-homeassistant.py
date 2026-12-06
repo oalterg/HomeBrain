@@ -998,8 +998,9 @@ def t_automation_delete(args: dict) -> dict:
 
 # ---------------------------------------------------------------------------
 # Device setup — vendor-neutral. Pairing state lives in Home Assistant (flow
-# ids, permit windows), so every call here is stateless and multi-turn chats
-# just pass the flow_id / device_id back.
+# ids, permit windows), so multi-turn chats just pass the flow_id / device_id
+# back. The one exception is the last Zigbee window, kept so ha.new_devices can
+# reopen it (_zigbee_windows).
 # ---------------------------------------------------------------------------
 
 _FLOW = "/api/config/config_entries/flow"
@@ -1255,7 +1256,8 @@ def t_integration_setup(args: dict) -> dict:
 
 
 def _device_name(d: dict) -> str:
-    return d.get("name_by_user") or d.get("name") or ""
+    # ZHA names a device "<manufacturer> <model>", which is " " when it reports neither.
+    return (d.get("name_by_user") or d.get("name") or "").strip()
 
 
 def _device_rows(account: dict) -> tuple[list[dict], dict, list[dict]]:
@@ -1290,27 +1292,62 @@ def t_new_devices(args: dict) -> dict:
         return ebody
     minutes = min(max(int(args.get("minutes") or 60), 1), 7 * 24 * 60)
     wait_s = min(max(int(args.get("wait_s") or 0), 0), NEW_DEVICES_MAX_WAIT)
+    reopened = _zigbee_reopen(account, wait_s) if wait_s else None
     started = time.time()
+    since = started - minutes * 60
+
+    # HA restores a re-paired device with its old id, name, room and
+    # created_at; only modified_at moves. So go by the newer of the two.
+    def stamp(d: dict) -> float:
+        return max(d.get("created_at") or 0, d.get("modified_at") or 0)
+
     while True:
         devs, entries, ents = _device_rows(account)
         devs = [d for d in devs if d.get("entry_type") != "service"]
-        recent = [d for d in devs if (d.get("created_at") or 0) >= started - minutes * 60]
-        if not wait_s or any((d.get("created_at") or 0) >= started for d in recent) \
+        recent = [d for d in devs if stamp(d) >= since]
+        if not wait_s or any(stamp(d) >= started for d in recent) \
                 or time.time() - started >= wait_s:
             break
         time.sleep(3)
-    recent.sort(key=lambda d: d.get("created_at") or 0, reverse=True)
-    out = [_device_view(d, entries, ents) for d in recent[:20]]
+    recent.sort(key=stamp, reverse=True)
+    out = []
+    for d in recent[:20]:
+        view = _device_view(d, entries, ents)
+        if (d.get("created_at") or 0) < since:
+            view["known"] = True
+        out.append(view)
     hint = ("Ask the owner what to call each device and which room it is in, "
-            "then ha.device_update.")
+            "then ha.device_update (rename_entities=true for a new one).")
+    if any(d.get("known") for d in out):
+        hint += (" A device marked known was already in HA (re-paired, or just "
+                 "renamed): it kept its name, room and entity ids.")
     if any(not d["ready"] for d in out):
         hint += (" A device with no entities is still being set up; battery "
                  "devices need a button press every few seconds until ready.")
-    return ok(account=account["name"], minutes=minutes, devices=out,
-              total=len(out), hint=hint)
+    return ok(account=account["name"], minutes=minutes, devices=out, total=len(out),
+              hint=hint, **({"zigbee_open_until": reopened} if reopened else {}))
 
 
 ZIGBEE_JOIN_MAX_S = 254  # ZHA's permit ceiling
+# Owners can take minutes to find a device's reset sequence, and a device that
+# is still searching joins seconds after the network opens again. So for this
+# long after ha.zigbee_join, ha.new_devices reopens a window that has closed.
+ZIGBEE_REOPEN_S = 15 * 60
+_zigbee_windows: dict[str, dict] = {}  # account name -> permit body, opened, until
+
+
+def _zigbee_reopen(account: dict, wait_s: int) -> str | None:
+    w = _zigbee_windows.get(account["name"])
+    now = time.time()
+    if not w or now - w["opened"] > ZIGBEE_REOPEN_S or w["until"] >= now + wait_s:
+        return None
+    code, _ = _http(account, "POST", "/api/services/zha/permit", w["body"], timeout=60)
+    if code not in (200, 201):
+        return None
+    w["until"] = time.time() + w["body"]["duration"]
+    audit("homeassistant", "zigbee_join.reopen", account=account["name"],
+          seconds=w["body"]["duration"])
+    return datetime.fromtimestamp(w["until"], timezone.utc).isoformat(timespec="seconds")
 
 
 @_ws_guard
@@ -1318,7 +1355,7 @@ def t_zigbee_join(args: dict) -> dict:
     account, ebody = _account_or_err(args)
     if ebody is not None:
         return ebody
-    seconds = min(max(int(args.get("seconds") or 120), 10), ZIGBEE_JOIN_MAX_S)
+    seconds = min(max(int(args.get("seconds") or ZIGBEE_JOIN_MAX_S), 10), ZIGBEE_JOIN_MAX_S)
     body: dict[str, Any] = {"duration": seconds}
     via = (args.get("via") or "").strip()
     if via:
@@ -1343,6 +1380,8 @@ def t_zigbee_join(args: dict) -> dict:
         return err(f"HA refused to open joining (code {code}): {resp}")
     audit("homeassistant", "zigbee_join.ok", account=account["name"],
           seconds=seconds, via=via or None)
+    _zigbee_windows[account["name"]] = {"body": body, "opened": time.time(),
+                                        "until": time.time() + seconds}
     until = datetime.now(timezone.utc) + timedelta(seconds=seconds)
     return ok(account=account["name"], seconds=seconds,
               open_until=until.isoformat(timespec="seconds"),
@@ -1388,6 +1427,10 @@ def t_device_update(args: dict) -> dict:
             dom, obj = ei.split(".", 1)
             if old and new and old != new and (obj == old or obj.startswith(old + "_")):
                 plan[ei] = f"{dom}.{new}{obj[len(old):]}"
+            elif new and not old and not obj.startswith(new):
+                # A device with no name gets bare ids: light.unknown, button.identify.
+                m = re.fullmatch(r"unknown(_\d+)?", obj)
+                plan[ei] = f"{dom}.{new}{m.group(1) or ''}" if m else f"{dom}.{new}_{obj}"
     for src, dst in wanted.items():
         src, dst = str(src).strip(), str(dst).strip()
         if src not in mine:
@@ -1698,17 +1741,17 @@ TOOLS = [
          },
      }},
     {"name": "ha.zigbee_join",
-     "description": "Open the Zigbee network for new devices. seconds max 254; via = device_id of a powered device near the new one.",
+     "description": "Open the Zigbee network for new devices. via = device_id of a powered device near the new one.",
      "inputSchema": {
          "type": "object",
          "properties": {
              "account": _ACCOUNT_PROP,
-             "seconds": {"type": "integer", "description": "Default 120"},
+             "seconds": {"type": "integer", "description": "Leave out: 254, the most HA allows"},
              "via": {"type": "string", "description": "Device or entity id"},
          },
      }},
     {"name": "ha.new_devices",
-     "description": "Devices recently added to HA, with entities. wait_s (max 45) waits for a new one.",
+     "description": "Devices recently added or re-paired in HA, with entities. wait_s (max 45) waits for one and keeps Zigbee joining open.",
      "inputSchema": {
          "type": "object",
          "properties": {

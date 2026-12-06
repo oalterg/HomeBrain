@@ -4,7 +4,8 @@
 Run on the box as homebrain, with an entity that belongs to a device:
     sudo -u homebrain python3 scripts/e2e/ha_device_setup.py vacuum.x [--write] [--zigbee]
 Without flags nothing changes: flows are always aborted. --write renames the
-entity id and back; --zigbee opens joining for 10 s. HA_MCP=<path> tests a
+entity id and back; --zigbee opens joining for 10 s, then has ha.new_devices
+reopen it for 10 s more. HA_MCP=<path> tests a
 server file other than the one wired in openclaw.json (with
 PYTHONPATH=/opt/homebrain/scripts when it is not next to mcp_common.py).
 """
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 entity = sys.argv[1]
 flags = set(sys.argv[2:])
@@ -103,6 +105,12 @@ if '--write' in flags:
 if '--zigbee' in flags:
     r = call('ha.zigbee_join', seconds=10)
     check('zigbee joining opens (or ZHA absent)', r.get('ok') or 'not set up' in r.get('error', ''), r)
+    if r.get('ok'):
+        time.sleep(11)
+        r = call('ha.new_devices', wait_s=3)
+        check('waiting reopens a closed window', r.get('ok') and r.get('zigbee_open_until'), r)
+        r = call('ha.new_devices')
+        check('listing alone does not reopen', r.get('ok') and not r.get('zigbee_open_until'), r)
 
 srv.stdin.close()
 srv.wait(timeout=10)
