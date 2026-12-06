@@ -1,14 +1,14 @@
 <?php
-/** Versioned Nextcloud 33 adapter. Executed through CLI, never placed in webroot. */
+/** Versioned Nextcloud 35 adapter. Executed through CLI, never placed in webroot. */
 define('OC_CONSOLE', 1);
 require '/var/www/html/lib/base.php';
 set_exception_handler(function (Throwable $e) { fwrite(STDERR, $e->getMessage() . "\n"); exit(1); });
 $args = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
 $config = \OCP\Server::get(\OCP\IConfig::class);
-if (explode('.', $config->getSystemValue('version'))[0] !== '33') {
-    throw new RuntimeException('Only Nextcloud 33 is supported by this migration adapter');
+if (explode('.', $config->getSystemValue('version'))[0] !== '35') {
+    throw new RuntimeException('Only Nextcloud 35 is supported by this migration adapter');
 }
-$c = \OC::$server->getDatabaseConnection()->getInner();
+$c = \OCP\Server::get(\OCP\IDBConnection::class)->getInner();
 $prefix = $config->getSystemValue('dbtableprefix', 'oc_');
 $table = fn($name) => $c->quoteIdentifier($prefix . $name);
 $src = $args['source']; $dst = $args['destination'];

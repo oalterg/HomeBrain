@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verified, resumable migration of Nextcloud 33 accounts. See --help and the runbook."""
+"""Verified, resumable migration of Nextcloud 35 accounts. See --help and the runbook."""
 from __future__ import annotations
 
 import argparse

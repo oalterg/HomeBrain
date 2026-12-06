@@ -546,6 +546,8 @@ ensure_searxng_secret
 if camofox_installed; then ensure_camofox_key; fi
 # Pull latest images defined in compose
 docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} pull --ignore-buildable || { log_error "Docker pull failed"; exit 1; }
+# A box that missed a Nextcloud major steps through it before the new image starts.
+nextcloud_step_through
 # Restart containers (recreates them if image changed or compose file changed)
 docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} up -d --remove-orphans || { log_error "Docker up failed"; exit 1; }
 
