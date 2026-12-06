@@ -444,16 +444,13 @@ and Status row, the wizard's access-mode choice, the `/api/tunnel*` routes,
 a tunnel down until the credentials were claimed. Both failed rule 2, and the
 private network covers what they did.
 
-- **Update migration.** `retire_tunnel` (`common.sh`, called by `update.sh`
-  before `up --remove-orphans`) drops the `PANGOLIN_*`, `NEWT_*` and `CF_*`
-  keys. A box that used one and has no private network goes back to
-  `DEPLOYMENT_MODE=local`, with its away addresses cleared and the vault on
-  its `.local` name; compose then removes the orphaned tunnel container. The
-  update log says remote access must be turned on again. A box already on the
-  private network keeps its addresses.
-- **What a tunnel box loses on update.** Its public `*.homebrain.house` (or
-  owner) hostnames, and off-site replication that targets one. Re-pair
-  replication over the private network.
+- **Update cleanup.** Every box moved to the private network before its
+  update, so the update only cleans up: `retire_tunnel` (`common.sh`, called
+  by `update.sh`) drops the `PANGOLIN_*`, `NEWT_*` and `CF_*` keys from `.env`
+  and the tunnel and registrar keys from `factory_config.txt`;
+  `up --remove-orphans` removes the tunnel container and
+  `prune_superseded_images` its image. The Pangolin server, sites and
+  `*.homebrain.house` tunnel hostnames are deleted.
 - **Provisioning.** `provision.sh [FACTORY_PASS]` or `--factory-pass`. The old
   tunnel arguments are refused with a pointer here, rather than silently
   ignored; the retired registrar arguments are still ignored.

@@ -529,9 +529,6 @@ fi
 
 # 6. Docker Stack Update
 log_info "Updating Docker Stack..."
-# Before refresh_vault_lan_ip and `up`: a tunnel box returns to local here, and
-# both of those then act on the local values. `up --remove-orphans` removes
-# the tunnel containers, which the compose file no longer names.
 retire_tunnel
 # A box that changed subnet since it was provisioned still carries the old
 # VAULT_LAN_IP in .env, so Caddy's cert names an address it no longer answers

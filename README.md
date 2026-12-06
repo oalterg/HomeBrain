@@ -42,7 +42,7 @@ Away from home, the apps travel over a private network on your own Tailscale acc
 
 <p align="center"><sub>Each app, and the dashboard, gets an HTTPS address on your tailnet, reachable only over the private network.</sub></p>
 
-There are no tunnels. Pangolin and Cloudflare both decrypted your traffic on a machine that is not the box, so they were removed. A box that used one returns to the local network on its next update; turn on Remote access to reach it from outside again.
+There are no tunnels. Pangolin and Cloudflare both decrypted your traffic on a machine that is not the box, so they were removed.
 
 With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Telegram's servers can read a bot chat; it is optional. Mail from an address you allow to the agent's own mailbox starts a task too, and your mail provider can read that mail.
 

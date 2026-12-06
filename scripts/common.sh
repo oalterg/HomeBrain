@@ -1069,7 +1069,9 @@ get_compose_args() {
 # the one the compose file names, and no container, running or stopped, uses
 # it. Images HomeBrain did not pull, such as a test container's, stay. The
 # camofox repository keeps its own tags (ensure_camofox): its versioned tag
-# is what tells an update the browser needs no rebuild.
+# is what tells an update the browser needs no rebuild. The tunnel clients'
+# repositories are named here because the compose file stopped naming them
+# when the tunnels were removed, so every tag of theirs is superseded.
 prune_superseded_images() {
     local wanted ref id
     wanted="$(cd "${INSTALL_DIR}" && docker compose --env-file "$ENV_FILE" $(get_compose_args) \
@@ -1082,6 +1084,8 @@ prune_superseded_images() {
         repos["${ref%:*}"]=1
     done <<<"$wanted"
     unset 'repos[${CAMOFOX_IMAGE}]'
+    repos[fosrl/newt]=1
+    repos[cloudflare/cloudflared]=1
     while read -r id; do
         if [[ -n "$id" ]]; then used["$id"]=1; fi
     done < <(docker ps -aq --no-trunc | xargs -r docker inspect --format '{{.Image}}' 2>/dev/null)
@@ -1223,37 +1227,20 @@ is_local_mode() {
 }
 
 # Pangolin and Cloudflare tunnels were removed: remote access is the owner's
-# private network (src/mesh.py), and both tunnels decrypted the traffic on a
-# machine the owner does not hold (docs/plans/REMOTE_ACCESS.md). A box that
-# still names a tunnel in .env goes back to local, as turning remote access
-# off would leave it. Otherwise Nextcloud, Vaultwarden and the phone pairing
-# links keep naming an address nothing serves any more. The containers go
-# with the next `up --remove-orphans`. Idempotent; update.sh runs it.
+# private network (src/mesh.py). Drop what a box still holds of them: the keys
+# in .env, and the tunnel pair and the retired registrar's secret in
+# factory_config.txt, which only provision.sh rewrites. Their images go with
+# prune_superseded_images. Idempotent; update.sh runs it.
 retire_tunnel() {
-    local keys=(PANGOLIN_ENDPOINT NEWT_ID NEWT_SECRET PANGOLIN_DOMAIN CF_TUNNEL_ID CF_TOKEN_NC CF_TOKEN_HA)
-    local k had=false
-    [[ -f "$ENV_FILE" ]] || return 0
-    for k in "${keys[@]}"; do
-        [[ -n "$(env_value "$k")" ]] && had=true
-    done
-    if [[ "$had" == "true" && -z "${MESH_DOMAIN:-}" ]]; then
-        log_warn "Pangolin and Cloudflare tunnels were removed. This box is on the local network until remote access is turned on (Connectivity → Remote access)."
-        update_env_var "DEPLOYMENT_MODE" "local"
-        update_env_var "MANAGER_DOMAIN" ""
-        update_env_var "NEXTCLOUD_TRUSTED_DOMAINS" ""
-        update_env_var "HA_TRUSTED_DOMAINS" ""
-        update_env_var "VAULT_TRUSTED_DOMAINS" ""
-        update_env_var "VAULT_DOMAIN" "https://vault-homebrain.local"
-        # load_env already exported the old values, and Compose prefers the
-        # shell environment over --env-file.
-        export DEPLOYMENT_MODE=local MANAGER_DOMAIN='' NEXTCLOUD_TRUSTED_DOMAINS='' \
-            HA_TRUSTED_DOMAINS='' VAULT_TRUSTED_DOMAINS='' VAULT_DOMAIN="https://vault-homebrain.local"
+    local factory="${INSTALL_DIR}/factory_config.txt"
+    [[ -d /boot/firmware ]] && factory=/boot/firmware/factory_config.txt
+    if [[ -f "$ENV_FILE" ]]; then
+        sed -i -E '/^(PANGOLIN_ENDPOINT|PANGOLIN_DOMAIN|NEWT_ID|NEWT_SECRET|CF_TUNNEL_ID|CF_TOKEN_NC|CF_TOKEN_HA)=/d' "$ENV_FILE"
+        harden_env_file
     fi
-    for k in "${keys[@]}"; do
-        sed -i "/^${k}=/d" "$ENV_FILE"
-        unset "$k"
-    done
-    harden_env_file
+    if [[ -f "$factory" ]]; then
+        sed -i -E '/^(NEWT|PANGOLIN|REGISTRAR)_[A-Z_]*=/d' "$factory"
+    fi
 }
 
 wait_for_healthy() {
