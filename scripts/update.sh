@@ -546,12 +546,16 @@ ensure_searxng_secret
 if camofox_installed; then ensure_camofox_key; fi
 # Pull latest images defined in compose
 docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} pull --ignore-buildable || { log_error "Docker pull failed"; exit 1; }
+# A box that missed a Nextcloud major steps through it before the new image starts.
+nextcloud_step_through
 # Restart containers (recreates them if image changed or compose file changed)
 docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} up -d --remove-orphans || { log_error "Docker up failed"; exit 1; }
 
 # Teach Nextcloud the HTTPS names. A box that still has overwriteprotocol=http
 # and http://homebrain.local:8080 would fight the new Caddy routes.
-wait_for_healthy "nextcloud" 180 || die "Nextcloud is not ready for proxy migration."
+# A Nextcloud major upgrade runs before the container reports healthy: over
+# three minutes on a Pi 4. The wait ends as soon as it is healthy.
+wait_for_healthy "nextcloud" 600 || die "Nextcloud is not ready for proxy migration."
 configure_nc_ha_proxy_settings || die "Failed to apply LAN HTTPS proxy settings."
 
 # 6c. Nextcloud schema reconcile — a docker image bump lands new code in the

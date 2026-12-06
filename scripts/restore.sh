@@ -495,12 +495,17 @@ if [ "$HAS_NC_DB" = true ]; then
           sh -c "mysql -h 127.0.0.1 -u root -e 'DROP DATABASE IF EXISTS $MYSQL_DATABASE; CREATE DATABASE $MYSQL_DATABASE;' && mysql -h 127.0.0.1 -u root $MYSQL_DATABASE < /restore_dir/$(basename "$SQL_FILE")" || die "DB Import failed."
     fi
 
+    # A backup from two or more Nextcloud majors ago steps through the ones in
+    # between before this box's image starts on it.
+    nextcloud_step_through
+
     if [[ -n "${NEXTCLOUD_ADMIN_PASSWORD:-}" ]]; then
         log_info "Synchronizing Nextcloud Admin password to match current environment..."
         
         # We need the container running to run 'occ'
         docker compose --env-file "$ENV_FILE" $(get_compose_args) up -d nextcloud
-        wait_for_healthy "nextcloud" 120 || log_warn "NC failed to start for password sync."
+        # Starting it may upgrade the restored data to this image (minutes on a Pi).
+        wait_for_healthy "nextcloud" 600 || log_warn "NC failed to start for password sync."
 
         NC_CID=$(get_nc_cid)
         if [[ -n "$NC_CID" ]]; then

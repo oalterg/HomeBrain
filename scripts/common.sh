@@ -1834,6 +1834,43 @@ configure_nc_ha_proxy_settings() {
     fi
 }
 
+# nextcloud_step_through — Nextcloud upgrades one major at a time: the image
+# will not start on data two majors behind, and occ only accepts the previous
+# major. When the data is that far behind the pinned image (a box that missed a
+# release, or an older backup being restored), run each major in between once,
+# from the images in versions.json, the way the image's own entrypoint
+# upgrades: copy that version's code in, then `occ upgrade`. The pinned image
+# then does the last step itself. A no-op otherwise. Needs the DB up; stops
+# Nextcloud.
+nextcloud_step_through() {
+    local want have cid vol data net m tag
+    want=$(parse_nc_tag "$INSTALL_DIR/docker-compose.yml")
+    want=${want%%.*}
+    cid=$(get_nc_cid)
+    [[ -n "$want" && -n "$cid" ]] || return 0
+    vol=$(docker inspect "$cid" --format '{{ range .Mounts }}{{ if eq .Destination "/var/www/html" }}{{ .Name }}{{ end }}{{ end }}')
+    data=$(docker inspect "$cid" --format '{{ range .Mounts }}{{ if eq .Destination "/var/www/html/data" }}{{ .Source }}{{ end }}{{ end }}')
+    net=$(docker inspect "$cid" --format '{{ range $k, $v := .NetworkSettings.Networks }}{{ $k }}{{ end }}')
+    have=$(docker run --rm -v "${vol}:/v:ro" alpine \
+        sed -n "s/.*'version' => '\([0-9]*\)\..*/\1/p" /v/config/config.php 2>/dev/null || true)
+    [[ -n "$have" ]] && ((have < want - 1)) || return 0
+    docker stop "$cid" >/dev/null
+    for ((m = have + 1; m < want; m++)); do
+        tag=$(jq -r --arg m "$m" '.nextcloud.step_through[$m] // empty' "$INSTALL_DIR/config/versions.json")
+        [[ -n "$tag" ]] || die "Nextcloud data is at ${have} and cannot reach ${want}: versions.json has no ${m} image to step through."
+        log_info "Nextcloud data is at ${have}, the image at ${want}: upgrading through nextcloud:${tag}..."
+        docker run --rm --quiet --network "$net" -v "${vol}:/var/www/html" -v "${data}:/var/www/html/data" \
+            --entrypoint sh "nextcloud:${tag}" -c '
+                set -e
+                rsync -rlDog --chown www-data:www-data --delete --exclude-from=/upgrade.exclude /usr/src/nextcloud/ /var/www/html/
+                rsync -rlDog --chown www-data:www-data --include /version.php --exclude "/*" /usr/src/nextcloud/ /var/www/html/
+                su -p www-data -s /bin/sh -c "php /var/www/html/occ upgrade"
+                su -p www-data -s /bin/sh -c "php /var/www/html/occ maintenance:mode --off"' \
+            || die "Nextcloud did not upgrade to ${m}; it stays stopped. Check the output above."
+        have=$m
+    done
+}
+
 # nc_status_needs_upgrade — reads `occ status` output on stdin and returns 0
 # (true) when a Nextcloud DB schema upgrade is pending. Pure/testable; the
 # docker plumbing lives in reconcile_nextcloud below.

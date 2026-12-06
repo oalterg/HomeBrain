@@ -63,6 +63,12 @@
       }
     }
   },
+  "nextcloud": {
+    "step_through": {
+      "33": "33.0.11-apache",
+      "34": "34.0.6-apache"
+    }
+  },
   "whisper_cpp": {
     "git_ref": "v1.8.4"
   },

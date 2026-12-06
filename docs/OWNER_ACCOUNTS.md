@@ -82,7 +82,7 @@ verification and use. Authentication tokens and MFA secrets are not transplanted
 clients must sign in as the destination. The configured HomeBrain owner cannot be
 migrated out by this command.
 
-The adapter handles Nextcloud 33 local storage. External, group and server-encrypted
+The adapter handles Nextcloud 35 local storage. External, group and server-encrypted
 storage, authored Talk conversations and unrecognized app-owned records block the
 operation. Inspection is deliberately conservative: resolve unsupported data separately.
 Calendars and address books get collision-safe names. File shares, versions, trash,
