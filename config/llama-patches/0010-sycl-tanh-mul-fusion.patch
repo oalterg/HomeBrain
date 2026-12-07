@@ -23,10 +23,10 @@ index 247590f7c..ea8135ee5 100644
              GGML_ABORT("fused unary chain: unsupported unary op %s", ggml_unary_op_name(uop));
      }
 diff --git a/ggml/src/ggml-sycl/fusion.cpp b/ggml/src/ggml-sycl/fusion.cpp
-index 9ea6af6b0..8b002074d 100644
+index e9412435d..95a1f2527 100644
 --- a/ggml/src/ggml-sycl/fusion.cpp
 +++ b/ggml/src/ggml-sycl/fusion.cpp
-@@ -85,7 +85,7 @@ static bool ggml_sycl_should_fuse_mul_mat_glu(const ggml_tensor * gate, const gg
+@@ -89,7 +89,7 @@ static bool ggml_sycl_should_fuse_mul_mat_glu(const ggml_tensor * gate, const gg
  // the unary ops the fused unary chains in element_wise.cpp have a functor for
  static bool ggml_sycl_fused_unary_has_kernel(ggml_unary_op unary_op) {
      return unary_op == GGML_UNARY_OP_SILU || unary_op == GGML_UNARY_OP_SIGMOID ||

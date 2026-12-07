@@ -43,10 +43,10 @@ index b88ef53d9..166e291b0 100644
          case GGML_TYPE_F32:
              if constexpr (std::is_same_v<dst_t, sycl::half>) {
 diff --git a/ggml/src/ggml-sycl/dequantize.hpp b/ggml/src/ggml-sycl/dequantize.hpp
-index 98f1aff6f..130baf6eb 100644
+index 7a9be75f0..2027302cb 100644
 --- a/ggml/src/ggml-sycl/dequantize.hpp
 +++ b/ggml/src/ggml-sycl/dequantize.hpp
-@@ -1896,5 +1896,29 @@ static void dequantize_block_nvfp4(
+@@ -1898,5 +1898,29 @@ static void dequantize_block_nvfp4(
      yy[y1] = ggml_sycl_cast<dst_t>(d * kvalues_mxfp4[q >> 4]);
  }
  
@@ -77,10 +77,10 @@ index 98f1aff6f..130baf6eb 100644
  
  #endif // GGML_SYCL_DEQUANTIZE_HPP
 diff --git a/ggml/src/ggml-sycl/fused-gemm-esimd.cpp b/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
-index 2452a2595..179003795 100644
+index 082419b9f..0deb9ea90 100644
 --- a/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
 +++ b/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
-@@ -825,7 +825,7 @@ template <int MR> struct grouped_gemm_esimd_a<block_iq3_xxs, MR> {
+@@ -830,7 +830,7 @@ template <int MR> struct grouped_gemm_esimd_a<block_iq3_xxs, MR> {
  };
  
  // [d 4][qs 32] per 64 values: 4 sub-blocks of 16 values, each with a UE4M3 scale. k step j of a block is sub-blocks 2j and 2j + 1, one per k half.
@@ -89,7 +89,7 @@ index 2452a2595..179003795 100644
  template <int MR> struct grouped_gemm_esimd_a<block_nvfp4, MR> {
      static constexpr bool supported = true;
      static constexpr int  qk        = QK_NVFP4;
-@@ -841,8 +841,8 @@ template <int MR> struct grouped_gemm_esimd_a<block_nvfp4, MR> {
+@@ -846,8 +846,8 @@ template <int MR> struct grouped_gemm_esimd_a<block_nvfp4, MR> {
          grouped_gemm_esimd::simd<uint32_t, MR> d;  // the 4 scale bytes
      };
  
@@ -101,10 +101,10 @@ index 2452a2595..179003795 100644
      // ggml_sycl_ue4m3_to_fp32 per lane; every scale (4 significant bits, 2^-10 to 224) is exact in half
      static ESIMD_INLINE grouped_gemm_esimd::simd<sycl::half, MR> scale(grouped_gemm_esimd::simd<uint32_t, MR> x) {
 diff --git a/ggml/src/ggml-sycl/fused-gemm.cpp b/ggml/src/ggml-sycl/fused-gemm.cpp
-index a47d877e1..4d33d8748 100644
+index 20f91afd6..a3d9fd137 100644
 --- a/ggml/src/ggml-sycl/fused-gemm.cpp
 +++ b/ggml/src/ggml-sycl/fused-gemm.cpp
-@@ -729,17 +729,18 @@ static __dpct_inline__ void fg_stage_a(const block_q6_K * __restrict__ xrow, con
+@@ -758,17 +758,18 @@ static __dpct_inline__ void fg_stage_a(const block_q6_K * __restrict__ xrow, con
  
  // nvfp4: 4 sub-blocks of 16 values per 64-value block, each with a UE4M3 scale. k step kb is sub-blocks 2 * (kb % 2) and 2 * (kb % 2) + 1 of block kb / 2.
  // In a sub-block, the low nibbles of its 8 qs bytes are values 0..7 and the high nibbles values 8..15.
@@ -127,7 +127,7 @@ index a47d877e1..4d33d8748 100644
              const uint32_t lo = mxfp4_codes_to_int8(q & 0x0f0f0f0fu);
              const uint32_t hi = mxfp4_codes_to_int8((q >> 4) & 0x0f0f0f0fu);
  #pragma unroll
-@@ -751,12 +752,28 @@ static __dpct_inline__ void fg_stage_a(const block_nvfp4 * __restrict__ xrow, co
+@@ -780,12 +781,28 @@ static __dpct_inline__ void fg_stage_a(const block_nvfp4 * __restrict__ xrow, co
      }
  }
  
@@ -157,10 +157,10 @@ index a47d877e1..4d33d8748 100644
      static constexpr bool supported = true;
      // [qs][d]
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 9c6f72a9c..2879ff259 100644
+index 99a59cf70..4388a9acb 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -837,7 +837,8 @@ ggml_backend_sycl_buffer_init_tensor(ggml_backend_buffer_t buffer,
+@@ -864,7 +864,8 @@ ggml_backend_sycl_buffer_init_tensor(ggml_backend_buffer_t buffer,
              case GGML_TYPE_IQ3_S:
              case GGML_TYPE_IQ4_NL:
              case GGML_TYPE_IQ4_XS:
@@ -170,7 +170,7 @@ index 9c6f72a9c..2879ff259 100644
                  ggml_tensor_extra_gpu * extra = new ggml_tensor_extra_gpu{};
                  tensor->extra                 = extra;
                  ctx->tensor_extras.push_back(extra);
-@@ -4912,6 +4913,58 @@ static bool reorder_qw_mxfp4_moe(uint8_t * data_device, size_t expert_bytes, int
+@@ -4948,6 +4949,58 @@ static bool reorder_qw_mxfp4_moe(uint8_t * data_device, size_t expert_bytes, int
      return true;
  }
  
@@ -229,7 +229,7 @@ index 9c6f72a9c..2879ff259 100644
  static bool reorder_qw_q2_k(uint8_t * data_device, size_t size, size_t offset, dpct::queue_ptr stream) {
      GGML_ASSERT(offset == 0);
      return reorder_qw_planar<block_q2_K>(__func__, data_device, size, offsetof(block_q2_K, qs), QK_K / 4,
-@@ -5045,6 +5098,8 @@ static bool reorder_qw(const ggml_tensor * src0, dpct::queue_ptr stream) {
+@@ -5081,6 +5134,8 @@ static bool reorder_qw(const ggml_tensor * src0, dpct::queue_ptr stream) {
                  return reorder_qw_q6_k_moe(data_device, src0->nb[2], src0->ne[2], stream);
              case GGML_TYPE_MXFP4:
                  return reorder_qw_mxfp4_moe(data_device, src0->nb[2], src0->ne[2], stream);
@@ -238,7 +238,7 @@ index 9c6f72a9c..2879ff259 100644
              default:
                  return false;
          }
-@@ -5127,11 +5182,13 @@ static void opt_for_reorder_id(ggml_backend_sycl_context * ctx, const ggml_tenso
+@@ -5163,11 +5218,13 @@ static void opt_for_reorder_id(ggml_backend_sycl_context * ctx, const ggml_tenso
          return;
      }
      if (src0->type != GGML_TYPE_Q8_0 && src0->type != GGML_TYPE_Q3_K && src0->type != GGML_TYPE_Q4_K &&
@@ -255,7 +255,7 @@ index 9c6f72a9c..2879ff259 100644
          return;
      }
      // The grouped GEMM loads reordered Q3_K qs and hmask as 16-byte vectors.
-@@ -5927,8 +5984,8 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
+@@ -5963,8 +6020,8 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
      }
      GGML_ASSERT(!ggml_sycl_mul_mat_id_should_use_mmvq(dst));
  
@@ -266,7 +266,7 @@ index 9c6f72a9c..2879ff259 100644
          opt_for_reorder_id(&ctx, src0);
      }
  
-@@ -7108,7 +7165,7 @@ static bool ggml_sycl_mul_mat_id_needs_sync(ggml_backend_sycl_context * ctx, con
+@@ -7279,7 +7336,7 @@ static bool ggml_sycl_mul_mat_id_needs_sync(ggml_backend_sycl_context * ctx, con
  // mirrors the paths in ggml_sycl_mul_mat_id() that call opt_for_reorder_id()
  static bool mul_mat_id_reorders_src0(const ggml_tensor * dst) {
      const ggml_tensor * src0 = dst->src[0];

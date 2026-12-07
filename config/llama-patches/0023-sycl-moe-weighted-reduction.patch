@@ -1,6 +1,6 @@
 sycl: fuse the MoE weighted expert reduction
 
-HomeBrain patch on ggml-sycl. Applies on top of 0022.
+HomeBrain patch on ggml-sycl. Applies on top of 0021.
 Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 A port of the CUDA fusion of #25952. After the down projection a MoE layer
@@ -14,18 +14,18 @@ an output that overlaps an input. Other MoE models with up to 15 used
 experts take it too. test-backend-ops covers it as MOE_REDUCE.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 56e039d69..c77fe7a5c 100644
+index 47ee979e4..b9afd12ab 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -90,6 +90,7 @@
+@@ -91,6 +91,7 @@
  #include "ggml-sycl/opt-step.hpp"
  #include "ggml-sycl/solve_tri.hpp"
  #include "ggml-sycl/gated_delta_net.hpp"
 +#include "ggml-sycl/moe-weighted-reduction.hpp"
  #include "ggml-sycl/pool.hpp"
+ #include "ggml-sycl/xmx-compat.hpp"
  #include "ggml-sycl/cross_entropy_loss.hpp"
- 
-@@ -7453,6 +7454,20 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
+@@ -7624,6 +7625,20 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
  static void ggml_backend_sycl_graph_optimize(ggml_backend_t backend, ggml_cgraph * cgraph,
                                                ggml_backend_graph_optimize_params * params) {
      GGML_UNUSED(backend);
