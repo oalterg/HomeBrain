@@ -506,6 +506,23 @@ def get_models():
         data = json.load(f)
     return data.get("models", []), data.get("default", "")
 
+
+def model_offered_here(model, plat=None):
+    """Whether this box's pinned llama.cpp build can load a catalog entry.
+
+    An entry with a "platforms" list (platform tags, or tag-driver keys like
+    x86_64-sycl-xe, as the profiles use) is offered only there. Without the
+    gate an owner could pick, say, Qwen4 on a Vulkan box whose release binary
+    cannot load the architecture, and llama-server would crash-loop into its
+    start limit with the agent down until the next switch.
+    """
+    allowed = model.get("platforms")
+    if not allowed:
+        return True
+    plat = plat or get_platform()
+    tag = plat.get("platform_tag") or ""
+    return tag in allowed or f"{tag}-{plat.get('gpu_driver') or 'none'}" in allowed
+
 # --- Configuration & Constants ---
 # Boot config path detection (filesystem-based)
 FACTORY_CONFIG = "/boot/firmware/factory_config.txt" if os.path.isdir("/boot/firmware") else "/opt/homebrain/factory_config.txt"
@@ -2138,6 +2155,33 @@ def models_on_disk():
     return sorted(out, key=lambda m: -m["size_gb"])
 
 
+def model_files_in_use():
+    """The loaded model's file and its sidecars on this platform.
+
+    A vision projector or per-layer table is passed to llama-server by path
+    (--mmproj, --ple). Deleting one while its model is selected leaves a unit
+    that fails at the next restart, so the dashboard treats them as in use.
+    Same profile lookup as setup_llama_server: tag-driver key, then the tag.
+    """
+    active = get_env_config().get("AI_MODEL_FILENAME", "")
+    names = {active} if active else set()
+    try:
+        with open(os.path.join(INSTALL_DIR, "config", "platform_models.json")) as f:
+            models = json.load(f).get("models", [])
+    except (OSError, ValueError):
+        return names
+    model = next((m for m in models if m.get("filename") == active), None)
+    if model:
+        plat = get_platform()
+        tag = plat.get("platform_tag") or ""
+        profiles = model.get("profiles") or {}
+        prof = profiles.get(f"{tag}-{plat.get('gpu_driver') or 'none'}") or profiles.get(tag) or {}
+        for key in ("mmproj_filename", "ple_filename"):
+            if prof.get(key) or model.get(key):
+                names.add(prof.get(key) or model.get(key))
+    return names
+
+
 @app.route("/api/system/storage")
 def system_storage():
     """The disk everything lands on when it has nowhere else to go.
@@ -3558,17 +3602,17 @@ def get_ai_models():
         models_file = os.path.join(INSTALL_DIR, "config", "platform_models.json")
         with open(models_file, "r") as f:
             data = json.load(f)
-        active = get_env_config().get("AI_MODEL_FILENAME", "")
+        in_use = model_files_in_use()
         on_disk = models_on_disk()
         for m in on_disk:
-            m["active"] = m["filename"] == active
+            m["active"] = m["filename"] in in_use
         plat = get_platform()
         tag = plat.get("platform_tag") or ""
         dtag = f"{tag}-{plat.get('gpu_driver') or 'none'}"
         defaults = data.get("platform_defaults") or {}
         platform_default = defaults.get(dtag) or defaults.get(tag) or data.get("default") or ""
         return jsonify({
-            "models": data.get("models", []),
+            "models": [m for m in data.get("models", []) if model_offered_here(m, plat)],
             "default": data.get("default", ""),
             "platform_default": platform_default,
             "llama_server": data.get("llama_server", {}),
@@ -3602,8 +3646,8 @@ def delete_ai_model(filename):
     if not name.endswith(".gguf") or os.path.dirname(target) != os.path.realpath(MODELS_DIR):
         return jsonify({"error": "Not a model file"}), 400
 
-    if name == get_env_config().get("AI_MODEL_FILENAME", ""):
-        return jsonify({"error": "That model is the one currently loaded"}), 409
+    if name in model_files_in_use():
+        return jsonify({"error": "That file belongs to the model currently loaded"}), 409
 
     try:
         freed_gb = round(os.path.getsize(target) / (1024**3), 1)
@@ -3637,6 +3681,8 @@ def set_ai_model():
         model = next((m for m in models if m["id"] == model_id), None)
         if not model:
             return jsonify({"error": f"Unknown model: {model_id}"}), 400
+        if not model_offered_here(model):
+            return jsonify({"error": f"{model_id} is not available on this platform"}), 400
 
         update_env_var("AI_MODEL_ID", model["id"])
         update_env_var("AI_MODEL_FILENAME", model["filename"])
@@ -3668,6 +3714,8 @@ def switch_ai_model():
         model = next((m for m in models if m["id"] == model_id), None)
         if not model:
             return jsonify({"error": f"Unknown model: {model_id}"}), 400
+        if not model_offered_here(model):
+            return jsonify({"error": f"{model_id} is not available on this platform"}), 400
 
         update_env_var("AI_MODEL_ID", model["id"])
         update_env_var("AI_MODEL_FILENAME", model["filename"])

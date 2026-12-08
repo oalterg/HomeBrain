@@ -11,10 +11,10 @@ output GEMV (at most 32 columns and 2^20 MACs), four weights per 8-byte
 load: 7.6 us for bf16 and 5.2 us for f16 at that shape on the Arc Pro B60.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 2879ff259..56e039d69 100644
+index 4388a9acb..47ee979e4 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5256,7 +5256,9 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
+@@ -5292,7 +5292,9 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
  // the same kernel: there the generic path's host cost exceeds the product's.
  static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx, const ggml_tensor * src0,
                                                  const ggml_tensor * src1, ggml_tensor * dst) {
@@ -25,7 +25,7 @@ index 2879ff259..56e039d69 100644
          return false;
      }
      const int64_t K = src0->ne[0], M = src0->ne[1], N = src1->ne[1];
-@@ -5281,6 +5283,37 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
+@@ -5317,6 +5319,37 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
      const int64_t n_out = M * N * B2 * B3;
      queue_ptr stream = ctx.stream();
  

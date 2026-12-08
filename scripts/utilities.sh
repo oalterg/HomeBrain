@@ -1287,6 +1287,7 @@ setup_llama_server() {
     local EXTRA_FLAGS=""
     local MIN_HEALTHY_VRAM=""
     local MMPROJ_NAME="" MMPROJ_URL="" MMPROJ_MIN=""
+    local PLE_NAME="" PLE_URL="" PLE_MIN=""
     if [[ -f "$MODELS_FILE" ]] && [[ -n "$MODEL_NAME" ]]; then
         # Derive model id from filename (strip extension)
         local model_id
@@ -1318,6 +1319,17 @@ setup_llama_server() {
             "($_sel | ${_prof}.mmproj_url // .mmproj_url) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
         MMPROJ_MIN=$(jq -r --arg id "$model_id" --arg tag "$HB_PLATFORM_TAG" --arg dtag "$_dtag" \
             "($_sel | ${_prof}.mmproj_min_size_bytes // .mmproj_min_size_bytes) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
+        # Optional sidecar per-layer embedding table (Qwen4's n-gram "engram"),
+        # which the publisher ships as the model's second GGUF split. It is
+        # stored under its own name and passed with --ple, so the main file can
+        # keep a plain name and quants with the same table can share one copy.
+        # Without it the model does not load at all.
+        PLE_NAME=$(jq -r --arg id "$model_id" --arg tag "$HB_PLATFORM_TAG" --arg dtag "$_dtag" \
+            "($_sel | ${_prof}.ple_filename // .ple_filename) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
+        PLE_URL=$(jq -r --arg id "$model_id" --arg tag "$HB_PLATFORM_TAG" --arg dtag "$_dtag" \
+            "($_sel | ${_prof}.ple_url // .ple_url) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
+        PLE_MIN=$(jq -r --arg id "$model_id" --arg tag "$HB_PLATFORM_TAG" --arg dtag "$_dtag" \
+            "($_sel | ${_prof}.ple_min_size_bytes // .ple_min_size_bytes) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
     fi
     # Download before the fast path: a language GGUF already on disk must not
     # skip a projector that is not there yet, or the restarted server comes up
@@ -1329,6 +1341,15 @@ setup_llama_server() {
         case " $EXTRA_FLAGS " in
             *" --mmproj "*) ;;
             *) EXTRA_FLAGS="${EXTRA_FLAGS} --mmproj ${mmproj_path}" ;;
+        esac
+    fi
+    if [[ -n "$PLE_NAME" && -n "$PLE_URL" ]]; then
+        local ple_path="${HOMEBRAIN_HOME}/models/${PLE_NAME}"
+        log_info "Per-layer embedding table configured: ${PLE_NAME}"
+        download_model "$PLE_NAME" "$PLE_URL" "$ple_path" "${PLE_MIN:-1}"
+        case " $EXTRA_FLAGS " in
+            *" --ple "*) ;;
+            *) EXTRA_FLAGS="${EXTRA_FLAGS} --ple ${ple_path}" ;;
         esac
     fi
     local MIN_SIZE="${AI_MODEL_MIN_SIZE:-1000000000}"
