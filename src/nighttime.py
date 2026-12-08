@@ -100,8 +100,10 @@ def boot_id():
 
 
 def fingerprint():
-    fields = [read("/etc/machine-id"), platform.release(),
-              read("/sys/class/dmi/id/product_uuid"), read("/sys/class/dmi/id/bios_version")]
+    # The kernel is left out: monthly kernel updates would revoke the test,
+    # and a kernel that breaks wake is caught as missed starts.
+    fields = [read("/etc/machine-id"), read("/sys/class/dmi/id/product_uuid"),
+              read("/sys/class/dmi/id/bios_version")]
     return hashlib.sha256("|".join(fields).encode()).hexdigest()
 
 
@@ -338,10 +340,14 @@ def finish(state, result, message):
     state["last_result"] = {"result": result, "message": message, "at": int(time.time())}
     state.pop("pending", None)
     state.pop("skip_start", None)
-    if result == "failed":
+    if result in ("failed", "missed"):
         state["config"] = (DEFAULT | state.get("config", {})) | {"enabled": False}
+    if result == "missed":
+        state["missed"] = True
+    if result == "failed":
         state.pop("verified", None)
         state.pop("test_candidate", None)
+        state.pop("missed", None)
     config = DEFAULT | state.get("config", {})
     state["next"] = next_cycle(config, time.time() + 60)
     state["boot_id"] = boot_id()
@@ -367,7 +373,19 @@ def tick():
             boot_at = now - float(read("/proc/uptime").split()[0])
             if abs(boot_at - pending["wake"]) > 120:
                 clear_alarm(pending.get("alarm", pending["wake"]))
-                finish(state, "failed", "The box started outside its wake window; schedule paused.")
+                # A power cut and an alarm that never fired look the same from
+                # here. One miss pauses the schedule; two in a row, or a wake
+                # test, revoke the verification.
+                zone = ZoneInfo((DEFAULT | state.get("config", {}))["timezone"])
+                hhmm = lambda t: datetime.fromtimestamp(t, zone).strftime("%H:%M")
+                late = f"HomeBrain was due to start at {hhmm(pending['wake'])} but started at {hhmm(boot_at)}"
+                if pending["test"]:
+                    finish(state, "failed", late + ". Check the firmware wake setting, then run a new wake test.")
+                elif state.get("missed"):
+                    finish(state, "failed", late + ", the second missed start in a row. Run a new wake test.")
+                else:
+                    finish(state, "missed", late + "; nighttime is paused. If the power was off, "
+                           "turn nighttime back on; otherwise run a wake test.")
                 return
             try:
                 healthy(pending["containers"])
@@ -379,6 +397,8 @@ def tick():
             clear_alarm(pending.get("alarm", pending["wake"]))
             if pending["test"]:
                 state["test_candidate"] = {"id": str(pending["start"]), "fingerprint": pending["fingerprint"], "at": int(now)}
+            else:
+                state.pop("missed", None)
             finish(state, "recovered", "Services recovered. Confirm the test only if the box woke automatically and its fans stopped."
                    if pending["test"] else "HomeBrain started on time and its services recovered.")
             return
@@ -392,7 +412,7 @@ def tick():
             if not config["enabled"]:
                 return
             if not trusted(state):
-                finish(state, "failed", "Hardware or kernel changed; run a new wake test.")
+                finish(state, "failed", "Hardware or firmware changed; run a new wake test.")
                 return
             if state.get("boot_id") != boot_id() or not state.get("next"):
                 finish(state, "skipped", "Started while nighttime was scheduled; staying available.")
