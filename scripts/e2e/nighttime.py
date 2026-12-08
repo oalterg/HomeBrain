@@ -268,6 +268,49 @@ def main():
             qualify()
             print("PASS: competing RTC alarm preserved and failed recovery revokes verification")
 
+            def night(late):
+                # A boot `late` seconds off the alarm was started by hand: the
+                # power was cut, or the alarm never fired.
+                cycle = api()["next"]
+                advance(now=cycle["start"] + 1)
+                tick()
+                assert api()["pending"]["phase"] == "poweroff"
+                advance(now=cycle["wake"] + late + 90, boot_at=cycle["wake"] + late, boot_id=host["boot_id"] + "+")
+                tick()
+                return api()
+
+            def health():
+                code = ("import json, sys; sys.path.insert(0, 'scripts'); import healthcheck as h; "
+                        f"h.STATE_DIR = {str(root / 'state')!r}; print(json.dumps(h.check_nighttime()))")
+                run = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True)
+                assert run.returncode == 0, run.stderr
+                return json.loads(run.stdout)["level"]
+
+            api(body={"enabled": True})
+            state = night(2 * 3600 + 14 * 60)
+            assert state["last_result"]["result"] == "missed", state["last_result"]
+            assert "due to start at 07:00 but started at 09:14" in state["last_result"]["message"]
+            assert state["verified"] and not state["config"]["enabled"] and health() == "warn"
+            gate = mcp("nighttime_set", config)
+            assert mcp("nighttime_set", config | {"confirmation_token": gate["action_id"]})["ok"]
+            assert api()["config"]["enabled"] and health() == "ok"
+            assert night(0)["last_result"]["result"] == "recovered"
+            assert night(-1800)["last_result"]["result"] == "missed"
+            api(body={"enabled": True})
+            state = night(3600)
+            assert state["last_result"]["result"] == "failed" and "second missed start" in state["last_result"]["message"]
+            assert not state["verified"] and health() == "warn"
+            api(body={"enabled": True}, code=409)
+            pending = api("/test", {})["pending"]
+            advance(now=pending["start"] + 1)
+            tick()
+            advance(now=pending["wake"] + 400, boot_at=pending["wake"] + 300, boot_id=host["boot_id"] + "+")
+            tick()
+            assert api()["last_result"]["result"] == "failed" and not api()["test_candidate"]
+            qualify()
+            print("PASS: a missed start pauses but keeps verification, agent re-enable, a good night resets the count, "
+                  "two in a row or a late wake test revoke it")
+
             advance(now=epoch("2027-03-27T21:00:00"))
             spring = api(body=config | {"start": "23:00", "end": "02:30"})["next"]
             assert spring["wake"] == epoch("2027-03-28T01:00:00")
@@ -277,10 +320,10 @@ def main():
             advance(now=autumn["start"] + 1, boot_id="manual-boot")
             tick()
             assert api()["next"]["start"] > host["now"]
-            advance(fingerprint="updated-kernel")
+            advance(fingerprint="updated-firmware")
             tick()
             assert not api()["config"]["enabled"]
-            print("PASS: DST gap/fold, manual boot stays awake, hardware/kernel change invalidates qualification")
+            print("PASS: DST gap/fold, manual boot stays awake, hardware/firmware change invalidates qualification")
 
             with sync_playwright() as p:
                 browser = p.chromium.launch()

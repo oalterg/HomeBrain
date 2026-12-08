@@ -757,9 +757,11 @@ def check_nighttime():
     except (OSError, ValueError):
         return {"id": "nighttime", "level": "warn", "summary": "Nighttime settings could not be read; automatic shutdown is unavailable"}
     last = state.get("last_result", {})
-    if last.get("result") == "failed":
+    enabled = state.get("config", {}).get("enabled")
+    # A missed start needs the owner only until they turn the schedule back on.
+    if last.get("result") == "failed" or (last.get("result") == "missed" and not enabled):
         return {"id": "nighttime", "level": "warn", "summary": last.get("message", "Nighttime needs attention")}
-    return {"id": "nighttime", "level": "ok", "summary": "Nighttime schedule enabled" if state.get("config", {}).get("enabled") else "Nighttime is disabled"}
+    return {"id": "nighttime", "level": "ok", "summary": "Nighttime schedule enabled" if enabled else "Nighttime is disabled"}
 
 
 def main():
