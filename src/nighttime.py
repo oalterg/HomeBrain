@@ -27,9 +27,10 @@ STATE = STATE_DIR / "nighttime.json"
 RTC = Path("/sys/class/rtc/rtc0/wakealarm")
 TIMER = "homebrain-nighttime.timer"
 PACKAGE_LOCKS = ("/var/lib/dpkg/lock", "/var/lib/dpkg/lock-frontend", "/var/lib/apt/lists/lock")
+LLAMA_SLOTS = "http://127.0.0.1:8001/slots"
 DEFAULT = {"enabled": False, "start": "23:00", "end": "07:00", "timezone": "Europe/Berlin"}
-# A busy backup, apt run or service restart at the start minute retries each
-# tick for this long before the night is skipped.
+# A busy backup, apt run, agent reply or service restart at the start minute
+# retries each tick for this long before the night is skipped.
 RETRY = 900
 
 
@@ -292,6 +293,17 @@ def healthy(expected=None):
     return [name for name, row in rows.items() if row.get("State") == "running"]
 
 
+def agent_answering():
+    # A shutdown now would cut the reply off mid-sentence. A server that does
+    # not answer is left to healthy(), which requires it on GPU boxes.
+    try:
+        with urllib.request.urlopen(LLAMA_SLOTS, timeout=3) as response:
+            slots = json.load(response)
+    except (OSError, ValueError):
+        return False
+    return isinstance(slots, list) and any(isinstance(s, dict) and s.get("is_processing") for s in slots)
+
+
 @contextmanager
 def package_locks():
     # Keep these POSIX locks until the power controller exits: checking and
@@ -328,6 +340,8 @@ def preflight():
     import media_jobs
     if media_jobs.active():
         raise NighttimeError("A media generation job is pending.")
+    if agent_answering():
+        raise NighttimeError("The agent is answering a message.")
     return healthy()
 
 
@@ -415,7 +429,14 @@ def tick():
                 finish(state, "failed", "Hardware or firmware changed; run a new wake test.")
                 return
             if state.get("boot_id") != boot_id() or not state.get("next"):
-                finish(state, "skipped", "Started while nighttime was scheduled; staying available.")
+                current = next_cycle(config, now - 86400)
+                if current["start"] <= now < current["wake"]:
+                    finish(state, "skipped", "Started during nighttime; staying on until the next nighttime.")
+                else:
+                    # A restart outside nighttime is not a result: keep the last
+                    # one, and any skip the owner chose, and adopt this boot.
+                    state.update(next=next_cycle(config, now + 60), boot_id=boot_id())
+                    save(state)
                 return
             cycle = state["next"]
         if now < cycle["start"]:
