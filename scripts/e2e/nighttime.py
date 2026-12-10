@@ -72,7 +72,39 @@ def fixture(root):
 
     nt.command = command
     nt.healthy = healthy
+    nt.agent_answering = lambda: bool(host().get("answering"))
     return nt
+
+
+def check_agent_answering():
+    """The real /slots probe, against a stand-in for llama-server."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    sys.path.insert(0, str(REPO / "src"))
+    import nighttime as nt
+    reply = {}
+
+    class Slots(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(reply["body"].encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Slots)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    nt.LLAMA_SLOTS = f"http://127.0.0.1:{server.server_address[1]}/slots"
+    for body, answering in (('[{"id": 0, "is_processing": false}, {"id": 1, "is_processing": true}]', True),
+                            ('[{"id": 0, "is_processing": false}]', False), ("not json", False)):
+        reply["body"] = body
+        assert nt.agent_answering() is answering, body
+    server.shutdown()
+    server.server_close()
+    assert nt.agent_answering() is False
+    print("PASS: agent reply probe: busy slot, idle slots, bad JSON, no server")
 
 
 def child(mode):
@@ -91,6 +123,8 @@ def child(mode):
 def main():
     import requests
     from playwright.sync_api import sync_playwright
+
+    check_agent_answering()
 
     with tempfile.TemporaryDirectory(prefix="hb-nighttime-e2e-") as directory:
         root = Path(directory)
@@ -240,7 +274,9 @@ def main():
                 blocked()
             advance(busy="apt-daily-upgrade.service")
             blocked()
-            advance(busy=None)
+            advance(busy=None, answering=True)
+            blocked()
+            advance(answering=False)
             with (root / "dpkg.lock").open("a") as lock:
                 fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 blocked()
@@ -249,7 +285,7 @@ def main():
             assert not api()["config"]["enabled"]
             assert api()["last_result"]["result"] == "failed"
             assert not api()["verified"]
-            print("PASS: timer rollback, manager restart, concurrent-operation barrier, update blocker, RTC failure")
+            print("PASS: timer rollback, manager restart, concurrent-operation barrier, update and agent-reply blockers, RTC failure")
 
             advance(alarm_fail=False)
             qualify()
@@ -317,13 +353,24 @@ def main():
             advance(now=epoch("2027-10-30T20:00:00"))
             autumn = api(body={"end": "02:30"})["next"]
             assert autumn["wake"] == epoch("2027-10-31T00:30:00")
-            advance(now=autumn["start"] + 1, boot_id="manual-boot")
+            # A daytime restart records nothing and keeps the owner's skip.
+            last = api()["last_result"]
+            api("/skip", {})
+            advance(boot_id="daytime-reboot")
             tick()
+            assert api()["last_result"] == last and api()["skip_start"] == autumn["start"]
+            advance(now=autumn["start"] + 1)
+            tick()
+            assert api()["last_result"]["message"] == "This nighttime interval was skipped." and not api()["pending"]
+            advance(boot_id="manual-boot")
+            tick()
+            assert api()["last_result"]["message"].startswith("Started during nighttime")
             assert api()["next"]["start"] > host["now"]
             advance(fingerprint="updated-firmware")
             tick()
             assert not api()["config"]["enabled"]
-            print("PASS: DST gap/fold, manual boot stays awake, hardware/firmware change invalidates qualification")
+            print("PASS: DST gap/fold, daytime restart keeps result and skip, manual boot at night stays awake, "
+                  "hardware/firmware change invalidates qualification")
 
             with sync_playwright() as p:
                 browser = p.chromium.launch()
