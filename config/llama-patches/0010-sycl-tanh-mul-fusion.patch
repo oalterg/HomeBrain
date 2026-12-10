@@ -1,6 +1,6 @@
 sycl: TANH in the fused unary + mul kernel
 
-HomeBrain patch on ggml-sycl. Applies on top of 0005.
+HomeBrain patch on ggml-sycl. Applies on top of 0004.
 Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 control() gates each looped layer input with tanh(forget) * cur and

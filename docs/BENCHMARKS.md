@@ -2608,3 +2608,123 @@ CPU and keeps their weights in host memory. On plain upstream, before
   decodes at 47.34–47.37 t/s short, with the same prefill. It changes the
   model's numerics (the greedy probe stops at 349 tokens instead of running
   to 400), so it isn't applied separately and arrives with the next bump.
+
+## 2026-12-10 — Arc Pro B60: the llama.cpp pin moves to `3a4d30417`
+
+The SYCL source pin moves from `8b8662c37` (2026-12-07, released in
+v2026.12.08) to master `3a4d30417` (2026-12-09), 68 upstream commits. Two of
+them overlap the series:
+
+- **#32730** (XMX enablement 2/4) adds NVFP4 to the XMX and ESIMD grouped
+  MoE GEMMs and gives NVFP4 a `[qs][d]` reorder layout. It doesn't reorder
+  NVFP4 for MoE, because its ESIMD grouped GEMM loses 3–37% on that layout.
+- **#32981** is the upstream PR behind 0005. It was merged decode-only: the
+  mat-vec and the UE4M3 scale decode, without 0005's grouped GEMM parts.
+
+The series drops 0005 and 0020 and adds four patches:
+
+| patch | purpose |
+|---|---|
+| 0026 | Upstream PR #31313 (open) at `c74cdd95f`: the lightning indexer of Qwen4's sparse attention as a vectorized kernel and an XMX one. Off unless `GGML_SYCL_LIGHTNING_INDEXER=1`, which `versions.json` sets for the Arc. |
+| 0027 | Upstream PR #34070 (open) at `6f82003e3`: a correctness fix. A strided activation was quantized in plain q8_1 where a reordered weight's mat-vec reads the q8_1 SoA layout. The PR's test fails on the B60 without it. |
+| 0028 | The loop controller fusion of 0019 runs with its output in place on its input (below). |
+| 0029 | The ESIMD grouped GEMM decodes NVFP4 in half, as 0005 did, instead of #32730's int16 codes scaled in float. |
+
+Sixteen patches are applied in order. Applied to `3a4d30417`, they
+reproduce the llama.cpp branch (`f7a35f9b7`) outside `tests/` and `docs/`.
+On the B60, `test-backend-ops` passes on the shipped source for the NVFP4
+`MUL_MAT_ID`, `MUL_MAT` and `GET_ROWS` cases (195), the Inkling 2 fusions
+(159), `TOPK_MOE` (700), `MOE_REDUCE` (8), `MUL_MAT_FUSION` (1,953),
+`FLASH_ATTN_EXT` with the indexed bias (34) and `LIGHTNING_INDEXER` (293).
+The first candidate, without 0028 and 0029, also passed the q8_0, q4_0 and
+head-size-72 flash attention, the f32, f16, bf16 and strided matmuls, the
+copies and the DeepSeek V4 and Qwen4 ops.
+
+### Qwen4
+
+Qwen4 is the production model. With the catalog flags, ctx 131072, on the
+server (the old pin on 2026-12-09, the shipped source on 2026-12-10; the
+first candidate measured the same in the 2026-12-09 window):
+
+| | `8b8662c37` + series | `3a4d30417` + series |
+|---|---:|---:|
+| prefill, 5,918 tokens | 1,450 t/s | 1,521 t/s |
+| prefill, 19,634 tokens | 1,376 t/s | 1,555 t/s |
+| prefill, 58,925 tokens (needle fill) | 1,015 t/s | 1,333 t/s |
+| decode, short | 57.7 t/s | 58.4 t/s |
+| decode after the 59K fill | 43.3 t/s | 44.0 t/s |
+
+- **The gain is the lightning indexer.** It scores every earlier token for
+  each new one, so it grows with the context. `llama-bench` with production
+  flags: 512 tokens at a 32K depth 850 t/s on the old pin, 889 on the new one
+  with the indexer off and 1,165 with it on; 4,096 tokens 1,588, 1,599 and
+  1,656 t/s. Decode 60.5, 60.9 and 60.9 t/s.
+- **Accuracy holds.** Mean KLD against a master baseline, 20 × 512 tokens of
+  wikitext: 0.0099 with the indexer, 0.0103 without, 0.0096 for master
+  against itself.
+- **The probes pass:** the needles at 59K, a tool call and its answer, the
+  image. 0028 and 0029 change no kernel Qwen4 runs.
+
+### Inkling
+
+The first candidate, without 0028 and 0029, decoded Inkling 5% slower and
+prefilled it 7% slower than production. `llama-bench`, q8_0 KV, `-ub 512`,
+interleaved, two rounds each (windows D, E and F, 2026-12-10):
+
+| build | pp2048 | tg128 |
+|---|---:|---:|
+| production: `8b8662c37` + series | 1,057 t/s | 44.4 t/s |
+| production without 0020 | 1,008 t/s | 44.2 t/s |
+| `3a4d30417` + 0002–0027 | 983 t/s | 42.2 t/s |
+| same, without #31313 and #34070 | 982 t/s | 42.2 t/s |
+| same, with the Inkling graph from before #33726 | 979 t/s | 42.3 t/s |
+| same, without #34030 | 987 t/s | 44.2 t/s |
+| `3a4d30417` + 0002–0028 | 983 t/s | 44.2 t/s |
+| `3a4d30417` + 0002–0029, shipped | 1,010 t/s | 44.2 t/s |
+
+- **The decode loss was #34030.** It makes the graph allocator reuse a
+  reshaped parent in place again. The SUB and the ADD that end Inkling's
+  loop controller then land on its input, and the generic fusion memory
+  check declined the fusion: 12 ops in every layer instead of 2 kernels.
+  Ops dispatched one by one for 4 decode tokens went from 27.7K to 33.5K
+  (`GGML_SYCL_DEBUG=1`, `llama-bench -p 0 -n 4`). The fused
+  second kernel reads each element of its inputs in the work-item that
+  writes it, so an output in place on an input is safe. 0028 allows that
+  and moves the down product to a pool buffer if the output lands on it.
+  27.8K ops, decode back to 44.2 t/s, 41.1 t/s at an 8K depth (40.9 on
+  production).
+- **The prefill loss is the NVFP4 grouped GEMM.** 0029 recovers 0005's half
+  decode: NVFP4 `MUL_MAT_ID` 4–16% faster at 4 to 512 tokens. What remains
+  is 0020's reorder, 4.5%, the same as production without 0020.
+- **Accuracy holds.** Mean KLD against the `98cc730cc` build: 0.0015 with
+  0028, 0.0015 with 0029; production 0.0017, the old build against itself
+  0.0014.
+
+On the server with production flags, ctx 196608, the projector loaded
+(production on 2026-12-09, the shipped source on 2026-12-10):
+
+| | production | shipped |
+|---|---:|---:|
+| prefill, 5,904 tokens | 946 t/s | 902 t/s |
+| prefill, 19,644 tokens | 904 t/s | 866 t/s |
+| prefill, 59,042 tokens (needle fill) | 720 t/s | 694 t/s |
+| greedy decode | 43.8 t/s | 43.6 t/s |
+| decode after the 59K fill | 33.8 t/s | 33.7 t/s |
+
+The needles and the image probe pass. The `98cc730cc` build from before the
+2026-12-07 pin still decodes faster: 47.4–47.7 t/s greedy in the same window.
+
+### The other Arc models
+
+Every catalog model for the Arc starts on the new source and answers the
+greedy and short probes: Qwen3.8-27B Q4_K_XL, Q5_K_M and Q5_K_XL (19.0–19.5
+t/s), Muse Glimmer Q5_K_M and Q5_K_XL (21.7 and 19.1 t/s), Nemotron 3.5 Bolt
+(34.1 t/s) and flint Q4_K_XL and Q3_K_XL (64.6 and 80.8 t/s).
+
+### What did not help
+
+- **0020 on #32730's layout.** Adding NVFP4 to the MoE reorder, so the mat-vec
+  reads `[qs][d]` as 0020 did, takes the reordered weight out of the ESIMD
+  grouped GEMM's remap and onto the joint_matrix kernel. Prefill 2,048 tokens
+  drops to 572 t/s. Getting 0020's 4.5% back needs its reorder-aware GEMM
+  code ported to #32730's layout tables.

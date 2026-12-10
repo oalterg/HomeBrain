@@ -16,10 +16,10 @@ test-backend-ops MUL_MAT f32/f16/bf16 and SCALE pass on SYCL0. Measured on an Ar
 Pro B60: Inkling prefill 192 -> 258 t/s at -ub 512.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 370461dd8..a837e312e 100644
+index 6a55e236f..bb62adc3e 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5228,9 +5228,101 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
+@@ -5309,9 +5309,101 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
      return src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32;
  }
  
