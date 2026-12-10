@@ -1,6 +1,6 @@
 sycl: f16 and bf16 decode GEMVs take the small-matmul kernel
 
-HomeBrain patch on ggml-sycl. Applies on top of 0020.
+HomeBrain patch on ggml-sycl. Applies on top of 0019.
 Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 Inkling's attention-sink projection is a bf16 [2304 x 24] weight against one
@@ -11,10 +11,10 @@ output GEMV (at most 32 columns and 2^20 MACs), four weights per 8-byte
 load: 7.6 us for bf16 and 5.2 us for f16 at that shape on the Arc Pro B60.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 4388a9acb..47ee979e4 100644
+index a2d59dbc6..6e64c3059 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5292,7 +5292,9 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
+@@ -5316,7 +5316,9 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
  // the same kernel: there the generic path's host cost exceeds the product's.
  static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx, const ggml_tensor * src0,
                                                  const ggml_tensor * src1, ggml_tensor * dst) {
@@ -25,7 +25,7 @@ index 4388a9acb..47ee979e4 100644
          return false;
      }
      const int64_t K = src0->ne[0], M = src0->ne[1], N = src1->ne[1];
-@@ -5317,6 +5319,37 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
+@@ -5341,6 +5343,37 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
      const int64_t n_out = M * N * B2 * B3;
      queue_ptr stream = ctx.stream();
  

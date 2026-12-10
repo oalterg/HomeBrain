@@ -1,0 +1,97 @@
+sycl: run the Inkling 2 loop controller fusion with dst in place on cur
+
+HomeBrain patch on ggml-sycl. Applies on top of 0027.
+Upstream tracking: none (a fix to 0019, the SYCL port of #33060, after upstream #34030)
+
+Since #34030 the graph allocator reuses a reshaped parent in place, so the SUB
+and the ADD that end control() land on cur. The generic fusion memory check
+rejected that, and the loop controller fell back to 12 ops in every layer.
+The fused second kernel reads cur and msg element by element, each by the
+work-item that writes that element, so dst may be either of them. A dst on
+the down product (the allocator puts it there once nothing else reads it)
+moves that product to a pool buffer.
+B60, Inkling-2-Mini, llama-bench: decode 42.2 -> 44.2 t/s, the build before
+this pin 44.4; kernel launches for 4 decode tokens 33.5K -> 27.8K (27.7K);
+KLD 0.0015 against the 98cc730cc build, 0.0014 run to run.
+
+diff --git a/ggml/src/ggml-sycl/inkling2.cpp b/ggml/src/ggml-sycl/inkling2.cpp
+index c08a0a1cd..c67324a17 100644
+--- a/ggml/src/ggml-sycl/inkling2.cpp
++++ b/ggml/src/ggml-sycl/inkling2.cpp
+@@ -400,15 +400,15 @@ static void ggml_sycl_op_depth_mix(ggml_backend_sycl_context & ctx, const ggml_t
+ // the loop controller: gate = w_down . [rms_norm(cur); rms_norm(msg)], dst = cur - tanh(w_forget . gate)*cur + tanh(w_gain . gate)*msg.
+ // the first kernel has one work-group per (rank row, token), the second one sub-group per (output channel, token)
+ 
++// gate: the down product, T rows of rank floats gate_s1 apart; the gate node's data, or a pool buffer
+ static void ggml_sycl_op_loop_ctrl(ggml_backend_sycl_context & ctx, const ggml_tensor * cur, const ggml_tensor * msg,
+                                    float eps, const ggml_tensor * w_down, const ggml_tensor * w_gain,
+-                                   const ggml_tensor * w_forget, ggml_tensor * gate, ggml_tensor * dst) {
++                                   const ggml_tensor * w_forget, float * g_d, const int64_t gate_s1, ggml_tensor * dst) {
+     const int n    = cur->ne[0];
+     const int T    = cur->ne[1];
+     const int rank = w_down->ne[1];
+ 
+-    GGML_ASSERT(cur->nb[0] == sizeof(float) && msg->nb[0] == sizeof(float) && gate->nb[0] == sizeof(float) &&
+-                dst->nb[0] == sizeof(float));
++    GGML_ASSERT(cur->nb[0] == sizeof(float) && msg->nb[0] == sizeof(float) && dst->nb[0] == sizeof(float));
+     GGML_ASSERT(w_down->ne[0] == 2 * n && w_gain->ne[0] == rank && w_forget->ne[0] == rank && w_gain->ne[1] == n &&
+                 w_forget->ne[1] == n);
+     GGML_ASSERT(T <= GGML_SYCL_LOOP_CTRL_MAX_TOKENS);
+@@ -418,13 +418,11 @@ static void ggml_sycl_op_loop_ctrl(ggml_backend_sycl_context & ctx, const ggml_t
+     const float * wd_d  = (const float *) w_down->data;
+     const float * wg_d  = (const float *) w_gain->data;
+     const float * wf_d  = (const float *) w_forget->data;
+-    float *       g_d   = (float *) gate->data;
+     float *       dst_d = (float *) dst->data;
+ 
+     const int64_t cur_s1  = cur->nb[1] / sizeof(float);
+     const int64_t msg_s1  = msg->nb[1] / sizeof(float);
+     const int64_t wd_s1   = w_down->nb[1] / sizeof(float);
+-    const int64_t gate_s1 = gate->nb[1] / sizeof(float);
+     const int64_t wg_s1   = w_gain->nb[1] / sizeof(float);
+     const int64_t wf_s1   = w_forget->nb[1] / sizeof(float);
+     const int64_t dst_s1  = dst->nb[1] / sizeof(float);
+@@ -828,15 +826,38 @@ static int try_fuse_loop_ctrl(ggml_backend_sycl_context & ctx, ggml_cgraph * cgr
+         return 0;
+     }
+ 
+-    // the down product is written by the first kernel and read by the second, so the output must not overlap it
++    // The first kernel reads cur and msg whole and writes the down product; the second reads a whole down row
++    // per token, and cur and msg element by element, each by the work-item that writes that element of dst. So
++    // dst may be cur or msg itself (the allocator computes the SUB and the ADD in place on cur once it reuses a
++    // reshaped parent), but must not overlap them otherwise, nor the weights. The allocator puts dst on the down
++    // product only once nothing after these nodes reads it; the product then goes to a pool buffer.
+     const int outs[] = { i + 3, i + n - 1 };
+-    if (!ggml_can_fuse_subgraph(cgraph, i, n, ops, outs, 2) ||
+-        !ggml_sycl_check_fusion_memory_ranges(cgraph, i, n, outs, 2) || tensors_overlap(dst, down)) {
++    if (!ggml_can_fuse_subgraph(cgraph, i, n, ops, outs, 2)) {
+         return 0;
+     }
++    for (const ggml_tensor * x : { cur, msg }) {
++        const bool in_place = x->data == dst->data && x->nb[1] == dst->nb[1];
++        if ((!in_place && tensors_overlap(x, dst)) || tensors_overlap(x, down)) {
++            return 0;
++        }
++    }
++    for (const ggml_tensor * w : { wd, wf, wg }) {
++        if (tensors_overlap(w, dst) || tensors_overlap(w, down)) {
++            return 0;
++        }
++    }
++
++    const bool                  gate_in_pool = tensors_overlap(dst, down);
++    ggml_sycl_pool_alloc<float> gate_tmp(ctx.pool());
++    float *                     g_d     = (float *) down->data;
++    int64_t                     gate_s1 = down->nb[1] / sizeof(float);
++    if (gate_in_pool) {
++        g_d     = gate_tmp.alloc((size_t) T * rank);
++        gate_s1 = rank;
++    }
+ 
+-    GGML_SYCL_DEBUG("[SYCL] inkling2 fused loop_ctrl (T %d) %s\n", (int) T, dst->name);
+-    ggml_sycl_op_loop_ctrl(ctx, cur, msg, ggml_get_op_params_f32(nd[1], 0), wd, wg, wf, down, dst);
++    GGML_SYCL_DEBUG("[SYCL] inkling2 fused loop_ctrl (T %d%s) %s\n", (int) T, gate_in_pool ? ", down in pool" : "", dst->name);
++    ggml_sycl_op_loop_ctrl(ctx, cur, msg, ggml_get_op_params_f32(nd[1], 0), wd, wg, wf, g_d, gate_s1, dst);
+     return n - 1;
+ }
+ 

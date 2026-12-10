@@ -1,0 +1,26 @@
+sycl: quantize a strided src1 in the layout MMVQ reads
+
+HomeBrain patch on ggml-sycl. Applies on top of 0026.
+Upstream PR: https://github.com/ggml-org/llama.cpp/pull/34070 (this patch is its head 6f82003e3, the test left out)
+
+A correctness fix. With a non-contiguous src1 the matmul copies it to a dense
+buffer and quantized the copy with plain q8_1, but a reordered weight's MMVQ
+kernel reads the q8_1 SoA layout, so a decode-size (<= 8 token) matmul on a
+strided activation gave wrong results. The PR's test fails on the B60 without
+it and passes 30/30 with it.
+
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 86dd047e1..15abbb0ce 100644
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -3983,8 +3983,8 @@ static void ggml_sycl_op_mul_mat(ggml_backend_sycl_context & ctx, const ggml_ten
+                         scope_op_debug_print scope_dbg_print(__func__, "/quantize_row_q8_1_sycl", dst,
+                                                              /*num_src=*/2, " : converting src1 to Q8_1");
+                         try {
+-                            quantize_row_q8_1_sycl<quantize_q8_1>(src1_ddf_i, src1_ddq_i, ne10, src1_ncols,
+-                                                                  src1_padded_col_size, stream);
++                            quantize_row_q8_1_sycl<quantize_f>(src1_ddf_i, src1_ddq_i, ne10, src1_ncols,
++                                                               src1_padded_col_size, stream);
+                         } catch (const sycl::exception & exc) {
+                             std::cerr << "Quantize_row_q8_1_sycl error" << exc.what()
+                                       << "Exception caught at file:" << __FILE__ << ", line:" << __LINE__ << std::endl;

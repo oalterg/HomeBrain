@@ -14,7 +14,7 @@ an output that overlaps an input. Other MoE models with up to 15 used
 experts take it too. test-backend-ops covers it as MOE_REDUCE.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 47ee979e4..b9afd12ab 100644
+index 6e64c3059..0b1a22874 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 @@ -91,6 +91,7 @@
@@ -25,7 +25,7 @@ index 47ee979e4..b9afd12ab 100644
  #include "ggml-sycl/pool.hpp"
  #include "ggml-sycl/xmx-compat.hpp"
  #include "ggml-sycl/cross_entropy_loss.hpp"
-@@ -7624,6 +7625,20 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
+@@ -7659,6 +7660,20 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
  static void ggml_backend_sycl_graph_optimize(ggml_backend_t backend, ggml_cgraph * cgraph,
                                                ggml_backend_graph_optimize_params * params) {
      GGML_UNUSED(backend);

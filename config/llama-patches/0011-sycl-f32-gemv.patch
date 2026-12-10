@@ -13,10 +13,10 @@ aligned rows, a work-group per output splits K across float4 loads.
 Hadamard-hinted products keep their transform.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index a837e312e..99a59cf70 100644
+index bb62adc3e..a2d59dbc6 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5230,7 +5230,9 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
+@@ -5311,7 +5311,9 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
  
  // Many independent tiny products dst[:, :, b] = src0[:, :, b]^T src1[:, :, b] (f32), e.g. Inkling 2's
  // per-token attention over earlier block outputs. The generic path issues one GEMM per batch, which
@@ -27,7 +27,7 @@ index a837e312e..99a59cf70 100644
  static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx, const ggml_tensor * src0,
                                                  const ggml_tensor * src1, ggml_tensor * dst) {
      if (src0->type != GGML_TYPE_F32 || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
-@@ -5238,7 +5240,11 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
+@@ -5319,7 +5321,11 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
      }
      const int64_t K = src0->ne[0], M = src0->ne[1], N = src1->ne[1];
      const int64_t B2 = src1->ne[2], B3 = src1->ne[3];
@@ -40,7 +40,7 @@ index a837e312e..99a59cf70 100644
          return false;
      }
      if (B2 % src0->ne[2] != 0 || B3 % src0->ne[3] != 0) {
-@@ -5254,6 +5260,31 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
+@@ -5335,6 +5341,31 @@ static bool ggml_sycl_mul_mat_small_batched_f32(ggml_backend_sycl_context & ctx,
      const int64_t n_out = M * N * B2 * B3;
      queue_ptr stream = ctx.stream();
  
