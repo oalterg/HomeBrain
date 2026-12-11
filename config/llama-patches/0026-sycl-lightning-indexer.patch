@@ -492,7 +492,7 @@ index fe6004434..654b264aa 100644
  
  static constexpr int GGML_SYCL_FG_BN = 32;
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 0b1a22874..86dd047e1 100644
+index 611f22131..1982f919f 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 @@ -111,6 +111,9 @@ int g_ggml_sycl_fa_onednn = 1;

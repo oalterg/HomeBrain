@@ -581,7 +581,7 @@ index 5e40c88fb..78579adad 100644
  #endif // SYCL_FLASH_ATTN
  }
 diff --git a/ggml/src/ggml-sycl/fattn.cpp b/ggml/src/ggml-sycl/fattn.cpp
-index 0395ca317..187e274f6 100644
+index 7bb0689c4..f248fb4fb 100644
 --- a/ggml/src/ggml-sycl/fattn.cpp
 +++ b/ggml/src/ggml-sycl/fattn.cpp
 @@ -153,10 +153,13 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
@@ -611,7 +611,7 @@ index 0395ca317..187e274f6 100644
          (standard_shape || glm_mla_shape) &&
          Q->ne[1] >= 32 && K->ne[1] >= 1024 &&
          max_bias == 0.0f && logit_softcap == 0.0f &&
-@@ -254,6 +260,17 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
+@@ -255,6 +261,17 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
          return BEST_FATTN_KERNEL_NONE;
      }
  
@@ -629,7 +629,7 @@ index 0395ca317..187e274f6 100644
      // q4_0 / q8_0 K/V decode and small batches on Xe2: read the cache directly, no F16 copy of K and V
      if (ggml_sycl_flash_attn_ext_dpas_supported(device, dst)) {
          return BEST_FATTN_KERNEL_DPAS;
-@@ -267,7 +284,7 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
+@@ -268,7 +285,7 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
  
      // Fused-XMX path: oneDNN Graph SDPA (flash attention). Strictly
      // additive -- taken only when statically supported, otherwise falls through to VEC/TILE below.
@@ -639,10 +639,10 @@ index 0395ca317..187e274f6 100644
      }
  
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 7b9636e93..e011a1588 100644
+index a9ad25867..fd8ebfbeb 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -8058,8 +8058,9 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -8095,8 +8095,9 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
          case GGML_OP_SOLVE_TRI:
              return op->src[0]->ne[0] <= SYCL_SOLVE_TRI_MAX_N && op->src[1]->ne[0] <= SYCL_SOLVE_TRI_MAX_K;
          case GGML_OP_FLASH_ATTN_EXT:
