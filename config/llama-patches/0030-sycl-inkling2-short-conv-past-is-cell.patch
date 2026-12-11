@@ -1,0 +1,57 @@
+sycl: allow the Inkling 2 short conv fusion when past is the state cell
+
+HomeBrain patch on ggml-sycl. Applies on top of 0029.
+Upstream tracking: none yet (a fix to 0019; the upcoming SYCL port of #33060 carries it). CUDA fixed it in #33504.
+
+Since upstream #30139 the recurrent states are read in place, so the short
+conv's past is a view of the cache cell that the state store writes. The
+fusion's memory check rejected that, and every one of Inkling's 192 short
+convs per token ran unfused (ssm_conv + concat). One work-item runs the whole
+sequence of a channel and loads its past values before it stores new ones, so
+past may be the cell when a work-item covers the whole run.
+B60, Inkling-2-Mini, llama-bench (-fa 1, q8_0 KV, -ub 512): decode 44.2 ->
+48.3 t/s (the 98cc730cc build before #30139: 47.7), prefill 1,010 = 1,010;
+fused short convs per decode token 0 -> 192, unfused op launches for 4 tokens
+13.9K -> 7.4K; SHORT_CONV tests 82/82. The fusion runs at decode only (one
+work-item per sequence, Ts <= 8), so perplexity runs at -ub 1, 16 x 128
+tokens: KLD 0.0032 against the build without it (0.000001 run to run), PPL
+10.543 vs 10.541. Against a CPU reference: 0.0047 with the fusion, 0.0051
+without (99.9th percentile 0.19 vs 0.52). The difference is rounding (icpx
+-fp-model=fast reassociates the fused sum), not lost accuracy.
+
+diff --git a/ggml/src/ggml-sycl/inkling2.cpp b/ggml/src/ggml-sycl/inkling2.cpp
+index c67324a17..60876ec0e 100644
+--- a/ggml/src/ggml-sycl/inkling2.cpp
++++ b/ggml/src/ggml-sycl/inkling2.cpp
+@@ -1096,6 +1096,12 @@ static int try_fuse_short_conv(ggml_backend_sycl_context & ctx, ggml_cgraph * cg
+     // residual and cur at a token right before it writes dst there, so dst may be either of them in place when one
+     // work-item has the whole sequence; any other overlap is rejected
+     const bool cur_in_place = cur->data == dst->data;
++    // one work-item runs the whole sequence of a channel, so it reads all its inputs before it writes any output
++    const bool one_run      = cur_in_place || Ts <= 8;
++    // with the recurrent states read in place from the cache, past is the cell itself: a work-item loads its K - 1 past values into registers before it stores the new ones at the same addresses
++    const bool past_is_cell = one_run && kw == 1 && past->data == cell->data &&
++                              past->nb[1] == (size_t) ch_s * sizeof(float) &&
++                              past->nb[2] == (size_t) seq_s * sizeof(float);
+     if ((cur_in_place && Ts > 64) || (!cur_in_place && tensors_overlap(cur, dst)) ||
+         (resid && resid->data != dst->data && tensors_overlap(resid, dst)) || tensors_overlap(cell, dst) ||
+         (resid && tensors_overlap(resid, cell))) {
+@@ -1103,6 +1109,9 @@ static int try_fuse_short_conv(ggml_backend_sycl_context & ctx, ggml_cgraph * cg
+     }
+     for (const ggml_tensor * t : { cell, (const ggml_tensor *) dst }) {
+         for (const ggml_tensor * src : { past, w, dyn }) {
++            if (t == cell && src == past && past_is_cell) {
++                continue;
++            }
+             if (src && tensors_overlap(t, src)) {
+                 return 0;
+             }
+@@ -1128,7 +1137,7 @@ static int try_fuse_short_conv(ggml_backend_sycl_context & ctx, ggml_cgraph * cg
+     args.state_ch_s                = ch_s;
+     args.state_seq_s               = seq_s;
+     args.kw                        = kw;
+-    args.run                       = cur_in_place || Ts <= 8 ? Ts : 1;
++    args.run                       = one_run ? Ts : 1;
+     args.C                         = C;
+     args.K                         = K;
+     args.Ts                        = Ts;

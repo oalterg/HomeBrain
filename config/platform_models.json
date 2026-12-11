@@ -1,7 +1,7 @@
 {
   "default": "Muse-Glimmer-30B-UD-Q4_K_XL",
   "platform_defaults": {
-    "x86_64-sycl-xe": "Muse-Glimmer-30B-UD-Q5_K_XL"
+    "x86_64-sycl-xe": "Qwen4-35B-A3B-UD-Q4_K_M"
   },
   "models": [
     {
@@ -273,10 +273,10 @@
         }
       },
       "benchmark": {
-        "tg_ts": 43.6,
-        "pp_ts": 902,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 3a4d30417 + patches 0002-0029, SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 196608, -b 2048 -ub 512",
-        "notes": "902 t/s prefill at a 5,904-token prompt, 866 at 19,644 and 694 averaged over a 59,042-token fill at ctx 196608 with the projector loaded; 43.6 t/s greedy decode, 33.7 after the fill. Measured 2026-12-10. The previous pin 8b8662c37 measured 946, 904, 720, 43.8 and 33.8 in the window before; the gap in prefill is the NVFP4 expert reorder (patch 0020), which upstream #32730's grouped GEMM layouts do not take yet. The 98cc730cc build of 2026-11-27 measured 971 and 925 t/s prefill and 47.6 t/s greedy decode (47.4-47.7 again on 2026-12-09); the 8b8662c37 pin lost that decode. KL divergence against the 98cc730cc build 0.0015 (0.0014 run to run). See docs/BENCHMARKS.md. Vendor-reported (not measured here): Terminal-Bench 2.1 71.6, MCP-Atlas 82.7, BrowseComp 79.0, destructive actions 10.2%."
+        "tg_ts": 47.5,
+        "pp_ts": 904,
+        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 39e074877 + patches 0002-0030, SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 196608, -b 2048 -ub 512",
+        "notes": "47.5 t/s greedy decode and 904 t/s prefill at a 5,904-token prompt on the server (ctx 196608, without the projector); llama-bench decode 48.2 t/s and prefill 1,010 t/s at 2,048 tokens. Measured 2026-12-11. Patch 0030 brings the decode back: since upstream #30139 the Inkling 2 short conv fusion never ran, which cost the 8b8662c37 and 3a4d30417 pins about 8% (llama-bench 44.2 t/s on both 3a4d30417 + series and 39e074877 without 0030). The 98cc730cc build of 2026-11-27 measured 47.6 t/s greedy. Prefill is unchanged by the pin (1,010 = 1,010). KL divergence against the 98cc730cc build 0.0015 (0.0014 run to run, at -ub 512). See docs/BENCHMARKS.md. Vendor-reported (not measured here): Terminal-Bench 2.1 71.6, MCP-Atlas 82.7, BrowseComp 79.0, destructive actions 10.2%."
       },
       "default": false
     },
@@ -296,19 +296,19 @@
       "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -ot \"per_layer_token_embd=CPU,blk.(3[6-9]).ffn_.*_exps=CPU\" -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\"}'",
       "profiles": {
         "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -ot \"per_layer_token_embd=CPU,blk.(3[6-9]).ffn_.*_exps=CPU\" -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\"}' --no-mmproj-offload",
+          "context_window": 196608,
+          "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -ot \"per_layer_token_embd=CPU,blk.(3[4-9]).ffn_.*_exps=CPU\" -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\"}'",
           "mmproj_filename": "mmproj-Qwen4-35B-A3B-F16.gguf",
           "mmproj_url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/mmproj-F16.gguf",
           "mmproj_min_size_bytes": 850000000,
-          "notes": "Measured 2026-12-10 on the SYCL pin 3a4d30417 + patches 0002-0029, first measured 2026-12-07 on master c8abb2d84 + #33385 + the SYCL upstream queue. Qwen4-35B-A3B (qwen4exp): 40 layers in 10 groups of 3 Gated DeltaNet + 1 Qwen Sparse Attention, 256 experts (8 used), 4 hyper-connections, an MTP layer (not used here). Every quant ships a second file, the 10.7 GiB IQ4_NL per-layer n-gram table, passed with --ple and kept in RAM (-ot per_layer_token_embd=CPU, about 11 GB of page cache). All layers on the GPU does not fit at ctx 131072 (the 1.1 GiB compute buffer fails with 23.4 GiB allocated), so the routed experts of blocks 36-39 run on the CPU: 22.06 GiB after loading, +96 MiB after a 58,925-token fill. 58.4 t/s decode short (55.8 greedy) and 44.0 t/s after the fill; prefill 1,000 t/s at 772 tokens, 1,521 at 5,918, 1,555 at 19,634 and 1,333 averaged over the fill; both needles retrieved. On the previous pin 8b8662c37: 57.7 short, 1,450 at 5,918, 1,376 at 19,634 and 1,015 over the fill. The gain is the lightning indexer of the sparse attention (patch 0026, upstream PR #31313), on with GGML_SYCL_LIGHTNING_INDEXER=1, which versions.json sets for the Arc; it grows with the context (llama-bench: 512 tokens at a 32K depth 889 t/s off, 1,165 on). The tool call (exec) parses and the tool-role follow-up answers. Vision with the F16 projector on the CPU (--no-mmproj-offload): a 1024x1024 test image (1,056 tokens) in 13.4 s, 4000x3000 (2,099 tokens) in 35.8 s, both read correctly. Needs llama.cpp with #33626 (qwen4exp) and #33385, and #31313 for long-context prefill; other platforms' pinned builds cannot load it, so the entry lists x86_64-sycl-xe in platforms. Reasoning uses reasoning_effort xhigh/high/low/off (template default high); shipped at low."
+          "notes": "Measured 2026-12-11 on the SYCL pin 39e074877 + patches 0002-0030, first measured 2026-12-07 on master c8abb2d84 + #33385 + the SYCL upstream queue. Qwen4-35B-A3B (qwen4exp): 40 layers in 10 groups of 3 Gated DeltaNet + 1 Qwen Sparse Attention, 256 experts (8 used), 4 hyper-connections, an MTP layer (not used here). Every quant ships a second file, the 10.7 GiB IQ4_NL per-layer n-gram table, passed with --ple and kept in RAM (-ot per_layer_token_embd=CPU, about 11 GB of page cache). The Arc default since 2026-12-11: ctx 196608 with the F16 vision projector on the GPU. That leaves room for the experts of blocks 0-33 only, so the routed experts of blocks 34-39 run on the CPU: 23.08 GiB (23,629 MiB) allocated after loading and after a 58,925-token fill, about 590 MiB below the 24,219 MiB the driver allows. 54.3 t/s decode short (55.1 greedy) and 41.7 t/s after the fill; prefill 1,010 t/s at 772 tokens, 1,395 at 5,918, 1,429 at 19,634 and 1,249 averaged over the fill; both needles retrieved. On 2026-12-09 the same configuration filled 186,581 tokens (536 t/s, 28.3 t/s decode after it) and found both needles. Vision on the GPU: a 1024x1024 test image (1,056 tokens) in about 5 s, 4000x3000 (2,099 tokens) in 4.4 s (2026-12-09), both read correctly; with the projector on the CPU (--no-mmproj-offload, the 131072 profile before 2026-12-11) they took 13.4 and 35.8 s. Against that 131072 profile (experts of blocks 36-39 on the CPU) the two extra CPU blocks cost about 7% decode (58.4 -> 54.3) and 8% prefill (1,521 -> 1,395 at 5,918 tokens) for 50% more context and images on the GPU. ctx 262144 needs blocks 32-39 on the CPU (46.9 t/s decode short) and is not shipped. The long-context prefill comes from the lightning indexer of the sparse attention (patch 0026, upstream PR #31313), on with GGML_SYCL_LIGHTNING_INDEXER=1, which versions.json sets for the Arc. Upstream #33007 (in this pin) lets backends attend through the selected K/V rows, but SYCL does not take that path yet, so the mask path runs as before. The tool call (exec) parses and the tool-role follow-up answers. Needs llama.cpp with #33626 (qwen4exp) and #33385, and #31313 for long-context prefill; other platforms' pinned builds cannot load it, so the entry lists x86_64-sycl-xe in platforms. Reasoning uses reasoning_effort xhigh/high/low/off (template default high); shipped at low."
         }
       },
       "benchmark": {
-        "tg_ts": 58.4,
-        "pp_ts": 1521,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 3a4d30417 + patches 0002-0029, SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 131072, -b 2048 -ub 1024, GGML_SYCL_LIGHTNING_INDEXER=1",
-        "notes": "1,521 t/s prefill at a 5,918-token prompt, 1,555 at 19,634 and 1,333 averaged over a 58,925-token fill; 58.4 t/s decode short, 44.0 after the fill. Measured 2026-12-10; the previous pin 8b8662c37 measured 1,450, 1,376, 1,015, 57.7 and 43.3 in the window before. KL divergence against a master baseline 0.0099 (0.0096 run to run). See docs/BENCHMARKS.md."
+        "tg_ts": 54.3,
+        "pp_ts": 1395,
+        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 39e074877 + patches 0002-0030, SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 196608, -b 2048 -ub 1024, experts of blocks 34-39 on the CPU, projector on the GPU, GGML_SYCL_LIGHTNING_INDEXER=1",
+        "notes": "1,395 t/s prefill at a 5,918-token prompt, 1,429 at 19,634 and 1,249 averaged over a 58,925-token fill; 54.3 t/s decode short, 41.7 after the fill; a 1024x1024 image in about 5 s. Measured 2026-12-11 (two warmed runs). The same configuration on the previous pin 3a4d30417 measured 1,365, 1,391, 1,209, 54.2 and 41.3. The previous catalog configuration (ctx 131072, experts of blocks 36-39 on the CPU, projector on the CPU) measured 1,521, 1,555, 1,333, 58.4 and 44.0 and 13.4 s per image on 3a4d30417. KL divergence against a master baseline 0.0102 (0.0096-0.0099 run to run). See docs/BENCHMARKS.md."
       },
       "default": false
     }

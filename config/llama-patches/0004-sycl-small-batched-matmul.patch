@@ -1,6 +1,6 @@
 sycl: one GEMM for a broadcast 2-D src0, and a kernel for many tiny f32 matmuls
 
-HomeBrain patch on ggml-sycl. Applies on top of 0003.
+HomeBrain patch on ggml-sycl. Applies on top of 0002.
 Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 Inkling 2 issues thousands of tiny matmuls per graph: the relative-bias table
@@ -16,10 +16,10 @@ test-backend-ops MUL_MAT f32/f16/bf16 and SCALE pass on SYCL0. Measured on an Ar
 Pro B60: Inkling prefill 192 -> 258 t/s at -ub 512.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 6a55e236f..bb62adc3e 100644
+index fd8ebfbeb..322fbc288 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5309,9 +5309,101 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
+@@ -5318,9 +5318,101 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
      return src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32;
  }
  

@@ -10,10 +10,10 @@ strided activation gave wrong results. The PR's test fails on the B60 without
 it and passes 30/30 with it.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 86dd047e1..15abbb0ce 100644
+index 1982f919f..ec181c5fe 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -3983,8 +3983,8 @@ static void ggml_sycl_op_mul_mat(ggml_backend_sycl_context & ctx, const ggml_ten
+@@ -3992,8 +3992,8 @@ static void ggml_sycl_op_mul_mat(ggml_backend_sycl_context & ctx, const ggml_ten
                          scope_op_debug_print scope_dbg_print(__func__, "/quantize_row_q8_1_sycl", dst,
                                                               /*num_src=*/2, " : converting src1 to Q8_1");
                          try {

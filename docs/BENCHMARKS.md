@@ -2728,3 +2728,121 @@ t/s), Muse Glimmer Q5_K_M and Q5_K_XL (21.7 and 19.1 t/s), Nemotron 3.5 Bolt
   grouped GEMM's remap and onto the joint_matrix kernel. Prefill 2,048 tokens
   drops to 572 t/s. Getting 0020's 4.5% back needs its reorder-aware GEMM
   code ported to #32730's layout tables.
+
+## 2026-12-11 — Arc Pro B60: the llama.cpp pin moves to `39e074877`, Inkling decode is back, Qwen4 at 196K
+
+The SYCL source pin moves from `3a4d30417` (released in v2026.12.10) to
+master `39e074877` (2026-12-10), 32 upstream commits. Among them:
+
+- **#32784** (non-contiguous `src0` in SYCL `SCALE`) is upstream's version
+  of 0003, so 0003 is dropped.
+- **#34164** runs Qwen4's per-layer-embedding convolution as
+  `ggml_conv_2d_dw_direct`.
+- **#33696** and **#33323** are SYCL fixes (a range overflow in the
+  non-contiguous unary copy, and a guard on DeepSeek's 576/512 head sizes).
+- **#33007** gives Qwen4's sparse attention the selected cache rows as K/V
+  row lists instead of a mask over the whole cache. On CUDA it gains 5-7%
+  decode at 64K-131K context and nothing at 16K. It needs two backend pieces:
+  flash attention over row lists, and the internal op
+  `ggml_internal_top_k_rows` that builds the lists (a `GGML_OP_CUSTOM`, CPU
+  and CUDA only). llama probes both, and SYCL has neither, so it logs "Flash
+  Attention over K/V rows not supported, set to disabled" and keeps the mask
+  path, as before. The open SYCL PR #33487 adds the first piece; with it the
+  log and the Qwen4 numbers stay the same (60K fill 1,247 vs 1,249 t/s,
+  decode 54.4 vs 54.3, llama-bench at 32K and 64K depth within noise), so it
+  is not shipped. A SYCL port of the internal op is the missing part.
+
+One patch is added:
+
+| patch | purpose |
+|---|---|
+| 0030 | The Inkling 2 short conv fusion (0019) runs again (below). |
+
+Sixteen patches are applied in order. Applied to `39e074877`, they
+reproduce the llama.cpp branch (`bd8703bad`) outside `tests/` and `docs/`.
+On the B60, `test-backend-ops` passes on that source in 20 groups, 4,263
+tests: `FLASH_ATTN_EXT` with the indexed bias (34), at head size 128 with
+q8_0 K (399), 256 (176) and 72 (900); NVFP4 `MUL_MAT_ID` (109) and
+`MUL_MAT` (78); `GET_ROWS` (230); the Inkling 2 fusions (155); `SSM_CONV`
+(75); `GATED_DELTA_NET` (98); `TOPK_MOE` (700); `MOE_REDUCE` (8);
+`LIGHTNING_INDEXER` (293); `TOP_K` (534); `TOP_K_MASK` (38); `CPY` (430);
+`SCALE` (6). `CONV_2D_DW` aborts on the BF16 kernels that #34164 added to
+its tests: SYCL reports the op as supported for every kernel type, but its
+kernel takes only F32 and F16. Qwen4's PLE convolution kernel is F16, so
+Qwen4 does not reach it.
+
+### Inkling: the short conv fusion was dead since #30139
+
+Since upstream #30139 (2026-11-27) the graph reads the recurrent states in
+place, so the short conv's `past` is a view of the cache rows that the state
+store writes. 0019's overlap check rejected that, and none of Inkling's 192
+short convs per decode token were fused on the `8b8662c37`, `3a4d30417` or
+`39e074877` pins. That was the decode loss against the `98cc730cc` build of
+2026-11-27 (47.7 → 44.2 t/s). The fused kernel is safe with it: one work-item
+per channel and sequence loads its past values into registers before it
+stores the new state. CUDA allowed the same case in #33504; 0030 is that
+change.
+
+llama-bench, Inkling-2-Mini, `-fa 1`, q8_0 KV, `-ub 512`, two interleaved
+rounds of two repetitions:
+
+| build | pp2048 | tg128 |
+|---|---:|---:|
+| production (`3a4d30417` + series) | 1,010 t/s | 44.2 t/s |
+| `39e074877` + series without 0030 | 1,010 t/s | 44.2 t/s |
+| `39e074877` + series (shipped) | 1,010 t/s | 48.2 t/s |
+
+- Decode op census (4 tokens): fused short convs 0 → 960, separate op
+  launches 13.9K → 7.4K. `SHORT_CONV` tests: 82/82, 78 of them fused.
+- The server (ctx 196608, no projector) decodes 47.5 t/s greedy and
+  prefills 904 t/s at 5,904 tokens.
+- KL divergence. A prompt batch never runs the fusion (it needs one
+  work-item per sequence), so perplexity at `-ub 512` checks the rest of
+  the pin: 0.0015 against the `98cc730cc` build with and without 0030
+  (0.0014 run to run). At `-ub 1` every token takes the decode path, over
+  16 × 128 tokens of wikitext: 0030 against the build without it 0.0032
+  (0.000001 run to run), perplexity 10.543 vs 10.541. That is rounding, not
+  lost accuracy: against a CPU reference (`-dev none`, f16 KV) the build
+  with 0030 measures 0.0047 (99.9th percentile 0.19) and the build without
+  it 0.0051 (0.52). icpx compiles ggml-sycl with `-fp-model=fast`, which
+  reassociates the fused sum differently from `SSM_CONV`'s.
+
+### Qwen4: 196K context with vision on the GPU is the Arc default
+
+Qwen4 is the production model, and the Arc's default for new boxes
+(`platform_defaults`, previously Muse Glimmer 30B UD-Q5_K_XL). The profile
+moves from ctx 131072 with the experts of blocks 36-39 on the CPU and the
+vision projector on the CPU to ctx 196608, blocks 34-39 on the CPU and the
+projector on the GPU. Server; the `39e074877` column is the mean of two
+warmed runs on 2026-12-11, the `3a4d30417` columns are one run each from the
+2026-12-10 windows (the 131072 image time from 2026-12-09):
+
+| | 131072, CPU projector, `3a4d30417` | 196608, GPU projector, `3a4d30417` | 196608, GPU projector, `39e074877` |
+|---|---:|---:|---:|
+| prefill, 5,918 tokens | 1,521 t/s | 1,365 t/s | 1,395 t/s |
+| prefill, 19,634 tokens | 1,555 t/s | 1,391 t/s | 1,429 t/s |
+| prefill, 58,925 tokens (needle fill) | 1,333 t/s | 1,209 t/s | 1,249 t/s |
+| decode, short | 58.4 t/s | 54.2 t/s | 54.3 t/s |
+| decode after the fill | 44.0 t/s | 41.3 t/s | 41.7 t/s |
+| image, 1024x1024 | 13.4 s | 5.1 s | about 5 s |
+
+- The two extra CPU blocks cost about 7% decode and 8% prefill, for 50%
+  more context and images in a third of the time. Both needles were found
+  at every size; on 2026-12-09 the 196608 profile filled 186,581 tokens
+  (536 t/s) and still found them.
+- VRAM: 23,629 MiB allocated after loading and after the fill, about 590
+  MiB below what the driver allows.
+- llama-bench at a 32K depth stays within run-to-run noise of `3a4d30417`
+  (pp512 1,110 t/s and tg64 49.3 on 2026-12-10; 1,121-1,182 and 47.4-50.5 in
+  three runs of `39e074877` on two days).
+- KL divergence against the master baseline: 0.0102 (0.0096-0.0099 run to
+  run).
+
+### The other Arc models
+
+Each started on `39e074877` + series (with #33487) and answered a short
+prompt, a greedy prompt and a 6K prefill. Decode was the same as on
+`3a4d30417` + series (2026-12-10): Muse Glimmer 30B UD-Q5_K_XL 19.1 t/s
+(19.1), Nemotron 3.5 Bolt 34.1 (34.1), flint UD-Q4_K_XL 65.1 short and 64.8
+greedy (62.3 and 64.6), Qwen3.8 27B UD-Q4_K_XL 19.0 (not run on
+`3a4d30417`).
