@@ -258,8 +258,16 @@ get_system_config_status() {
             ;;
     esac
 
+    # SSH over the private network: a developer option, only where the client
+    # is installed (scripts/tailnet_firewall.sh reads the same key).
+    local remote_ssh="unsupported"
+    if command -v tailscale >/dev/null 2>&1; then
+        remote_ssh="disabled"
+        if [[ "${REMOTE_SSH:-}" == "true" ]]; then remote_ssh="enabled"; fi
+    fi
+
     local current_model="${AI_MODEL_ID:-}"
-    echo "{\"watchdog\": \"$wd_status\", \"pci\": \"$pci_status\", \"cron\": \"$cron_status\", \"llama_server\": \"$llama_status\", \"openclaw\": \"$ai_status\", \"whisper\": \"$whisper_status\", \"ai_model_id\": \"$current_model\"}"
+    echo "{\"watchdog\": \"$wd_status\", \"pci\": \"$pci_status\", \"cron\": \"$cron_status\", \"remote_ssh\": \"$remote_ssh\", \"llama_server\": \"$llama_status\", \"openclaw\": \"$ai_status\", \"whisper\": \"$whisper_status\", \"ai_model_id\": \"$current_model\"}"
 }
 
 # --- Helper: Install Dependencies ---
@@ -3604,6 +3612,18 @@ case "${1:-}" in
         ;;
     watchdog)
         configure_watchdog "${2}"
+        ;;
+    remote_ssh)
+        # The developer option: SSH also reachable over the private network.
+        case "${2:-}" in
+            enable)  update_env_var REMOTE_SSH true ;;
+            disable) update_env_var REMOTE_SSH false ;;
+            *) die "Usage: utilities.sh remote_ssh enable|disable" ;;
+        esac
+        if command -v tailscale >/dev/null 2>&1; then
+            bash "${INSTALL_DIR}/scripts/tailnet_firewall.sh" \
+                || die "The private network filter could not be updated."
+        fi
         ;;
     cron)
         configure_nc_cron

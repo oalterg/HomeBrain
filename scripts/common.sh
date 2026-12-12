@@ -2315,6 +2315,10 @@ ensure_tailscale() {
     fi
     if command -v tailscale >/dev/null 2>&1 && command -v tailscaled >/dev/null 2>&1 \
         && [[ "$(tailscale version 2>/dev/null | head -1)" == "$want_ver" ]]; then
+        # A running client keeps running if the filter fails here: cutting the
+        # owner off mid-update is worse than the exposure it already had. Its
+        # next start is filtered or does not happen.
+        ensure_tailnet_firewall || log_warn "The private network filter could not be installed."
         systemctl enable --now tailscaled
         return $?
     fi
@@ -2351,6 +2355,10 @@ ensure_tailscale() {
     rm -rf "$tmp"
     hash -r 2>/dev/null || true
     systemctl daemon-reload
+    if ! ensure_tailnet_firewall; then
+        log_warn "The private network filter could not be installed; tailscaled stays stopped."
+        return 1
+    fi
     # restart, not start: on an upgrade the old daemon is still the one running.
     systemctl enable tailscaled >/dev/null 2>&1 || true
     if ! systemctl restart tailscaled; then
@@ -2358,6 +2366,22 @@ ensure_tailscale() {
         return 1
     fi
     log_info "Installed tailscale $(tailscale version 2>/dev/null | head -1)."
+}
+
+# ensure_tailnet_firewall — tailscaled starts only behind the filter of
+# scripts/tailnet_firewall.sh (its ExecStartPre), and a running one gets the
+# filter now. Idempotent; run as root.
+TAILNET_FIREWALL_DROPIN=/etc/systemd/system/tailscaled.service.d/homebrain-firewall.conf
+ensure_tailnet_firewall() {
+    local want
+    want="[Service]
+ExecStartPre=/bin/bash ${INSTALL_DIR}/scripts/tailnet_firewall.sh"
+    if [[ "$(cat "$TAILNET_FIREWALL_DROPIN" 2>/dev/null)" != "$want" ]]; then
+        mkdir -p "$(dirname "$TAILNET_FIREWALL_DROPIN")" || return 1
+        printf '%s\n' "$want" > "$TAILNET_FIREWALL_DROPIN" || return 1
+        systemctl daemon-reload
+    fi
+    bash "${INSTALL_DIR}/scripts/tailnet_firewall.sh"
 }
 
 # --- The box's place on the private network, carried in backups ------------

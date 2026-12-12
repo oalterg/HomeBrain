@@ -476,6 +476,71 @@ def check_remote_access(env):
     return result("Remote access", SKIP, "This box is set up for the local network only.")
 
 
+TAILNET_CHAIN = "HOMEBRAIN_TAILNET"
+
+
+def tailnet_filter():
+    """(chain rules, tailscale0 jumps to them) from iptables, or None when the
+    client is not installed. Rules are None when the chain is missing. IO seam.
+    """
+    if not os.path.exists("/usr/bin/tailscale"):
+        return None
+
+    def ipt(*args):
+        return subprocess.run(["iptables", "-w", "-t", "mangle", *args],
+                              capture_output=True, text=True, timeout=10)
+
+    listing = ipt("-S", TAILNET_CHAIN)
+    if listing.returncode != 0 and "permission denied" in (listing.stderr or "").lower():
+        raise PermissionError("iptables needs root")
+    rules = listing.stdout.splitlines() if listing.returncode == 0 else None
+    jump = ipt("-C", "PREROUTING", "-i", "tailscale0", "-j", TAILNET_CHAIN).returncode == 0
+    return rules, jump
+
+
+def ssh_takes_passwords():
+    """True or False from the running sshd's effective config, None when it
+    cannot be read. IO seam."""
+    try:
+        out = subprocess.run(["/usr/sbin/sshd", "-T"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "passwordauthentication":
+            return value.strip() == "yes"
+    return None
+
+
+def check_tailnet_filter(env):
+    """The private network reaches the apps, not SSH or the box's other ports.
+
+    See scripts/tailnet_firewall.sh. SSH is open only with the developer
+    option, and then it must take keys only.
+    """
+    name = "Remote access ports"
+    try:
+        state = tailnet_filter()
+    except Exception as e:
+        return result(name, FAIL, "Could not read the private network filter.", str(e)[:200])
+    if state is None:
+        return result(name, SKIP, "The private network client is not installed.")
+    rules, jump = state
+    if not rules or not jump or rules[-1] != f"-A {TAILNET_CHAIN} -j DROP":
+        return result(name, FAIL,
+                      "Every port of this box, SSH included, is open to your whole private network.",
+                      "Run an update. It installs the filter that keeps the private network to the apps.")
+    if not any("--dport 22 " in r for r in rules):
+        return result(name, OK, "Your private network reaches the apps only, not SSH.")
+    if ssh_takes_passwords() is False:
+        return result(name, OK,
+                      "Your private network reaches the apps and SSH (the developer option). SSH takes keys only.")
+    return result(name, FAIL,
+                  "SSH is open to your whole private network (the developer option) and takes passwords.",
+                  "Turn password login off (PasswordAuthentication no in /etc/ssh/sshd_config.d/01-homebrain.conf), "
+                  "or turn SSH over remote access off in Settings.")
+
+
 def check_version(local_version, latest_version, channel="stable"):
     # get_local_version() returns the literal string "unknown" for a box that
     # is not on a released ref — a dev checkout, or one built from a branch.
@@ -527,6 +592,7 @@ def run_all(env, *, now=None, storage_dir="/mnt/backup",
         check_offsite(env, now),
         check_instance_secrets(env),
         check_remote_access(env),
+        check_tailnet_filter(env),
         check_version(local_version, latest_version, channel),
     ]
     return {"checks": rows, "summary": summarise(rows), "ran_at": int(now)}

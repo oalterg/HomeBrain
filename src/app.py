@@ -3925,7 +3925,7 @@ def update_system_config():
     action = data.get("action")   # enable/disable or gen3/gen2
 
     # Whitelist features and actions
-    if feature not in ["watchdog", "cron", "pci", "openclaw"]:
+    if feature not in ["watchdog", "cron", "pci", "openclaw", "remote_ssh"]:
         return jsonify({"error": "Invalid feature"}), 400
 
     # Pi-only features (check by boot config path existence)
@@ -3950,6 +3950,11 @@ def update_system_config():
         target = "gen3" if action == "enable" else "gen2" 
         cmd = f"bash {SCRIPT_UTILITIES} pci {target}"
         label = f"Configure PCIe ({target})"
+    elif feature == "remote_ssh":
+        # Developer option: SSH over the private network (scripts/tailnet_firewall.sh).
+        if action not in ["enable", "disable"]: return jsonify({"error": "Invalid action"}), 400
+        cmd = f"bash {shlex.quote(SCRIPT_UTILITIES)} remote_ssh {safe_action}"
+        label = f"SSH over remote access ({'on' if action == 'enable' else 'off'})"
     elif feature == "openclaw":
         update_env_var("ENABLE_OPENCLAW", "true" if action == "enable" else "false")
         if action == "enable":

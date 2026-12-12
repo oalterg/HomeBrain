@@ -49,6 +49,9 @@ below).
 - [ ] From a phone on mobile data, with Tailscale on: dashboard (4443), Nextcloud (9443) and Home Assistant (10000) load without certificate errors
 - [ ] Nextcloud: log in, upload a file, confirm it persists
 - [ ] Reboot the box: the four addresses answer again with nothing restarted by hand
+- [ ] From the same phone: SSH to the box's private-network address is refused (times out); from the home network it still works
+- [ ] Settings -> System Configuration -> **SSH over remote access** on: SSH over the private network connects, and the self-test row **Remote access ports** fails until `sshd -T` shows `passwordauthentication no`. Off again: refused again
+- [ ] `sudo iptables -t mangle -S HOMEBRAIN_TAILNET` ends in `-j DROP`, `systemctl cat tailscaled` shows the `homebrain-firewall.conf` drop-in, and after `sudo systemctl restart tailscaled` the four addresses still answer
 
 ### A2 — Tunnel leftovers (update cleanup)
 

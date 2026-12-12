@@ -300,6 +300,20 @@ A public address can only use 443, 8443 and 10000. Three apps take all
 three, so the dashboard sits on a port that cannot be made public. That is
 structural, and `test_mesh.py` pins it.
 
+**Nothing else of the box is on the private network.** The box joins as a
+full device, so without a filter every port it listens on was reachable from
+the whole network: SSH with a password login, Caddy's 80/443, mDNS (issue
+#300). `scripts/tailnet_firewall.sh` drops everything on `tailscale0` except
+the four ports above, ping, and replies to connections the box opened.
+tailscaled runs it before it starts (a systemd drop-in written by
+`ensure_tailnet_firewall`), so a box whose filter cannot be installed does not
+join the network. The rules sit in mangle PREROUTING, ahead of Tailscale's
+accept-everything `ts-input` and Docker's port forwarding.
+Settings -> System Configuration -> **SSH over remote access** lets SSH
+through as well, for developers; the self-test fails while SSH then still
+takes passwords. Tailscale's own peer port is dropped with the rest, so
+Taildrop to the box does not work.
+
 ### Open questions, answered or not
 
 - **Q1 (ports).** Accepted as proposed.
