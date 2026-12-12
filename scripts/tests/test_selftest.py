@@ -30,6 +30,8 @@ def _no_real_io(monkeypatch):
     monkeypatch.setattr(selftest, "http", lambda *a, **k: (0, "unreachable"))
     monkeypatch.setattr(selftest, "offsite_listing", lambda: None)
     monkeypatch.setattr(selftest, "newest_archive", lambda d: None)
+    monkeypatch.setattr(selftest, "tailnet_filter", lambda: None)
+    monkeypatch.setattr(selftest, "ssh_takes_passwords", lambda: None)
 
 
 # --- the summary contract ---------------------------------------------------
@@ -354,6 +356,61 @@ def test_no_key_yet_is_a_skip():
 
 def test_local_only_box_skips_remote_access():
     assert selftest.check_remote_access({"DEPLOYMENT_MODE": "local"})["status"] == SKIP
+
+
+# What iptables -S prints for the chain scripts/tailnet_firewall.sh installs.
+FILTER_APPS = [
+    "-N HOMEBRAIN_TAILNET",
+    "-A HOMEBRAIN_TAILNET -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN",
+    "-A HOMEBRAIN_TAILNET -p tcp -m multiport --dports 9443,8443,10000,4443 -j RETURN",
+    "-A HOMEBRAIN_TAILNET -p icmp -j RETURN",
+    "-A HOMEBRAIN_TAILNET -j DROP",
+]
+FILTER_SSH = FILTER_APPS[:3] + ["-A HOMEBRAIN_TAILNET -p tcp -m tcp --dport 22 -j RETURN"] + FILTER_APPS[3:]
+
+
+def test_no_private_network_client_skips_the_filter():
+    assert selftest.check_tailnet_filter({})["status"] == SKIP
+
+
+def test_apps_only_filter_passes(monkeypatch):
+    monkeypatch.setattr(selftest, "tailnet_filter", lambda: (FILTER_APPS, True))
+    r = selftest.check_tailnet_filter({})
+    assert r["status"] == OK and "not SSH" in r["detail"]
+
+
+@pytest.mark.parametrize("state", [
+    (None, False),                 # never installed: an old box
+    (FILTER_APPS, False),          # chain without the jump from tailscale0
+    (FILTER_APPS[:-1], True),      # no final drop
+])
+def test_an_open_private_network_fails(monkeypatch, state):
+    monkeypatch.setattr(selftest, "tailnet_filter", lambda: state)
+    r = selftest.check_tailnet_filter({})
+    assert r["status"] == FAIL and "SSH included" in r["detail"]
+
+
+def test_developer_ssh_with_keys_only_passes(monkeypatch):
+    monkeypatch.setattr(selftest, "tailnet_filter", lambda: (FILTER_SSH, True))
+    monkeypatch.setattr(selftest, "ssh_takes_passwords", lambda: False)
+    r = selftest.check_tailnet_filter({})
+    assert r["status"] == OK and "keys only" in r["detail"]
+
+
+@pytest.mark.parametrize("passwords", [True, None])
+def test_developer_ssh_that_may_take_passwords_fails(monkeypatch, passwords):
+    """Unknown counts as passwords: the check fails closed."""
+    monkeypatch.setattr(selftest, "tailnet_filter", lambda: (FILTER_SSH, True))
+    monkeypatch.setattr(selftest, "ssh_takes_passwords", lambda: passwords)
+    r = selftest.check_tailnet_filter({})
+    assert r["status"] == FAIL and "01-homebrain.conf" in r["hint"]
+
+
+def test_unreadable_filter_is_a_failure(monkeypatch):
+    def boom():
+        raise PermissionError("iptables needs root")
+    monkeypatch.setattr(selftest, "tailnet_filter", boom)
+    assert selftest.check_tailnet_filter({})["status"] == FAIL
 
 
 def test_version_behind_is_a_failure():

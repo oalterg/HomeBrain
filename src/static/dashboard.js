@@ -1787,6 +1787,12 @@ async function loadSystemConfig() {
             setToggle('sys-wd-status', data.watchdog, 'enabled');
         }
         setToggle('sys-cron-status', data.cron, 'cron', { cron: 'System cron', ajax: 'AJAX' });
+        // Only where the private network client is installed.
+        if (data.remote_ssh && data.remote_ssh !== 'unsupported') {
+            const row = document.getElementById('remote-ssh-row');
+            if (row) row.style.display = 'table-row';
+            setToggle('sys-ssh-status', data.remote_ssh, 'enabled', { enabled: 'On', disabled: 'Off' });
+        }
         if (data.pci !== 'unsupported') {
             const row = document.getElementById('pci-row');
             if (row) row.style.display = 'table-row';
@@ -2206,8 +2212,8 @@ function showSetupLog() {
 async function toggleSystem(feature) {
     if (feature === 'openclaw') return toggleAiStack();
 
-    const el = document.getElementById(
-        feature === 'watchdog' ? 'sys-wd-status' : (feature === 'cron' ? 'sys-cron-status' : 'sys-pci-status'));
+    const ids = { watchdog: 'sys-wd-status', cron: 'sys-cron-status', remote_ssh: 'sys-ssh-status' };
+    const el = document.getElementById(ids[feature] || 'sys-pci-status');
     const current = el.dataset.val;
     let action, title, body;
 
@@ -2219,6 +2225,17 @@ async function toggleSystem(feature) {
         action = 'enable';
         title = 'Enforce system cron for Nextcloud?';
         body = 'System cron is more reliable than Nextcloud’s AJAX scheduler.';
+    } else if (feature === 'remote_ssh') {
+        action = current === 'enabled' ? 'disable' : 'enable';
+        if (action === 'enable') {
+            title = 'Allow SSH over remote access?';
+            body = 'This is for developers. Every device on your private network can then try to log in to this box ' +
+                'over SSH, with the account password unless password login is turned off. Use SSH keys. ' +
+                'The self-test reports a failure while SSH still takes passwords.';
+        } else {
+            title = 'Turn off SSH over remote access?';
+            body = 'SSH then works only from your home network. Your private network reaches only the apps.';
+        }
     } else {
         action = current === 'gen3' ? 'disable' : 'enable';
         title = `Switch PCIe to ${action === 'enable' ? 'Gen 3 (experimental)' : 'Gen 2 (stable)'}?`;

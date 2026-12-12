@@ -979,6 +979,18 @@
                             </div>
                         </td>
                     </tr>
+                    <tr id="remote-ssh-row" style="display:none;">
+                        <td>
+                            <strong>SSH over remote access</strong><br>
+                            <small class="muted">For developers. While it is off, your private network reaches only the apps.</small>
+                        </td>
+                        <td style="text-align:right;">
+                            <div class="row-actions">
+                                <span id="sys-ssh-status" class="skeleton sk-mid"></span>
+                                <button onclick="toggleSystem('remote_ssh')">Toggle</button>
+                            </div>
+                        </td>
+                    </tr>
                     <tr>
                         <td>
                             <strong>Redis caching</strong><br>

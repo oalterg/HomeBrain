@@ -168,3 +168,5 @@ jobs:
           sudo apt-get install -y -qq avahi-daemon avahi-utils libnss-mdns
       - name: LAN edge integration (TLS, firewall, mDNS, updater cgroup)
         run: sudo bash scripts/tests/test_lan_edge.sh
+      - name: Private network reaches the apps only (tailscale0 filter, own namespaces)
+        run: sudo bash scripts/tests/test_tailnet_firewall.sh

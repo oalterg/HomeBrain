@@ -112,7 +112,7 @@ On each box: `passwd` for every account that has a password, choosing something 
 the product name. Better, while you are there:
 
 ```
-# /etc/ssh/sshd_config.d/homebrain.conf
+# /etc/ssh/sshd_config.d/01-homebrain.conf
 PasswordAuthentication no
 PermitRootLogin no
 ```
@@ -120,7 +120,17 @@ PermitRootLogin no
 after installing your public key with `ssh-copy-id`. Password auth is the single biggest practical
 risk on this list, because item 6 hands over root by way of the `docker` group.
 
-**Verify:** key login works, password login is refused, and you still have a session open while
+The `01-` matters. sshd keeps the first value it reads and reads `sshd_config.d/*.conf` in
+alphabetical order. Raspberry Pi OS and Ubuntu cloud images ship `50-cloud-init.conf` with
+`PasswordAuthentication yes`, which wins over any file that sorts after it.
+
+With remote access on, SSH is not reachable over the private network
+(`scripts/tailnet_firewall.sh`), only from the home network. Settings -> System Configuration ->
+**SSH over remote access** opens it for developers. The self-test then fails while SSH still takes
+passwords.
+
+**Verify:** `sudo sshd -T | grep -i passwordauthentication` prints `no` (reading the file is not
+enough), key login works, password login is refused, and you still have a session open while
 you test — do not lock yourself out of a box you cannot reach physically.
 
 ### 7. Factory password

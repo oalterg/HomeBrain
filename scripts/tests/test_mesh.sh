@@ -116,6 +116,29 @@ else
     bad "a private-network port collides with Caddy, or the list could not be read ('$ports')"
 fi
 
+echo "the private network reaches the apps only"
+# scripts/tailnet_firewall.sh lets through exactly the ports mesh.py publishes.
+fw="$REPO_ROOT/scripts/tailnet_firewall.sh"
+fw_ports="$(sed -n 's/^APP_PORTS=//p' "$fw" | tr ',' '\n' | sort -n | tr '\n' ' ')"
+py_ports="$(tr ' ' '\n' <<< "$ports" | grep . | sort -n | tr '\n' ' ')"
+expect "the filter's ports are the published ones" "$py_ports" "$fw_ports"
+# tailscaled starts behind the filter: the drop-in is written before the
+# install path restarts the daemon, and the refresh path applies it to a
+# running one.
+cs="$REPO_ROOT/scripts/common.sh"
+body="$(sed -n '/^ensure_tailscale() {/,/^}/p' "$cs")"
+if [[ $(grep -c 'ensure_tailnet_firewall' <<< "$body") -ge 2 ]] \
+    && [[ $(grep -n 'ensure_tailnet_firewall' <<< "$body" | tail -1 | cut -d: -f1) -lt $(grep -n 'systemctl restart tailscaled' <<< "$body" | cut -d: -f1) ]]; then
+    ok "ensure_tailscale installs the filter on both paths, before the restart"
+else
+    bad "ensure_tailscale does not put tailscaled behind the filter"
+fi
+if grep -q 'ExecStartPre=/bin/bash ${INSTALL_DIR}/scripts/tailnet_firewall.sh' "$cs"; then
+    ok "the drop-in runs the filter before tailscaled starts"
+else
+    bad "no ExecStartPre drop-in for the filter"
+fi
+
 echo "identity carried in a backup"
 # The file is the device. It goes only into an encrypted archive, restore only
 # stages it, and resume is the one place it is put where the client reads it.
