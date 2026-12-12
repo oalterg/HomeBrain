@@ -27,7 +27,9 @@
           "config/llama-patches/0027-sycl-strided-src1-quantize.patch",
           "config/llama-patches/0028-sycl-inkling2-loop-ctrl-in-place.patch",
           "config/llama-patches/0029-sycl-nvfp4-esimd-half.patch",
-          "config/llama-patches/0030-sycl-inkling2-short-conv-past-is-cell.patch"
+          "config/llama-patches/0030-sycl-inkling2-short-conv-past-is-cell.patch",
+          "config/llama-patches/0031-sycl-flash-attn-kv-rows.patch",
+          "config/llama-patches/0032-sycl-qsa-top-k-rows.patch"
         ],
         "cmake_flags": "-DGGML_SYCL=ON -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx -DGGML_SYCL_F16=ON -DLLAMA_OPENSSL=OFF -DCMAKE_BUILD_TYPE=Release",
         "oneapi": {
