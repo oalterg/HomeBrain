@@ -169,4 +169,7 @@ jobs:
       - name: LAN edge integration (TLS, firewall, mDNS, updater cgroup)
         run: sudo bash scripts/tests/test_lan_edge.sh
       - name: Private network reaches the apps only (tailscale0 filter, own namespaces)
-        run: sudo bash scripts/tests/test_tailnet_firewall.sh
+        run: |
+          sudo bash scripts/tests/test_tailnet_firewall.sh
+          # its servers must not outlive it: on a box they keep the login open, and shutdown refuses
+          if pgrep -af 'python3 (- (22|9443|8099)|-m http.server 8088)'; then echo "test servers left running"; exit 1; fi
