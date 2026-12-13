@@ -2947,8 +2947,12 @@ whisper on the GPU:
   a transcription, and a 4000x3000 image during one (6.0 s, transcription
   2.36 s) all pass. No GPU faults, resets or evictions in the kernel log.
 - A picture job (Krea 2 in ComfyUI) stops only llama-server; whisper stays,
-  and ComfyUI takes the rest of the card (19.9 GiB, 0 MiB free). Voice notes
-  during the job took 0.67-0.90 s, the picture was ready, chat came back.
+  and ComfyUI peaked at 19.9 GiB next to it. Voice notes during the job took
+  0.67-0.90 s, the picture was ready, chat came back.
+- Free VRAM is the `free:` field of `vram_mm`, not `clear_free:` on the same
+  line (freed memory not yet cleared, 0 right after a restart). The free
+  numbers above match the arithmetic: 24,480 - 23,359 - 841 leaves 280 MiB,
+  of which the driver keeps about 45.
 - ggml-vulkan sends its uploads to a transfer-only queue when the driver has
   one. On the Arc that is the copy engine, where llama-server's copies crashed
   the GPU in September, so `ANV_QUEUE_OVERRIDE=b=0` hides it and uploads run
