@@ -57,6 +57,9 @@ def fixture(root):
                 raise nt.NighttimeError("Simulated RTC programming failure")
             nt.RTC.write_text(args[-1])
         if "poweroff" in args:
+            if current.get("poweroff_refused"):
+                # What systemctl --check-inhibitors=yes prints with an SSH session open.
+                raise nt.NighttimeError("systemctl failed: User admin is logged in on sshd.")
             with (root / "power_requests.jsonl").open("a") as f:
                 f.write(json.dumps({"at": current["now"], "alarm": nt.RTC.read_text()}) + "\n")
         if args[0] == "timedatectl":
@@ -280,12 +283,19 @@ def main():
             with (root / "dpkg.lock").open("a") as lock:
                 fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 blocked()
+            # A logged-in user makes systemd refuse the poweroff: the box stays on, so it is a blocker, not a failure.
+            advance(poweroff_refused=True)
+            blocked()
+            assert api()["config"]["enabled"] and api()["verified"]
+            assert (root / "wakealarm").read_text() == "0"
+            assert "refused to shut down: User admin is logged in" in api()["last_result"]["message"]
+            advance(poweroff_refused=False)
             advance(busy=None, alarm_fail=True, now=api()["next"]["start"] + 1)
             tick()
             assert not api()["config"]["enabled"]
             assert api()["last_result"]["result"] == "failed"
             assert not api()["verified"]
-            print("PASS: timer rollback, manager restart, concurrent-operation barrier, update and agent-reply blockers, RTC failure")
+            print("PASS: timer rollback, manager restart, concurrent-operation barrier, update, agent-reply and refused-shutdown blockers, RTC failure")
 
             advance(alarm_fail=False)
             qualify()
