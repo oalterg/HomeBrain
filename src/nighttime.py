@@ -464,7 +464,17 @@ def tick():
                 save(state)
                 # Normal system shutdown lets Docker stop containers without
                 # marking unless-stopped containers as manually stopped.
-                command("systemctl", "--check-inhibitors=yes", "poweroff")
+                try:
+                    command("systemctl", "--check-inhibitors=yes", "poweroff")
+                except NighttimeError as e:
+                    # systemd refused before stopping anything: someone is logged in, or a program holds a shutdown
+                    # lock. The box stayed on, so this waits and then skips the night like any other busy check,
+                    # and keeps the schedule and its wake test.
+                    clear_alarm(state["pending"]["alarm"])
+                    state.pop("pending")
+                    save(state)
+                    raise NighttimeError("The system refused to shut down: "
+                                         + str(e).removeprefix("systemctl failed: ")) from None
                 # Retain the barrier until systemd stops this controller.
                 time.sleep(180)
                 raise NighttimeError("Shutdown did not complete.")
