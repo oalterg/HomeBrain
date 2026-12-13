@@ -2846,3 +2846,67 @@ prompt, a greedy prompt and a 6K prefill. Decode was the same as on
 (19.1), Nemotron 3.5 Bolt 34.1 (34.1), flint UD-Q4_K_XL 65.1 short and 64.8
 greedy (62.3 and 64.6), Qwen3.8 27B UD-Q4_K_XL 19.0 (not run on
 `3a4d30417`).
+
+## 2026-12-13 — Arc Pro B60: Qwen4 attends to its selected K/V rows
+
+Qwen4's sparse-attention layers pick about 2,000 cache rows per token. Since
+v2026.12.12 the Arc reads only those rows (upstream #33007's "Flash Attention
+over K/V rows"): 0031 is #33487 (flash attention over row lists), 0032 builds
+the lists (`ggml_internal_top_k_rows`, a HomeBrain port; CPU and CUDA have it
+upstream). Before, attention read every cache row through a mask, so decode
+slowed down with depth. 0033 fixes the prompt side: a prompt shares one list
+per 8 tokens, and the DPAS kernel walked the list's padding too (up to 8x the
+work), which made v2026.12.12 read prompts about 11% slower.
+
+Server, production flags (ctx 196608, experts of blocks 34-39 on the CPU,
+q8_0 KV, -ub 1024), one window on 2026-12-13, one run each. The mask path is
+the same build with `LLAMA_KV_ROWS_DISABLE=1`; its numbers match v2026.12.11
+(58,925-token fill 1,249 t/s, decode after it 41.7):
+
+| | mask path (v2026.12.11) | 0031 + 0032 (v2026.12.12) | + 0033 |
+|---|---:|---:|---:|
+| prefill, 19,634 tokens | 1,419 t/s | 1,142 t/s | 1,381 t/s |
+| prefill, 58,925 tokens (needle fill) | 1,249 t/s | 1,114 t/s | 1,307 t/s |
+| decode after the fill | 41.8 t/s | 48.1 t/s | 48.3 t/s |
+| decode, short | 54.4 t/s | 53.2 t/s | 52.3 t/s |
+
+llama-bench, same flags (pp1024 on 2026-12-13, tg64 on 2026-12-12 and 12-13,
+one run each):
+
+| | mask path | 0031 + 0032 | + 0033 |
+|---|---:|---:|---:|
+| pp1024, depth 0 | 1,424 | 1,194 | 1,404 |
+| pp1024, depth 4096 | 1,445 | 1,102 | 1,341 |
+| pp1024, depth 16384 | 1,341 | 1,095 | 1,263 |
+| pp1024, depth 49152 | 1,132 | 1,057 | 1,268 |
+| tg64, depth 32768 | 45.8 | 50.2-50.8 | 51.0 |
+| tg64, depth 65536 | 41.3-41.6 | 48.3-49.0 | |
+| tg64, depth 131072 | 33.6 | 44.9 | |
+
+- Decode gains grow with depth: +10% at 32K, +17% at 64K, +34% at 131K. 0033
+  changes no decode code (one query per list keeps the old kernel path), so
+  its short-decode difference is run-to-run noise.
+- Prompts: with 0033 the 59K fill is 5% faster than the mask path, a 20K
+  prompt 3% slower. Below about 25K depth the row lists still lose 1-7% in
+  llama-bench, likely because the DPAS kernel reads each list's K/V twice per
+  8 tokens (two 4-token tiles) where the mask path runs one dense XMX GEMM.
+  A 64-row DPAS tile is the next candidate.
+- Quality: KL divergence of 0031 + 0032 against the master baseline 0.0115
+  (SYCL run-to-run floor 0.011). Perplexity at 16K context, 3 chunks: 5.833
+  (0031 + 0032) and 5.841 (+ 0033), +/- 0.091, separate runs. Greedy output
+  with 0033 is identical to without it, and both needles were found at 59K.
+- Ops: FLASH_ATTN_EXT 5,017/5,017 (126/126 row-list cases again with 0033),
+  top_k_rows 57/57, TOP_K_MASK 38/38.
+- Inkling-2-Mini's attention kernels changed with #33487: KL divergence
+  0.0018 before and 0.0020 after, decode 48.2 and 48.1 t/s.
+
+Three patches are added (0031 and 0032 in v2026.12.12):
+
+| patch | purpose |
+|---|---|
+| 0031 | Upstream PR #33487 (open) at `37b278a9f`: flash attention over K/V row lists, ggml only. |
+| 0032 | `ggml_internal_top_k_rows` for SYCL: the row list of each token or group of 8, and its mask. |
+| 0033 | The DPAS kernel stops each grouped list at its last row instead of walking the padding. |
+
+Nineteen patches are applied in order. Applied to `39e074877`, they
+reproduce the tested `ggml/src` and `src` trees exactly.
