@@ -3,7 +3,7 @@ requests==2.34.2
 python-dotenv==1.2.4
 flask-limiter==4.1.1
 redis==8.2.0
-gunicorn==26.0.0
+gunicorn==27.0.1
 cryptography==51.0.1
 # OpenClaw control UI is proxied through the manager so a single
 # authenticated origin (master-password session) serves both. WS support
