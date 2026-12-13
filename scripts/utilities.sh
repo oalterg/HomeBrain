@@ -1296,6 +1296,7 @@ setup_llama_server() {
     local MIN_HEALTHY_VRAM=""
     local MMPROJ_NAME="" MMPROJ_URL="" MMPROJ_MIN=""
     local PLE_NAME="" PLE_URL="" PLE_MIN=""
+    local WHISPER_GPU=false
     if [[ -f "$MODELS_FILE" ]] && [[ -n "$MODEL_NAME" ]]; then
         # Derive model id from filename (strip extension)
         local model_id
@@ -1338,6 +1339,8 @@ setup_llama_server() {
             "($_sel | ${_prof}.ple_url // .ple_url) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
         PLE_MIN=$(jq -r --arg id "$model_id" --arg tag "$HB_PLATFORM_TAG" --arg dtag "$_dtag" \
             "($_sel | ${_prof}.ple_min_size_bytes // .ple_min_size_bytes) // empty" "$MODELS_FILE" 2>/dev/null || echo "")
+        # Optional: speech-to-text fits on the GPU next to this model (set_whisper_device)
+        WHISPER_GPU=$(whisper_gpu_wanted "$model_id")
     fi
     # Download before the fast path: a language GGUF already on disk must not
     # skip a projector that is not there yet, or the restarted server comes up
@@ -1377,10 +1380,14 @@ setup_llama_server() {
         generate_llama_service "$LLAMA_BIN" "$MODEL_PATH" "$CTX_SIZE" "$EXTRA_FLAGS"
         systemctl daemon-reload
         systemctl enable llama-server
+        # whisper leaves the GPU before a model without room for it loads, and
+        # comes back once a model with room is up
+        [[ "$WHISPER_GPU" == true ]] || set_whisper_device cpu
         systemctl restart llama-server
         enable_gpu_recover_timer
         wait_for_llama_health "$HEALTH_URL" 600 || return 1
         verify_llama_allocation "$HEALTH_URL" "$MIN_HEALTHY_VRAM"
+        [[ "$WHISPER_GPU" != true ]] || set_whisper_device gpu
         return 0
     fi
 
@@ -1404,11 +1411,13 @@ setup_llama_server() {
     log_info "[5/5] Deploying llama-server service..."
     generate_llama_service "$LLAMA_BIN" "$MODEL_PATH" "$CTX_SIZE" "$EXTRA_FLAGS"
     systemctl daemon-reload
+    [[ "$WHISPER_GPU" == true ]] || set_whisper_device cpu
     systemctl enable --now llama-server
     enable_gpu_recover_timer
 
     wait_for_llama_health "$HEALTH_URL" 600 || return 1
     verify_llama_allocation "$HEALTH_URL" "$MIN_HEALTHY_VRAM"
+    [[ "$WHISPER_GPU" != true ]] || set_whisper_device gpu
     return 0
 }
 
@@ -1577,8 +1586,9 @@ generate_whisper_services() {
     # --- whisper-server (internal, WAV-only) ---
     # --no-gpu: run speech-to-text on CPU so the 35B LLM keeps the full 16 GB VRAM
     # (frees ~777 MiB — the headroom that lets the LLM run >=80K context without
-    # compute-buffer eviction). large-v3-turbo is fast enough on CPU for the seldom
-    # voice-message path. See docs/BENCHMARKS.md (2026-06-17 headroom sweep).
+    # compute-buffer eviction). See docs/BENCHMARKS.md (2026-06-17 headroom sweep).
+    # This is the default and the fallback; set_whisper_device moves whisper to
+    # the GPU with a drop-in when the model's profile leaves room (whisper_gpu).
     cat > /etc/systemd/system/whisper-server.service <<EOF
 [Unit]
 Description=whisper.cpp speech-to-text server
@@ -1661,6 +1671,87 @@ refresh_whisper_runtime() {
     fi
 }
 
+# Speech-to-text on the GPU, where the language model leaves room for it.
+# The unit above runs whisper on the CPU, the default for every card. A model
+# profile sets whisper_gpu when it leaves room next to it: on the B60, Qwen4 at
+# 196K leaves about 1.1 GiB and whisper large-v3-turbo takes 841 MiB, with at
+# least 235 MiB still free after fills, images and the keep-alive. A voice note
+# then takes 0.6-2.5 s instead of 16-45 s (docs/BENCHMARKS.md, 2026-12-13).
+# The placement is a drop-in, so the unit itself stays the CPU fallback.
+
+# model id -> "true" when its profile for this platform puts whisper on the GPU
+whisper_gpu_wanted() {
+    local models_file="${SCRIPT_DIR}/../config/platform_models.json"
+    [[ -n "${1:-}" && -f "$models_file" ]] || { echo false; return 0; }
+    jq -r --arg id "$1" --arg tag "${HB_PLATFORM_TAG:-}" --arg dtag "${HB_PLATFORM_TAG:-}-${HB_GPU_DRIVER:-none}" \
+        '[.models[] | select(.id == $id) | ((.profiles[$dtag] // .profiles[$tag] // {}).whisper_gpu // .whisper_gpu)]
+         | first // false' "$models_file" 2>/dev/null || echo false
+}
+
+# The unit's command without --no-gpu, with Vulkan back on. Intel's Vulkan
+# driver also offers a copy-engine queue, which ggml takes for its uploads;
+# copies on the Arc copy engine crashed the GPU in September, so it is hidden
+# and uploads run on the render queue.
+_whisper_gpu_dropin() {
+    local unit=/etc/systemd/system/whisper-server.service cmd
+    cmd=$(awk '/^ExecStart=/ {on = 1} on {line = $0; sub(/\\$/, "", line); printf "%s ", line; if ($0 !~ /\\$/) exit}' "$unit" \
+        | sed -e 's/^ExecStart=//' -e 's/ --no-gpu / /' | tr -s ' ' | sed 's/ $//')
+    [[ -n "$cmd" ]] || return 1
+    printf '%s\n' '# Written by set_whisper_device: the language model leaves room for speech-to-text on the GPU.' \
+        '[Service]' \
+        'UnsetEnvironment=GGML_DISABLE_VULKAN' \
+        'Environment="ANV_QUEUE_OVERRIDE=b=0"' \
+        'ExecStart=' \
+        "ExecStart=${cmd}"
+}
+
+# gpu | cpu [--no-restart]. Restarts whisper (and its proxy) only on a change.
+# Callers move whisper to the CPU before the language model starts and to the
+# GPU once it is healthy, so the two never need more than the card has.
+set_whisper_device() {
+    local mode="$1" restart="${2:-}" dropin=/etc/systemd/system/whisper-server.service.d/20-gpu.conf want="" have
+    [[ -f /etc/systemd/system/whisper-server.service ]] || return 0
+    if [[ "$mode" == gpu ]]; then
+        want=$(_whisper_gpu_dropin) || { log_warn "whisper-server.service has no ExecStart; speech-to-text stays on the CPU."; return 0; }
+    fi
+    have=$(cat "$dropin" 2>/dev/null || true)
+    [[ "$want" != "$have" ]] || return 0
+    if [[ -n "$want" ]]; then
+        mkdir -p "$(dirname "$dropin")"
+        printf '%s\n' "$want" > "$dropin"
+        log_info "Speech-to-text moves to the GPU."
+    else
+        rm -f "$dropin"
+        log_info "Speech-to-text moves to the CPU."
+    fi
+    systemctl daemon-reload
+    [[ "$restart" != "--no-restart" ]] || return 0
+    local proxy=0
+    systemctl is-active --quiet whisper-proxy && proxy=1
+    if systemctl is-active --quiet whisper-server; then
+        systemctl restart whisper-server || log_warn "whisper-server did not restart; check journalctl -u whisper-server."
+        [[ "$proxy" == 0 ]] || systemctl start whisper-proxy || log_warn "whisper-proxy did not start."
+    fi
+    return 0
+}
+
+# The placement the configured model asks for. It moves whisper to the GPU only
+# while the language model is up, so whatever it already holds is counted. A
+# whisper already on the GPU gets its drop-in rewritten from the current unit,
+# so a regenerated unit (new model or paths) never runs a stale command.
+apply_whisper_device() {
+    local restart="${1:-}" model_id="${AI_MODEL_FILENAME:-}"
+    model_id="${model_id%.gguf}"
+    if [[ "$(whisper_gpu_wanted "$model_id")" != true ]]; then
+        set_whisper_device cpu "$restart"
+    elif [[ -f /etc/systemd/system/whisper-server.service.d/20-gpu.conf ]] \
+        || curl -sf -m 3 http://127.0.0.1:8001/health >/dev/null 2>&1; then
+        set_whisper_device gpu "$restart"
+    else
+        log_info "The language model is not up; speech-to-text stays where it is."
+    fi
+}
+
 setup_whisper_server() {
     log_info "=== Setting up whisper-server (speech-to-text) ==="
     load_env
@@ -1705,6 +1796,7 @@ setup_whisper_server() {
     if [[ -x "$WHISPER_BIN" ]] && [[ -f "$MODEL_PATH" ]]; then
         log_info "whisper-server and model already present. Syncing services and starting..."
         generate_whisper_services "$WHISPER_BIN" "$MODEL_PATH"
+        apply_whisper_device --no-restart
         systemctl daemon-reload
         systemctl enable whisper-server whisper-proxy
         systemctl restart whisper-server
@@ -1734,6 +1826,7 @@ setup_whisper_server() {
     # --- [5/5] Deploy services and start ---
     log_info "[5/5] Deploying whisper-server + proxy services..."
     generate_whisper_services "$WHISPER_BIN" "$MODEL_PATH"
+    apply_whisper_device --no-restart
     systemctl daemon-reload
     systemctl enable --now whisper-server
     systemctl enable --now whisper-proxy
@@ -3792,6 +3885,10 @@ case "${1:-}" in
         ;;
     refresh_whisper_runtime)
         refresh_whisper_runtime
+        ;;
+    apply_whisper_device)
+        load_env
+        apply_whisper_device
         ;;
     refresh_llama_runtime)
         # Env-only SYCL changes (the OpenCL ICD path) must land without a

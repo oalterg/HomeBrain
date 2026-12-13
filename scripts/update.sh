@@ -362,6 +362,15 @@ fi
 
 bash "$INSTALL_DIR/scripts/utilities.sh" refresh_whisper_runtime \
     || log_warn "Whisper CPU isolation refresh failed — check logs."
+# Speech-to-text on the GPU when the configured model leaves room for it.
+bash "$INSTALL_DIR/scripts/utilities.sh" apply_whisper_device \
+    || log_warn "Whisper GPU placement failed — check logs."
+# picture.sh install copies the ComfyUI launcher once; keep it current.
+COMFY_LAUNCHER="${HOMEBRAIN_HOME:-/home/homebrain}/comfy-xpu.sh"
+if [[ -f "$COMFY_LAUNCHER" ]] && ! cmp -s "$INSTALL_DIR/config/comfy-xpu.sh" "$COMFY_LAUNCHER"; then
+    install -o homebrain -g homebrain -m 755 "$INSTALL_DIR/config/comfy-xpu.sh" "$COMFY_LAUNCHER" \
+        && log_info "Picture launcher updated." || log_warn "Picture launcher update failed."
+fi
 # Only on a box that already has the mesh client: installing it is the owner's
 # choice (dashboard → Remote access). No-op when the pin is what is installed.
 if command -v tailscale >/dev/null 2>&1; then

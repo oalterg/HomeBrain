@@ -2910,3 +2910,57 @@ Three patches are added (0031 and 0032 in v2026.12.12):
 
 Nineteen patches are applied in order. Applied to `39e074877`, they
 reproduce the tested `ggml/src` and `src` trees exactly.
+
+## 2026-12-13 — Arc Pro B60: speech-to-text moves to the GPU next to Qwen4
+
+Since June whisper ran on the CPU (`--no-gpu`, `GGML_DISABLE_VULKAN=1`), so
+the language model kept every MiB (2026-06-17 headroom sweep). On the B60 with
+Qwen4 at 196K, llama-server holds 23,155 MiB fresh and 23,359 MiB after long
+fills and images, of the 24,480 MiB the card has (xe `vram_mm`, per-process
+`drm-resident-vram0`). whisper large-v3-turbo q5_0 on Vulkan takes 828 MiB
+idle and 841 MiB while it transcribes, so it fits.
+
+Voice notes through the proxy on :8002 (OGG/Opus, as Telegram sends them),
+production whisper v1.8.4, 2026-12-13:
+
+| | CPU (4 threads) | GPU (Vulkan) |
+|---|---:|---:|
+| 11 s note | 15.2 s | 0.68 s (first after start 1.97 s) |
+| 66 s note | 45.5 s | 2.39-2.64 s |
+
+The text is identical. Next to it, llama-server, same window, with and without
+whisper on the GPU:
+
+| | without | with |
+|---|---:|---:|
+| free VRAM, fresh llama | 1,282 MiB | 440 MiB |
+| short reply | 49.35 t/s | 49.06 t/s |
+| prefill, 60K tokens | 1,304.9 t/s | 1,292.6 t/s |
+| decode after it | 48.08 t/s | 47.88 t/s |
+| image 1024 / 4000x3000 / third | 5.2 / 4.2 / 2.7 s | 5.2 / 4.2 / 2.6 s |
+| lowest free VRAM | 1,077 MiB | 235 MiB |
+
+- llama-server's GTT grows from 372 to 506 MiB over the images in both runs,
+  so it is not whisper pushing it out of VRAM.
+- 4 transcriptions during a 60K prefill: prefill 1,009 t/s (the GPU is
+  shared), each transcription 2.35-2.45 s. A 120K fill, the keep-alive during
+  a transcription, and a 4000x3000 image during one (6.0 s, transcription
+  2.36 s) all pass. No GPU faults, resets or evictions in the kernel log.
+- A picture job (Krea 2 in ComfyUI) stops only llama-server; whisper stays,
+  and ComfyUI takes the rest of the card (19.9 GiB, 0 MiB free). Voice notes
+  during the job took 0.67-0.90 s, the picture was ready, chat came back.
+- ggml-vulkan sends its uploads to a transfer-only queue when the driver has
+  one. On the Arc that is the copy engine, where llama-server's copies crashed
+  the GPU in September, so `ANV_QUEUE_OVERRIDE=b=0` hides it and uploads run
+  on the render queue (`vulkaninfo`: only the graphics and compute families
+  remain).
+- ComfyUI's launcher dropped `OverrideCsrAllocationSize`: it shrinks the area
+  a preempted context is saved into, which crashed llama-server next to the
+  keep-alive (#292), and whisper may now preempt ComfyUI the same way.
+
+The placement is a catalog flag, `whisper_gpu`, on Qwen4's `x86_64-sycl-xe`
+profile only. `set_whisper_device` writes `whisper-server.service.d/20-gpu.conf`
+(Vulkan back on, the unit's command without `--no-gpu`, the copy queue
+hidden); the unit itself stays the CPU fallback. Every other model and card
+keeps whisper on the CPU, and a model switch moves it back before the new
+model loads.
