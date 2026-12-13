@@ -17,6 +17,12 @@ CLIENT=hb-tsfw-client
 pids=()
 cleanup() {
     kill "${pids[@]}" 2>/dev/null || true
+    # $! is the subshell around box/client, not the server inside it; whatever
+    # still runs in the namespaces would outlive them and hold the login open.
+    local ns
+    for ns in "$BOX" "$CLIENT"; do
+        ip netns pids "$ns" 2>/dev/null | xargs -r kill 2>/dev/null || true
+    done
     ip netns del "$BOX" 2>/dev/null || true
     ip netns del "$CLIENT" 2>/dev/null || true
     rm -rf "$TMP"
