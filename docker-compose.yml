@@ -22,7 +22,7 @@ services:
       retries: 5
   
   redis:
-    image: redis:8.6.9-alpine
+    image: redis:8.6.10-alpine
     restart: unless-stopped
     # Loopback-only publish: the manager (gunicorn on the host) uses Redis as
     # shared rate-limit storage — its 3 workers otherwise each count limits
@@ -38,7 +38,7 @@ services:
       retries: 5
 
   nextcloud:
-    image: nextcloud:35.0.3-apache
+    image: nextcloud:35.0.4-apache
     restart: unless-stopped
     # Loopback only — Caddy is the LAN face. Health/MCP/self-test use 127.0.0.1.
     ports:
@@ -71,7 +71,7 @@ services:
       retries: 5
 
   homeassistant:
-    image: homeassistant/home-assistant:2026.12.0
+    image: homeassistant/home-assistant:2026.12.2
     restart: unless-stopped
     # Loopback only — Caddy is the LAN face. Health/MCP/self-test use 127.0.0.1.
     ports:
@@ -165,7 +165,7 @@ services:
     # Not profile-gated: deploy and restore run `up --remove-orphans` without
     # optional profiles, which would stop it.
     # Idle cost is about 120 MiB.
-    image: searxng/searxng:2026.12.6-8db8dcca1
+    image: searxng/searxng:2026.12.12-24d2ed53d
     restart: unless-stopped
     ports:
       - "127.0.0.1:8888:8080"
