@@ -2470,7 +2470,7 @@ async function loadHousehold() {
         if (!d.members.length) {
             el.innerHTML = d.owner ? '' : '<p class="faint small">No household accounts could be found.</p>';
         } else {
-            el.innerHTML = d.members.map(m => `
+            el.innerHTML = d.members.map((m, index) => `
             <div class="drive-row">
               <div class="row-main">
                 <strong>${escapeHtml(m.name)}</strong>
@@ -2483,6 +2483,7 @@ async function loadHousehold() {
                 </div>
               </div>
               <div class="row-actions">
+                <button onclick="setupMemberPhone(${index})">Set up phone</button>
                 <button onclick="toggleMemberDetail('${m.user}')">Storage &amp; devices</button>
                 <button onclick="repairMember('${m.user}')">New password</button>
                 <button class="btn-danger" onclick="removeMember('${m.user}', '${escapeHtml(m.name)}', ${m.vault ? 'true' : 'false'})">Remove</button>
@@ -2615,7 +2616,16 @@ function renderMemberDetail(el, d) {
           <button onclick="setMemberQuota('${d.user}')">Set limit</button>
         </div>
         <p class="hint">Their phone stops uploading when they reach it. Blank or “none” means no limit.</p>
-        <label class="mt" style="display:block;">Devices signed in as them</label>
+        <label class="mt" style="display:block;">Nextcloud devices</label>
+        <details class="mt">
+          <summary>Lost a phone?</summary>
+          <p>Revoke its Nextcloud entry below. This stops file sync. Copies already on the phone remain.</p>
+          ${_household.flags.needs_mesh_app ? `<p>To stop remote access on all their devices, open
+            <a href="${TS_CONSOLE}/machines" target="_blank" rel="noreferrer">Machines ↗</a>,
+            select this box, then Share and revoke their share.</p>` : ''}
+          ${row.vault ? '<p>Have them deauthorize sessions in their Bitwarden web vault.</p>' : ''}
+          ${row.home ? '<p>Have them revoke the lost phone’s refresh token in their Home Assistant profile.</p>' : ''}
+        </details>
         ${devices}`;
 }
 
@@ -2635,9 +2645,8 @@ async function setMemberQuota(user) {
 
 async function revokeDevice(user, id) {
     if (!await hbConfirm({
-        title: 'Revoke this device?',
-        body: 'It stops syncing immediately and has to be paired again with a new code. '
-            + 'Their other devices and their files are untouched.',
+        title: 'Revoke this Nextcloud session?',
+        body: 'This stops file and photo sync for this session. Other apps, remote access and files already on the phone are unaffected.',
         confirm: 'Revoke', danger: true,
     })) return;
     try {
@@ -2645,49 +2654,139 @@ async function revokeDevice(user, id) {
             { method: 'DELETE', credentials: 'include' });
         const d = await res.json();
         if (!res.ok) { hbToast(d.error || 'Could not revoke it.', 'error'); return; }
-        hbToast('Device revoked.');
+        hbToast('Nextcloud session revoked.');
         loadMemberDetail(user);
     } catch (e) { hbToast('Could not revoke it.', 'error'); }
 }
 
+function setupMemberPhone(index) {
+    const m = _household.members[index];
+    if (_memberSheet?.password) {
+        document.getElementById('member-pair-title').focus();
+        if (_memberSheet.files.user !== m.user) hbToast('Save and close the current password first.');
+        return;
+    }
+    showMemberPairing({ ..._household.flags, ...m });
+}
+
+function closeMemberSetup() {
+    _memberSheet = null;
+    document.getElementById('member-invite').value = '';
+    document.getElementById('member-pair').hidden = true;
+    document.getElementById('member-pass').textContent = '';
+    document.getElementById('member-steps').replaceChildren();
+}
+
+async function checkMemberAccess() {
+    const sheet = _memberSheet;
+    const status = document.getElementById('member-access');
+    const share = document.getElementById('member-share');
+    share.hidden = true;
+    const button = document.getElementById('member-check-access');
+    button.disabled = true;
+    status.textContent = 'Checking access…';
+    try {
+        const res = await fetch('/api/mesh/household');
+        const h = await res.json();
+        if (_memberSheet !== sheet) return;
+        if (!res.ok || h.limited !== true) {
+            status.textContent = h.error || (h.limited === false
+                ? 'Check the access rule in Remote access settings. Limit sharing to the three apps before inviting anyone.'
+                : 'Could not verify the access rule. Check Remote access settings before sharing.');
+            return;
+        }
+        const names = (h.people || []).filter(p => p.shared).map(p => p.name || 'Unnamed account');
+        status.textContent = 'Access limited to three apps. ' +
+            (names.length ? 'Shared with ' + names.join(', ') + '.' : 'No accepted shares yet.');
+        share.hidden = false;
+    } catch {
+        if (_memberSheet === sheet) status.textContent = 'Could not check access. Retry before sharing.';
+    } finally {
+        if (_memberSheet === sheet) button.disabled = false;
+    }
+}
+
+function updateMemberProgress() {
+    const steps = document.querySelectorAll('#member-steps input');
+    const done = document.querySelectorAll('#member-steps input:checked').length;
+    document.getElementById('member-progress').textContent = `${done} of ${steps.length} confirmed`;
+}
+
+async function copyMemberSteps(includeInvite = false) {
+    const input = document.getElementById('member-invite');
+    const link = includeInvite ? input.value.trim() : '';
+    // A user invite (/uinv/) joins the whole network. Accept only device shares.
+    if (includeInvite && !/^https:\/\/(?:login|console)\.tailscale\.com\/admin\/invite\/[a-zA-Z0-9_-]+$/.test(link)) {
+        hbToast('Paste the device share link from Machines, then try again.', 'error');
+        input.focus();
+        return;
+    }
+    const steps = Array.from(document.querySelectorAll('#member-steps label'), label => label.innerText);
+    try {
+        await navigator.clipboard.writeText(['HomeBrain phone setup',
+            document.getElementById('member-network').textContent, link, ...steps].filter(Boolean).join('\n\n'));
+        if (includeInvite) input.value = '';
+        hbToast(includeInvite ? 'Invitation copied. Send it privately.' : 'Setup steps copied.');
+    } catch {
+        hbToast('Clipboard unavailable. Select the setup steps and copy them manually.', 'error');
+    }
+}
+
 function showMemberPairing(d) {
-    document.getElementById('member-pair-who').textContent = d.name || d.user;
-    document.getElementById('member-qr').src = d.qr;
-    document.getElementById('member-user').textContent = d.user;
-    document.getElementById('member-pass').textContent = d.password;
-    document.getElementById('member-url').textContent = d.remote
-        ? '' : 'At home only — no remote address is set up yet, so the phone must be on your home '
-             + 'Wi-Fi and will ask whether to trust this box\'s certificate.';
-    const meshNote = document.getElementById('member-mesh');
-    if (meshNote) {
-        meshNote.textContent = d.needs_mesh_app
-            ? 'First: install the Tailscale app on their phone, sign in with their own account, open '
-              + 'a share link from you (Connectivity, Remote access, Household says how) and switch it '
-              + 'on. The code and these addresses do not work without it.' : '';
-    }
-    const vaultOk = d.services && d.services.vault === 'ok';
-    const homeOk = d.services && d.services.home === 'ok';
-    const vaultLine = document.getElementById('member-vault-line');
-    const homeLine = document.getElementById('member-home-line');
-    if (vaultLine) {
-        vaultLine.textContent = vaultOk
-            ? `Vault: ${d.vault_email || ''}  ${d.vault_url || ''}` : '';
-    }
-    if (homeLine) {
-        homeLine.textContent = homeOk
-            ? `Home: ${d.user}  ${d.home_url || ''}` : '';
-    }
+    hideServiceAdded();
+    document.getElementById('member-invite').value = '';
+    const vault = d.services ? d.services.vault === 'ok' : d.vault;
+    const home = d.services ? d.services.home === 'ok' : d.home;
     _memberSheet = {
         name: d.name || d.user,
         password: d.password,
         files: { url: d.url, user: d.user },
-        vault: vaultOk ? { url: d.vault_url, email: d.vault_email } : null,
-        home: homeOk ? { url: d.home_url, user: d.user } : null,
+        vault: vault ? { url: d.vault_url, email: d.vault_email } : null,
+        home: home ? { url: d.home_url, user: d.user } : null,
         needsMeshApp: !!d.needs_mesh_app,
     };
-    // The other panel describes a different person and an unchanged password.
-    hideServiceAdded();
-    document.getElementById('member-pair').style.display = '';
+    document.getElementById('member-pair-who').textContent = _memberSheet.name;
+    document.getElementById('member-secret').hidden = !d.password;
+    document.getElementById('member-pass').textContent = d.password || '';
+    document.getElementById('member-mesh').hidden = !d.needs_mesh_app;
+    document.getElementById('member-network').textContent = d.needs_mesh_app
+        ? 'Install Tailscale, sign in with your own account and accept the share link. Keep Tailscale on and test with Wi-Fi off.'
+        : 'Connect to your home Wi-Fi. These addresses only work at home. Ask the owner for the HomeBrain certificate if needed.';
+    if (d.needs_mesh_app) {
+        document.getElementById('member-machine').textContent = new URL(d.url).hostname.split('.')[0];
+        checkMemberAccess();
+    }
+
+    const steps = document.getElementById('member-steps');
+    steps.replaceChildren();
+    function step(title, instruction, address, login) {
+        const row = document.createElement('label');
+        row.innerHTML = '<input type="checkbox"> <strong></strong><span></span>';
+        row.querySelector('strong').textContent = title;
+        row.querySelector('span').textContent = instruction;
+        if (address) {
+            const line = document.createElement('code');
+            line.textContent = address + ' · ' + login;
+            row.append(line);
+        }
+        steps.append(row);
+    }
+    step('Files', 'Sign in to Nextcloud and open a file or folder.', d.url, d.user);
+    if (d.qr) {
+        const qr = document.createElement('img');
+        qr.id = 'member-qr';
+        qr.alt = 'Nextcloud login QR code';
+        qr.src = d.qr;
+        steps.append(qr);
+        qr.insertAdjacentHTML('afterend', '<p class="hint">Or scan this code from the Nextcloud login screen.</p>');
+    }
+    step('Photos', 'In Nextcloud, enable Auto Upload for the camera folder. Take a photo and check it appears in Files.');
+    if (vault) step('Passwords', 'In Bitwarden, choose Self-hosted, enter the server URL, sign in and sync.', d.vault_url, d.vault_email);
+    if (home) step('Smart home', 'In Home Assistant, enter the address manually and check that your devices appear.', d.home_url, d.user);
+    updateMemberProgress();
+    document.getElementById('member-pair').hidden = false;
+    document.getElementById('member-pair-title').focus({ preventScroll: true });
+    document.getElementById('member-pair').scrollIntoView({ block: 'start' });
 }
 
 function saveMemberSheet() {
@@ -2808,8 +2907,7 @@ function showServiceAdded(user, svc, d) {
     // Only one of these panels at a time. A pairing sheet on screen is about
     // a different person and a password that did change; leaving it up next
     // to this one invites reading the wrong password off the wrong notice.
-    const pair = document.getElementById('member-pair');
-    if (pair) pair.style.display = 'none';
+    closeMemberSetup();
 
     if (!_addedFor || _addedFor.user !== user) {
         lines.textContent = '';
@@ -2838,7 +2936,7 @@ function showServiceAdded(user, svc, d) {
 async function repairMember(user) {
     if (!await hbConfirm({
         title: `Issue a new password for ${user}?`,
-        body: 'Their password changes on every service they already have. They need this new code to sign in on a computer. Phones paired earlier keep working — each holds its own app password — so this does not cut off a lost phone. For that, revoke the device below.',
+        body: 'Their password changes on every service they already have. They need this new code to sign in on a computer. Phones paired earlier keep working — each holds its own app password — so this does not cut off a lost phone. For a lost phone, see Storage & devices.',
         confirm: 'New password',
     })) return;
     try {
@@ -2860,6 +2958,7 @@ async function removeMember(user, name, hasVault) {
     if (!await hbConfirm({
         title: `Remove ${name}?`,
         body: `Deletes ${user}'s account and everything in their files on this box.${vaultNote} This cannot be undone.`,
+        detail: _household.flags.needs_mesh_app ? 'Revoke their Tailscale share separately in Machines.' : '',
         confirm: 'Remove', danger: true, requireText: 'REMOVE',
     })) return;
     try {
@@ -2868,7 +2967,7 @@ async function removeMember(user, name, hasVault) {
         const d = await res.json();
         if (!res.ok) { hbToast(d.error || 'Could not remove them.', 'error'); return; }
         hbToast(`${name} removed.`);
-        document.getElementById('member-pair').style.display = 'none';
+        if (_memberSheet?.files.user === user) closeMemberSetup();
         if (_addedFor && _addedFor.user === user) hideServiceAdded();
         loadHousehold();
     } catch (e) { hbToast('Could not remove them.', 'error'); }

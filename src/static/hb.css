@@ -1136,3 +1136,23 @@ tbody tr:hover td { background: var(--accent-soft); }
   border: 1px dashed var(--border-strong);
   border-radius: 6px;
 }
+
+/* Household phone setup */
+#household-list .drive-row { flex-wrap: wrap; }
+#household-list .row-actions { justify-content: flex-start; }
+#member-pair { border-top: 1px solid var(--border); padding-top: 20px; overflow-wrap: anywhere; }
+#member-pair-title { margin: 0 auto 0 0; scroll-margin-top: 24px; }
+#member-progress { color: var(--accent-strong); }
+#member-steps label {
+  margin: 0;
+  padding: 14px 0 14px 30px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 0.95em;
+}
+#member-steps input { float: left; margin: 4px 0 0 -30px; width: 18px; height: 18px; }
+#member-steps span { display: block; }
+#member-steps strong { color: var(--text-strong); }
+#member-steps input:checked + strong { color: var(--accent-strong); }
+#member-steps code { display: inline-block; margin-top: 6px; }
+#member-qr { display: block; width: min(200px, 100% - 30px); padding: 10px; background: white; margin-left: 30px; }

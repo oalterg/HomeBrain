@@ -5513,12 +5513,24 @@ def mesh_apps_private(env):
     return not all(published.get(str(port)) for port, _ in mesh.APPS.values())
 
 
+def member_app_urls(env):
+    # A phone may leave the LAN even if the owner opens Household at home.
+    if env.get("MESH_DOMAIN") and env.get("DEPLOYMENT_MODE") != "local":
+        urls = mesh.urls(env["MESH_DOMAIN"])
+        return {"vault_url": urls["vault"], "home_url": urls["homeassistant"]}
+    return {"vault_url": _vault_public_url(), "home_url": _ha_public_url()}
+
+
 def nc_client_url(env):
     """The address to hand a phone, and whether it works away from home.
 
     Prefer the away address: a phone that only syncs inside the house is not a photo
     backup. The LAN fallback is https://nc-homebrain.local; the phone will ask
     about this box's certificate unless its CA has been installed."""
+    if env.get("MESH_DOMAIN"):
+        if env.get("DEPLOYMENT_MODE") == "local":
+            return "https://nc-homebrain.local", False
+        return mesh.urls(env["MESH_DOMAIN"])["nextcloud"], True
     domains = env.get("NEXTCLOUD_TRUSTED_DOMAINS", "").split()
     if domains:
         return f"https://{domains[0]}", True
@@ -5607,7 +5619,7 @@ def pairing_payload(user, password, env):
 
     return {"qr": "data:image/svg+xml;base64," + base64.b64encode(qr.encode()).decode(),
             "url": url, "user": user, "remote": remote,
-            "needs_mesh_app": mesh_apps_private(env)}
+            "needs_mesh_app": remote and mesh_apps_private(env)}
 
 
 # HomeBrain is deliberately single-admin: one master password opens the
@@ -6005,6 +6017,9 @@ def list_household_members():
         reserved=RESERVED_MEMBERS, sealed_uids=member_escrow.sealed_uids(),
         vault_known=vault_known, ha_known=ha_known,
         owner_vault_id=env.get("VAULT_OWNER_ID", ""), nc_known=accounts is not None)
+    for member in roster["members"]:
+        if member["vault"]:
+            member["vault_email"] = vault_account.vault_email(member["user"])
     roster["errors"] = errors
     if roster["owner"]:
         owner = roster["owner"]
@@ -6021,7 +6036,9 @@ def list_household_members():
         "vault_known": vault_known,
         "ha_known": ha_known,
         "backup_unlock": bool(env.get("RECOVERY_BACKUP_KEY")),
-        "vault_url": _vault_public_url(),
+        "url": nc_client_url(env)[0],
+        "needs_mesh_app": bool(env.get("MESH_DOMAIN")) and env.get("DEPLOYMENT_MODE") != "local",
+        **member_app_urls(env),
     }
     return jsonify(roster)
 
@@ -6265,8 +6282,7 @@ def create_household_member(name, user, services, pair=True):
     payload["name"] = name or user
     payload["services"] = results
     payload["vault_email"] = vault_account.vault_email(user)
-    payload["vault_url"] = _vault_public_url()
-    payload["home_url"] = _ha_public_url()
+    payload.update(member_app_urls(env))
     if pair:
         payload["password"] = password
     else:
@@ -6364,11 +6380,12 @@ def add_household_services(user):
     # months later needs them just as much. Only for services that succeeded:
     # an address for an account that was not created is worse than silence.
     resp = {"status": "ok", "user": user, "services": results}
+    urls = member_app_urls(env)
     if results.get("vault") == "ok":
         resp["vault_email"] = vault_account.vault_email(user)
-        resp["vault_url"] = _vault_public_url()
+        resp["vault_url"] = urls["vault_url"]
     if results.get("home") == "ok":
-        resp["home_url"] = _ha_public_url()
+        resp["home_url"] = urls["home_url"]
     return jsonify(resp)
 
 
@@ -6473,8 +6490,7 @@ def reset_household_password(user):
     payload["name"] = user
     payload["services"] = results
     payload["vault_email"] = vault_account.vault_email(user)
-    payload["vault_url"] = _vault_public_url()
-    payload["home_url"] = _ha_public_url()
+    payload.update(member_app_urls(env))
     return jsonify(payload)
 
 

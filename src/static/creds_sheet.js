@@ -115,7 +115,7 @@ function buildMemberSheet({ name, password, date, files, vault, home, needsMeshA
     }
     if (needsMeshApp) lines.push(
         '',
-        'Away from home these addresses need the Tailscale app on your phone,',
+        'These addresses need the Tailscale app on your phone,',
         'switched on. Sign in to it with your own account, then open the share',
         'link the owner sends you and accept.',
     );
