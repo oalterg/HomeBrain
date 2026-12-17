@@ -5,6 +5,9 @@ After=network.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/homebrain/scripts/healthcheck.py
-TimeoutStartSec=300
+# The optional digest needs the venv for encrypted mail credentials. Its
+# failure must never mark a completed health check as failed.
+ExecStartPost=-/usr/bin/timeout 110 /opt/homebrain/venv/bin/python3 /opt/homebrain/scripts/briefing.py
+TimeoutStartSec=420
 StandardOutput=journal
 StandardError=journal
