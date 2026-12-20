@@ -2968,3 +2968,72 @@ profile only. `set_whisper_device` writes `whisper-server.service.d/20-gpu.conf`
 hidden); the unit itself stays the CPU fallback. Every other model and card
 keeps whisper on the CPU, and a model switch moves it back before the new
 model loads.
+
+## 2026-12-20 — Arc Pro B60: Qwen4's prompts survive a llama restart
+
+**Why.** Production llama's journal, 12-13 12:00Z to 12-20 09:00Z: 433
+requests spent 1,174 s reading prompts. 74% of that time went to prompts
+read from the start: 401 s right after a llama start and 468 s on a running
+server whose RAM cache had lost the prompt in the night. llama started 50
+times in those 7 days: the nightly power-off, updates, test windows. Within
+one server run the RAM cache works (follow-up turns read 15-1,000 tokens).
+
+- The first chat message of a day read the whole conversation again:
+  45-68K tokens, 45-69 s before the reply started (12-13, 12-14, 12-16,
+  12-19, 12-20).
+- The heartbeat read 25K tokens after every start (24-26 s).
+- The 09:00 job read the same 27,208 tokens every morning (23-29 s).
+
+**Change.** Patch 0034 backports upstream's disk prompt cache (#32303, merged
+2026-12-16 after the pin, with #34449 that it needs). The unit gets
+`--cache-disk ~homebrain/ai-runtime/llama-prompt-cache --cache-disk-max-size
+16384` whenever the installed llama-server has the flag. The server writes
+its cached prompts there when it stops and when the RAM cache evicts one, and
+loads a file back when a new request starts with that prompt.
+
+**Test.** Test build (pin + 0002-0034) with production's flags plus the disk
+cache, port 18001, production llama stopped:
+1. A conversation with a 47.7K-token system prompt, 3 turns.
+2. A fixed 25.4K-token job prompt.
+3. A stop through systemd (TimeoutStopSec=30, as production).
+4. A restart, then the conversation's 4th turn, the job prompt again, and an
+   image.
+
+| request | before (cold) | after the restart (from disk) |
+|---|---|---|
+| conversation, next turn | 47,736 tokens, 41.4 s prompt, 46.1 s wall | 220 tokens, 2.7 s prompt (file load included), 4.8 s wall |
+| job prompt, same again | 25,430 tokens, 20.8 s prompt, 29.0 s wall | 4 tokens, 0.1 s prompt, 8.8 s wall |
+
+- The restored state is exact. The job prompt's reply after the restart is
+  byte-identical to the one before (same seed, 400 tokens). The 4th turn asks
+  for the first article's title, which is only in the 47K-token system
+  prompt, and gets it right.
+- **Sizes:** the 48K-token conversation is a 945 MiB file, read in 0.72 s and
+  restored in 0.18 s; the 25K-token job prompt is 589 MiB; an image prompt of
+  2.2K tokens is 218 MiB. A context checkpoint of Qwen4's recurrent layers is
+  63 MiB, and the cached prompts carried 3 to 6 of them. 16 GiB holds about
+  16 long conversations.
+- **Stop:** the stop that wrote the conversation and the job prompt took
+  1.6 s, well inside TimeoutStopSec=30. It wrote 1.5 GiB at about 1.7 GB/s,
+  so a full 8 GiB RAM cache would take about 5 s. A file already on disk is
+  not written again.
+- Decode after a load matches cold: 49.1 against 49.6 t/s on the job prompt.
+- An image request works with the cache on.
+- **Not covered:** prompts under 1,024 tokens (they read faster than they
+  load), and a server that is killed instead of stopped, which loses what was
+  only in RAM.
+- **Compatibility:** files carry an id of the model, mmproj, KV types and
+  related options, so a model switch ignores the old ones. The id does not
+  cover the llama build or the `--ple` table. A drop-in
+  (`llama-server.service.d/20-prompt-cache.conf`) therefore empties the
+  directory at the first start after llama is rebuilt or its unit changes.
+  Its stamp is the installed build id, the unit and the SYCL launcher.
+- **Privacy:** the files hold the prompts in plain text. The directory is
+  0700 for the service user, the same reach as OpenClaw's own session files,
+  and backups do not include `ai-runtime/`. The same drop-in removes files
+  older than 7 days at every start, so a deleted conversation does not stay
+  on disk until the size limit reaches it. A conversation in use gets a new
+  file at every save, because its token sequence grows.
+- What this cannot fix: a prompt that changes before its end is reused only
+  up to its nearest checkpoint. A conversation that compaction rewrote, or a
+  system prompt that changes, is read again.

@@ -478,6 +478,34 @@ else
     bad "sycl launcher does not route copies to the compute queue: $(cat "$launcher" 2>/dev/null)"
 fi
 
+printf '\n== disk prompt cache ==\n'
+# A build with patch 0034 carries the flag text in libllama-common; one without
+# it must not get the flag, or llama-server refuses to start.
+mkdir -p "$TMP/pc-new" "$TMP/pc-old"
+printf 'x --cache-disk-max-size N y' > "$TMP/pc-new/libllama-common.so.1.1.1"
+printf 'x --cache-ram N y' > "$TMP/pc-old/libllama-common.so.1.1.1"
+pc_user="$(id -un)"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+pc_out="$(HOMEBRAIN_HOME="$TMP/pc-home" HOMEBRAIN_USER="$pc_user" _llama_prompt_cache_flags "$TMP/pc-new" "--jinja -fa on")"
+pc_dir="$TMP/pc-home/ai-runtime/llama-prompt-cache"
+if [[ "$pc_out" == "--jinja -fa on --cache-disk $pc_dir --cache-disk-max-size 16384" && -d "$pc_dir" && "$(mode_of "$pc_dir")" == 700 ]]; then
+    ok "a build with --cache-disk gets the disk prompt cache in a private directory"
+else
+    bad "disk prompt cache on a build that has it: got '$pc_out', dir mode $(mode_of "$pc_dir" 2>/dev/null)"
+fi
+pc_out="$(HOMEBRAIN_HOME="$TMP/pc-home2" HOMEBRAIN_USER="$pc_user" _llama_prompt_cache_flags "$TMP/pc-old" "--jinja -fa on")"
+if [[ "$pc_out" == "--jinja -fa on" && ! -e "$TMP/pc-home2" ]]; then
+    ok "a build without --cache-disk keeps its flags as they are"
+else
+    bad "disk prompt cache on a build without it: got '$pc_out'"
+fi
+pc_out="$(HOMEBRAIN_HOME="$TMP/pc-home" HOMEBRAIN_USER="$pc_user" _llama_prompt_cache_flags "$TMP/pc-new" "--jinja --cache-disk /elsewhere")"
+if [[ "$pc_out" == "--jinja --cache-disk /elsewhere" ]]; then
+    ok "a profile that sets --cache-disk itself is left alone"
+else
+    bad "disk prompt cache with a profile --cache-disk: got '$pc_out'"
+fi
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]
