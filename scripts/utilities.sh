@@ -1101,6 +1101,28 @@ _write_sycl_launcher() {
     printf '%s\n' "$launcher"
 }
 
+# _llama_prompt_cache_flags <work_dir> <extra_flags>: echoes extra_flags, plus
+# the disk prompt cache when the llama-server in work_dir has it (patch 0034,
+# llama.cpp #32303). The server writes its cached prompts to the directory when
+# it stops and loads one back when a new request starts with it, so the first
+# message after a restart or the night does not read the whole conversation
+# again: on the B60 a 48K-token conversation took 46 s cold and 5 s from disk.
+# The flag text lives in libllama-common. A binary without it (a release build,
+# or an older one a failed rebuild left in place) gets nothing, because
+# llama-server refuses to start with a flag it does not know.
+# 16 GiB holds about 16 long Qwen4 conversations (945 MiB at 48K tokens).
+# The files hold the prompts in plain text, so only the service user reads them.
+# Backups do not include ai-runtime/.
+_llama_prompt_cache_flags() {
+    local work_dir="$1" extra_flags="$2"
+    local cache_dir="${HOMEBRAIN_HOME}/ai-runtime/llama-prompt-cache"
+    printf '%s' "$extra_flags"
+    case " $extra_flags " in *" --cache-disk "*) return 0 ;; esac
+    grep -q -a -F -e '--cache-disk-max-size' "$work_dir"/libllama-common.so* 2>/dev/null || return 0
+    install -d -m 700 -o "$HOMEBRAIN_USER" -g "$(id -gn "$HOMEBRAIN_USER")" "$cache_dir" 2>/dev/null || return 0
+    printf ' --cache-disk %s --cache-disk-max-size 16384' "$cache_dir"
+}
+
 # Generate the systemd service file at runtime from model/platform config.
 # Uses config/llama-server.service as the canonical template so the GPU-wait
 # ExecStartPre and dependency ordering are always in sync with the committed file.
@@ -1114,6 +1136,7 @@ generate_llama_service() {
     if [[ "${HB_GPU_BACKEND:-}" == "sycl" ]]; then
         exec_bin=$(_write_sycl_launcher "$bin_path")
     fi
+    extra_flags=$(_llama_prompt_cache_flags "$work_dir" "$extra_flags")
 
     [[ -f "$template" ]] || die "llama-server service template not found at $template"
 
