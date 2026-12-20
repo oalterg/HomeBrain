@@ -3109,3 +3109,11 @@ Notes:
 - These chat-endpoint prefill numbers run lower than the 2026-12-11 entry
   (1,395 at 5,918 tokens) for both placements. Compare within this table.
 - `--moe-cache-fit` (pick the size automatically) is newer than this pin.
+- The RAM prompt cache goes from llama's default 8 GiB to 4 GiB
+  (`--cache-ram 4096`). Those windows ran fresh servers with an empty prompt
+  cache. A full 8 GiB of cached prompts, on top of the 18.3 GB in page cache
+  and the rest of the box, would leave .69's 31 GB with no room, and the
+  kernel would start dropping expert pages that decode needs. With the disk
+  prompt cache (patch 0034), a prompt the RAM cache drops comes back from disk
+  in about a second (945 MiB at 48K tokens). 4 GiB still holds the chat, the
+  heartbeat and the daily job together.
