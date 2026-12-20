@@ -169,6 +169,14 @@ def test_download_module_constants(nc):
     assert nc.TEXT_INGEST_MAX == 20_000
 
 
+def test_download_description_says_view_image_reads_heic(nc):
+    # Without this line the agent guessed from the read tool's format list
+    # that view_image can't open HEIC and skipped whole iPhone albums. It can:
+    # OpenClaw's loader converts HEIC to JPEG.
+    desc = next(t["description"] for t in nc.TOOLS if t["name"] == "nc.files_download")
+    assert "view_image" in desc and "HEIC" in desc
+
+
 # --- validation before HTTP / consent --------------------------------------
 
 def test_download_missing_path(nc):
