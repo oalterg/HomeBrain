@@ -1709,7 +1709,7 @@ StandardOutput=journal
 StandardError=journal
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target whisper-server.service
 EOF
     chmod 644 /etc/systemd/system/whisper-proxy.service
 }
@@ -1719,6 +1719,15 @@ EOF
 # changing their model, port, or other service settings.
 refresh_whisper_runtime() {
     [[ -f /etc/systemd/system/whisper-server.service ]] || return 0
+    # Requires= stops the proxy with Whisper. Give existing enabled proxies
+    # the same reverse start dependency as a fresh install and repair a missed start.
+    if [[ -f /etc/systemd/system/whisper-proxy.service && ! -L /etc/systemd/system/whisper-server.service.wants/whisper-proxy.service ]] \
+        && systemctl is-enabled --quiet whisper-proxy; then
+        systemctl add-wants whisper-server.service whisper-proxy.service
+        if systemctl is-active --quiet whisper-server; then
+            systemctl start whisper-proxy
+        fi
+    fi
     local dir=/etc/systemd/system/whisper-server.service.d
     local content=$'[Service]\nEnvironment="GGML_DISABLE_VULKAN=1"'
     [[ "$(cat "$dir/10-cpu-only.conf" 2>/dev/null || true)" != "$content" ]] || return 0
