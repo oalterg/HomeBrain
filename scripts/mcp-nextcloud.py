@@ -1611,9 +1611,9 @@ TOOLS = [
                      "required": ["query"]}},
     {"name": "nc.files_download",
      "description": (
-         "Fetch a file ≤20 MB onto this box. Returns `media`; send with "
-         "the message tool (media=path). Don't paste contents. "
-         "Larger: nc.files_share."
+         "Fetch a file ≤20 MB onto this box. Returns `media`: view_image "
+         "reads it, HEIC too; send with the message tool. Don't paste "
+         "contents. Larger: nc.files_share."
      ),
      "inputSchema": {"type": "object",
                      "properties": {"path": {"type": "string"},
