@@ -315,10 +315,10 @@ else
 
     cat_default="$(jq -r '.default' "$MODELS")"
     arc_default="$(jq -r '.platform_defaults["x86_64-sycl-xe"]' "$MODELS")"
-    if [[ "$cat_default" == "Muse-Glimmer-30B-UD-Q4_K_XL" && "$arc_default" == "Muse-Glimmer-1.5-30B-UD-Q5_K_M" ]]; then
-        ok "Arc defaults to Glimmer 1.5 Q5 and the catalog default stays Glimmer Q4"
+    if [[ "$cat_default" == "Muse-Glimmer-1.5-30B-UD-Q5_K_M" && "$arc_default" == "$cat_default" ]]; then
+        ok "Glimmer 1.5 Q5 is the HomeBrain and Arc default"
     else
-        bad "defaults: want Glimmer Q4 / Glimmer 1.5 Q5, got ${cat_default} / ${arc_default}"
+        bad "defaults: want Glimmer 1.5 Q5 for the catalog and Arc, got ${cat_default} / ${arc_default}"
     fi
 
     q4_ctx="$(resolve Qwen4-35B-A3B-UD-Q4_K_M x86_64-sycl context_window xe)"
