@@ -1,6 +1,6 @@
 sycl: f16 and bf16 decode GEMVs take the small-matmul kernel
 
-HomeBrain patch on ggml-sycl. Applies on top of 0019.
+HomeBrain patch on ggml-sycl. Applies on top of 0016.
 Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 Inkling's attention-sink projection is a bf16 [2304 x 24] weight against one

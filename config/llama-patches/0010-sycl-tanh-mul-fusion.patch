@@ -4,7 +4,7 @@ HomeBrain patch on ggml-sycl. Applies on top of 0004.
 Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 control() gates each looped layer input with tanh(forget) * cur and
-tanh(gain) * message: two TANH + MUL pairs per call. 0019 fuses the whole
+tanh(gain) * message: two TANH + MUL pairs per call. Upstream #34401 fuses the whole
 loop controller for up to 8 tokens; prefill batches still run these pairs.
 The unary + mul and add + unary + mul fusions already take any
 single-element activation the dispatcher lists; TANH joins SILU, SIGMOID

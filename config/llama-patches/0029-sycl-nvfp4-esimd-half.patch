@@ -1,6 +1,6 @@
 sycl: decode NVFP4 in half in the ESIMD grouped GEMM
 
-HomeBrain patch on ggml-sycl. Applies on top of 0028.
+HomeBrain patch on ggml-sycl. Applies on top of 0027.
 Upstream tracking: none (upstream #32730 replaced the dropped 0005's version)
 
 #32730 decodes NVFP4 in the ESIMD grouped MoE GEMM as int16 table codes, then

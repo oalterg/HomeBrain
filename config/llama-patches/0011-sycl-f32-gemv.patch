@@ -5,7 +5,7 @@ Upstream tracking: https://github.com/ggml-org/llama.cpp/issues/32757
 
 At decode Inkling multiplies small f32 matrices by one token many times per
 token: the MoE router [2304 x 128], the relative-bias table and the K/V
-rotation matrices (the loop controller's are fused by 0019). The generic
+rotation matrices (the loop controller's are fused by #34401). The generic
 MUL_MAT path spent 15-19 us of host time on each, where a plain parallel_for
 costs about 5 us. A 2-D f32 product with at most 32 columns and at most
 2^20 MACs now takes 0004's small-matmul kernel. With K >= 64 and 16-byte

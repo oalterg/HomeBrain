@@ -1,6 +1,6 @@
 sycl: flash attention DPAS stops each grouped K/V row list at its last row
 
-HomeBrain patch on ggml-sycl. Applies on top of 0032.
+HomeBrain patch on ggml-sycl. Applies on top of 0031.
 Upstream tracking: none (fixes the DPAS kv_rows path of #33487, 0031).
 
 A prompt batch shares one K/V row list per 8 tokens (sel_group). The list has
@@ -20,7 +20,7 @@ prompt 1142 -> 1381 t/s, 58,925-token fill 1114 -> 1307 t/s (the mask path:
 FLASH_ATTN_EXT kv_rows (n_cells=) 126/126, top_k_rows 57/57.
 
 diff --git a/ggml/src/ggml-sycl/fattn-dpas.cpp b/ggml/src/ggml-sycl/fattn-dpas.cpp
-index 7478c532c..5c1efca5a 100644
+index ffbe2572c..470316f5b 100644
 --- a/ggml/src/ggml-sycl/fattn-dpas.cpp
 +++ b/ggml/src/ggml-sycl/fattn-dpas.cpp
 @@ -206,6 +206,7 @@ struct fa_dpas_params {
@@ -32,7 +32,7 @@ index 7478c532c..5c1efca5a 100644
      int            nq;     // query tokens per work-group
      int            nqc;    // token chunks
 @@ -327,7 +328,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int
-                 it.barrier(sycl::access::fence_space::local_space);
+                 sycl::group_barrier(it.get_group());
  
                  const int    k_begin = split * p.chunk;
 -                const int    k_end   = sycl::min(k_begin + p.chunk, p.ne11);
@@ -40,7 +40,7 @@ index 7478c532c..5c1efca5a 100644
                  const char * Kh      = p.K + seq * p.nb13 + kvh * p.nb12;
                  const char * Vh      = p.V + seq * p.nb23 + kvh * p.nb22;
                  const sycl::half * mrow = p.mask ? (const sycl::half *) (p.mask + (seq % p.ne33) * p.nb33) : nullptr;
-@@ -733,6 +734,7 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
+@@ -748,6 +749,7 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
      p.mask    = mask ? (const char *) mask->data : nullptr;
      p.sinks   = dst->src[4] ? (const float *) dst->src[4]->data : nullptr;
      p.kv_rows = kv_rows ? (const int32_t *) kv_rows->data : nullptr;
@@ -48,7 +48,7 @@ index 7478c532c..5c1efca5a 100644
      p.dst     = (float *) dst->data;
      memcpy(&p.scale, (const float *) dst->op_params + 0, sizeof(float));
      p.G    = Q->ne[2] / K->ne[2];
-@@ -780,6 +782,30 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
+@@ -795,6 +797,30 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
      p.meta  = meta.get();
  
      dpct::queue_ptr stream = ctx.stream();
