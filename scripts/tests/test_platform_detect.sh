@@ -323,10 +323,10 @@ else
 
     q4_ctx="$(resolve Qwen4-35B-A3B-UD-Q4_K_M x86_64-sycl context_window xe)"
     q4_flags="$(resolve Qwen4-35B-A3B-UD-Q4_K_M x86_64-sycl extra_flags xe)"
-    if [[ "$q4_ctx" == "196608" && "$q4_flags" == *"blk.(3[4-9]).ffn_.*_exps=CPU"* && "$q4_flags" != *"no-mmproj-offload"* ]]; then
-        ok "Qwen4 on the Arc is ctx 196608 with the vision projector on the GPU"
+    if [[ "$q4_ctx" == "196608" && "$q4_flags" == *"blk.(2[6-9]|3[0-9]).ffn_.*_exps=CPU"* && "$q4_flags" == *"--moe-cache-mib 3300"* && "$q4_flags" == *"-ub 2048"* && "$q4_flags" != *"no-mmproj-offload"* ]]; then
+        ok "Qwen4 on the Arc is ctx 196608 with the vision projector on the GPU and the expert cache"
     else
-        bad "Qwen4 Arc profile: want 196608, experts 34-39 on the CPU, GPU projector; got ctx ${q4_ctx} flags ${q4_flags}"
+        bad "Qwen4 Arc profile: want 196608, experts 26-39 in host memory with a 3300 MiB expert cache, -ub 2048, GPU projector; got ctx ${q4_ctx} flags ${q4_flags}"
     fi
 fi
 
