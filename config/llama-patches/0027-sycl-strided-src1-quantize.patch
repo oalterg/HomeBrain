@@ -1,6 +1,6 @@
 sycl: quantize a strided src1 in the layout MMVQ reads
 
-HomeBrain patch on ggml-sycl. Applies on top of 0026.
+HomeBrain patch on ggml-sycl. Applies on top of 0025.
 Upstream PR: https://github.com/ggml-org/llama.cpp/pull/34070 (this patch is its head 6f82003e3, the test left out)
 
 A correctness fix. With a non-contiguous src1 the matmul copies it to a dense

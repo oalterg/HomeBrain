@@ -1,16 +1,16 @@
 sycl: flash attention over K/V rows (upstream #33487)
 
-HomeBrain patch on ggml-sycl. Applies on top of 0030.
+HomeBrain patch on ggml-sycl. Applies on top of 0029.
 Upstream tracking: #33487 (open) at 37b278a9f, its three commits as one, ggml only.
 
 Qwen4's QSA layers attend to their own list of K/V cache rows per query
 (upstream #33007). The SYCL backend had no FLASH_ATTN_EXT with kv_rows, so
 llama.cpp turned the fusion off on the Arc ("Flash Attention over K/V rows not
 supported, set to disabled"). The row lists themselves come from the internal
-op top_k_rows, which 0032 adds; without it the fusion stays off.
+op top_k_rows, supplied upstream by #34569.
 
 diff --git a/ggml/src/ggml-sycl/fattn-common.hpp b/ggml/src/ggml-sycl/fattn-common.hpp
-index 94ccf1e09..9f2f16925 100644
+index 20e0f1d73..18727cbd9 100644
 --- a/ggml/src/ggml-sycl/fattn-common.hpp
 +++ b/ggml/src/ggml-sycl/fattn-common.hpp
 @@ -41,6 +41,7 @@ typedef void (*fattn_kernel_t)(
@@ -136,7 +136,7 @@ index 94ccf1e09..9f2f16925 100644
  
                  cgh.parallel_for(sycl::nd_range<3>(blocks_num_combine * block_dim_combine, block_dim_combine),
 diff --git a/ggml/src/ggml-sycl/fattn-dpas.cpp b/ggml/src/ggml-sycl/fattn-dpas.cpp
-index e3cfc405f..7478c532c 100644
+index e7a682038..ffbe2572c 100644
 --- a/ggml/src/ggml-sycl/fattn-dpas.cpp
 +++ b/ggml/src/ggml-sycl/fattn-dpas.cpp
 @@ -42,11 +42,14 @@ bool ggml_sycl_flash_attn_ext_dpas_supported(int device, const ggml_tensor * dst
@@ -309,7 +309,7 @@ index e3cfc405f..7478c532c 100644
                          const int        vp  = (ST || !ODD) ? 0 : (int) (((uintptr_t) vbp >> 1) & 1);
                          const uint32_t * vr  = (const uint32_t *) (vbp - 2 * vp);
                          uint32_t wv[NQ + 1];
-@@ -679,23 +715,25 @@ template <int D, int NR16, int KG, int TC, int ST, bool Q8, bool PIPE = false>
+@@ -694,23 +730,25 @@ template <int D, int NR16, int KG, int TC, int ST, bool Q8, bool PIPE = false>
  static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst) {
      constexpr int TK = 16 * KG;
  
@@ -346,7 +346,7 @@ index e3cfc405f..7478c532c 100644
      memcpy(&p.scale, (const float *) dst->op_params + 0, sizeof(float));
      p.G    = Q->ne[2] / K->ne[2];
      p.nq   = std::max(1, std::min(ne01, 16 * NR16 / p.G));
-@@ -709,10 +747,10 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
+@@ -724,10 +762,10 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
      p.nb03 = Q->nb[3];
      p.nb11 = K->nb[1];
      p.nb12 = K->nb[2];
@@ -359,7 +359,7 @@ index e3cfc405f..7478c532c 100644
      p.nb31 = mask ? mask->nb[1] : 0;
      p.nb33 = mask ? mask->nb[3] : 0;
      const bool bias = ggml_flash_attn_ext_bias_is_indexed(dst);
-@@ -742,23 +780,33 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
+@@ -757,23 +795,33 @@ static void fattn_dpas_case(ggml_backend_sycl_context & ctx, ggml_tensor * dst)
      p.meta  = meta.get();
  
      dpct::queue_ptr stream = ctx.stream();
@@ -625,7 +625,7 @@ index 98b06bddc..3555e8339 100644
 +
  #endif // GGML_SYCL_FATTN_SPARSE_HPP
 diff --git a/ggml/src/ggml-sycl/fattn-tile.hpp b/ggml/src/ggml-sycl/fattn-tile.hpp
-index 818730c98..553043443 100644
+index 2e6e9d166..c8b1ba5c0 100644
 --- a/ggml/src/ggml-sycl/fattn-tile.hpp
 +++ b/ggml/src/ggml-sycl/fattn-tile.hpp
 @@ -190,11 +190,15 @@ static constexpr int ggml_sycl_fattn_tile_get_nbatch_K(const int DKQ, const int
@@ -754,7 +754,7 @@ index 818730c98..553043443 100644
 +        flash_attn_tile_load_tile<warp_size, nwarps, nbatch_fa, nbatch_K, cpy_ne, oob_check, false>(
 +            K_h2 + int64_t(k_VKQ_0)*stride_K2 + k_KQ_0/2, KV_tmp, stride_K2, k_VKQ_sup, nullptr);
 +    }
-     item_ct1.barrier(sycl::access::fence_space::local_space);
+     sycl::group_barrier(item_ct1.get_group());
  
  #ifdef SYCL_FAST_FP16
 @@ -405,6 +441,7 @@ template <int  warp_size,
@@ -806,7 +806,7 @@ index 818730c98..553043443 100644
 +            flash_attn_tile_load_tile<warp_size, nwarps, nbatch_V, DV, 0, oob_check, false>(
 +                V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0, nullptr);
 +        }
-         item_ct1.barrier(sycl::access::fence_space::local_space);
+         sycl::group_barrier(item_ct1.get_group());
  
  #ifdef SYCL_FAST_FP16
 @@ -670,7 +713,8 @@ static __dpct_inline__ void flash_attn_tile_iter(T_vec_dot * const Q_tmp,
@@ -837,7 +837,7 @@ index 818730c98..553043443 100644
              ne00, ne01, ne02, ne03,
                    nb01, nb02, nb03,
 @@ -877,6 +922,7 @@ static void flash_attn_tile(const char *  Q,
-     item_ct1.barrier(sycl::access::fence_space::local_space);
+     sycl::group_barrier(item_ct1.get_group());
  
      // Main loop over KV cache:
 +    const int32_t * rows = use_kv_rows ? KV_rows + int64_t(sequence) * ne11 : nullptr;
@@ -1051,7 +1051,7 @@ index 818730c98..553043443 100644
  }
  
 diff --git a/ggml/src/ggml-sycl/fattn-vec.hpp b/ggml/src/ggml-sycl/fattn-vec.hpp
-index 78579adad..f188ad982 100644
+index 1f1db06df..386b3e638 100644
 --- a/ggml/src/ggml-sycl/fattn-vec.hpp
 +++ b/ggml/src/ggml-sycl/fattn-vec.hpp
 @@ -29,19 +29,22 @@ static int ggml_sycl_fattn_vec_get_nthreads_device(gpu_arch arch) {
@@ -1428,10 +1428,10 @@ index f248fb4fb..cb1c7ee50 100644
  
      extra.Q_buffer_ptr = ggml_sycl_fattn_reserve_halves(extra, need_Q);
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index ec181c5fe..82a5ab899 100644
+index 324d9497e..e262a0eaf 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -8275,8 +8275,8 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -8417,8 +8417,8 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
          case GGML_OP_SOLVE_TRI:
              return op->src[0]->ne[0] <= SYCL_SOLVE_TRI_MAX_N && op->src[1]->ne[0] <= SYCL_SOLVE_TRI_MAX_K;
          case GGML_OP_FLASH_ATTN_EXT:

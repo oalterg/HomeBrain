@@ -14,7 +14,7 @@ an output that overlaps an input. Other MoE models with up to 15 used
 experts take it too. test-backend-ops covers it as MOE_REDUCE.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index e1a0e71b7..611f22131 100644
+index 530355f19..6c87b7393 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 @@ -91,6 +91,7 @@
@@ -25,7 +25,7 @@ index e1a0e71b7..611f22131 100644
  #include "ggml-sycl/pool.hpp"
  #include "ggml-sycl/xmx-compat.hpp"
  #include "ggml-sycl/cross_entropy_loss.hpp"
-@@ -7668,6 +7669,20 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
+@@ -7790,6 +7791,20 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
  static void ggml_backend_sycl_graph_optimize(ggml_backend_t backend, ggml_cgraph * cgraph,
                                                ggml_backend_graph_optimize_params * params) {
      GGML_UNUSED(backend);
@@ -260,7 +260,7 @@ index 000000000..424796a45
 +
 +#endif  // GGML_SYCL_MOE_WEIGHTED_REDUCTION_HPP
 diff --git a/ggml/src/ggml-sycl/topk-moe.cpp b/ggml/src/ggml-sycl/topk-moe.cpp
-index ef5daa5fe..3e6a1b05c 100644
+index 84ec6d226..899a49881 100644
 --- a/ggml/src/ggml-sycl/topk-moe.cpp
 +++ b/ggml/src/ggml-sycl/topk-moe.cpp
 @@ -7,6 +7,7 @@
@@ -271,7 +271,7 @@ index ef5daa5fe..3e6a1b05c 100644
  
  // SYCL port of ggml-cuda/topk-moe.cu. The kernel is a translation of the CUDA no-PDL path of
  // topk_moe_cuda, routing bias included; the fusion-detection helpers below are ported near-verbatim
-@@ -620,6 +621,10 @@ int ggml_sycl_fuse(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int i)
+@@ -626,6 +627,10 @@ int ggml_sycl_fuse(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int i)
          return n;
      }
  

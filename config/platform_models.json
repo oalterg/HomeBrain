@@ -1,7 +1,11 @@
 {
-  "default": "Muse-Glimmer-30B-UD-Q4_K_XL",
+  "default": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
   "platform_defaults": {
-    "x86_64-sycl-xe": "Qwen4-35B-A3B-UD-Q4_K_M"
+    "aarch64-cuda": "Muse-Glimmer-30B-UD-Q4_K_XL",
+    "aarch64-vulkan": "Muse-Glimmer-30B-UD-Q4_K_XL",
+    "x86_64-cuda": "Muse-Glimmer-30B-UD-Q4_K_XL",
+    "x86_64-vulkan": "Muse-Glimmer-30B-UD-Q4_K_XL",
+    "x86_64-sycl-xe": "Muse-Glimmer-1.5-30B-UD-Q5_K_M"
   },
   "models": [
     {
@@ -112,6 +116,52 @@
       "default": false
     },
     {
+      "id": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL",
+      "filename": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/ed6648bec6218743a833b54606b4ab8a6fce0d87/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+      "min_size_bytes": 15686273119,
+      "mmproj_filename": "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+      "mmproj_url": "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/ed6648bec6218743a833b54606b4ab8a6fce0d87/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+      "mmproj_min_size_bytes": 2055298079,
+      "platforms": [
+        "x86_64-sycl-xe"
+      ],
+      "context_window": 196608,
+      "max_tokens": 16384,
+      "whisper_gpu": true,
+      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 4096 -ub 2048 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"high\"}'",
+      "benchmark": {
+        "tg_ts": 26.58,
+        "pp_ts": 1125,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp ddf6990 SYCL FP16, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
+        "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 646.2 tok/s prefill and 15.94 tok/s decode. Minimum free VRAM was 2838 MiB including the image test."
+      },
+      "default": false
+    },
+    {
+      "id": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
+      "filename": "Muse-Glimmer-1.5-30B-UD-Q5_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/ed6648bec6218743a833b54606b4ab8a6fce0d87/Muse-Glimmer-1.5-30B-UD-Q5_K_M.gguf",
+      "min_size_bytes": 19194299167,
+      "mmproj_filename": "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+      "mmproj_url": "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/ed6648bec6218743a833b54606b4ab8a6fce0d87/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+      "mmproj_min_size_bytes": 2055298079,
+      "platforms": [
+        "x86_64-sycl-xe"
+      ],
+      "context_window": 196608,
+      "max_tokens": 16384,
+      "whisper_gpu": true,
+      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 512 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"high\"}'",
+      "benchmark": {
+        "tg_ts": 21.67,
+        "pp_ts": 831,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 07fd344 with HomeBrain SYCL patches, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
+        "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 547.2 tok/s prefill and 13.30 tok/s decode. All 53 layers stayed on the GPU with at least 458 MiB free during text, image and speech tests."
+      },
+      "default": true
+    },
+    {
       "id": "Muse-Glimmer-30B-UD-Q4_K_XL",
       "filename": "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
       "url": "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
@@ -126,7 +176,7 @@
         "measured_on": "AMD RX 9060 XT, AMD Ryzen 5 5600 6-core, Vulkan + RADV_PERFTEST=rm_kq=1, llama.cpp master 689e227, q8_0 KV, -ub 1024, ctx 131072, whisper on CPU",
         "notes": "DEFAULT (2026-08-14). Selectable as of the b10361 pin. muse-glimmer support merged upstream 2026-08-10 (PR #26841) and first reached a release tag on 2026-08-11 (b10356+); the earlier b10107 pin could not load this file at all. b10361 was measured against the master build it was validated on and is identical: idle 15968 vs 15969 MiB, TG 18.79 vs 18.83, PP 480.0 vs 479.5. Dense 30B + 1.8B ViT perception encoder. The whole 131072 window fits in 16 GB because the KV is unusually cheap: 52 layers of which only 13 are full-attention (the rest sliding-window 2048) and GQA with 2 KV heads. -ub 1024 is the lever that matters -- it sizes the compute buffer, and -ub 2048 costs ~460 MiB more for the same throughput. Headroom is 335 MiB idle / 275 MiB after a 108292-token fill, just above the ~250 MiB knee where TG and PP collapse together; 3/3 byte-identical starts and TG recovered to 18.81 t/s after the deep fill, but there is little room for a heavier future build (b9672 once idled +545 MiB at an identical config). If that happens, q4_0 KV holds the same 131072 window at 720 MiB headroom for ~1% TG. The shipped DFlash drafter (dflash-kquant.gguf, --spec-type draft-dflash) is a LOSS here: it costs ~2.3 GiB, dropping TG 21.6 -> 15.3 and PP 425 -> 39 t/s at 21% acceptance -- it wants the 24 GB card the model card targets. UD-Q3_K_XL is the roomier alternative at 21.61 t/s TG / 2977 MiB headroom (ctx 81920, -ub 2048) if throughput matters more than quantization quality. reasoning_strength (low/medium/high/xhigh) is a chat-template kwarg; shipped at xhigh. high spends ~900 reasoning tokens on even a trivial question; xhigh can stall multi-call turns on the 16 GB box. See docs/BENCHMARKS.md (2026-08-10)."
       },
-      "default": true
+      "default": false
     },
     {
       "id": "Muse-Glimmer-30B-UD-Q5_K_M",
