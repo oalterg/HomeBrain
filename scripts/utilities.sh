@@ -1112,15 +1112,54 @@ _write_sycl_launcher() {
 # llama-server refuses to start with a flag it does not know.
 # 16 GiB holds about 16 long Qwen4 conversations (945 MiB at 48K tokens).
 # The files hold the prompts in plain text, so only the service user reads them.
-# Backups do not include ai-runtime/.
+# Backups do not include ai-runtime/. _write_llama_prompt_cache_dropin keeps
+# the directory to the current build and unit, and to the last 7 days.
+_llama_prompt_cache_dir() {
+    printf '%s' "${HOMEBRAIN_HOME}/ai-runtime/llama-prompt-cache"
+}
 _llama_prompt_cache_flags() {
     local work_dir="$1" extra_flags="$2"
-    local cache_dir="${HOMEBRAIN_HOME}/ai-runtime/llama-prompt-cache"
+    local cache_dir
+    cache_dir=$(_llama_prompt_cache_dir)
     printf '%s' "$extra_flags"
     case " $extra_flags " in *" --cache-disk "*) return 0 ;; esac
     grep -q -a -F -e '--cache-disk-max-size' "$work_dir"/libllama-common.so* 2>/dev/null || return 0
     install -d -m 700 -o "$HOMEBRAIN_USER" -g "$(id -gn "$HOMEBRAIN_USER")" "$cache_dir" 2>/dev/null || return 0
     printf ' --cache-disk %s --cache-disk-max-size 16384' "$cache_dir"
+}
+
+# _write_llama_prompt_cache_dropin <service_file> <extra_flags> <work_dir>:
+# while the unit uses our prompt cache directory, a drop-in empties it at the
+# first start after llama is rebuilt or its unit changes, and removes files
+# older than 7 days at every start. The id the server writes into each file
+# covers the model, mmproj and KV layout, but not the llama build or the --ple
+# table, so a file written by an older build would otherwise come back until
+# the size limit reaches it. The age limit keeps a deleted conversation from
+# staying on disk for weeks. The check runs before the server starts, after the
+# old server's last save at its stop, so that save is cleared too. The stamp is
+# the installed build id, the unit and the SYCL launcher. The leading "-" lets
+# llama start even if the check fails.
+_write_llama_prompt_cache_dropin() {
+    local service_file="$1" extra_flags="$2" work_dir="$3"
+    local dropin="/etc/systemd/system/llama-server.service.d/20-prompt-cache.conf"
+    local cache_dir stamp
+    cache_dir=$(_llama_prompt_cache_dir)
+    case " $extra_flags " in
+        *" --cache-disk ${cache_dir} "*) ;;
+        *) rm -f "$dropin"; return 0 ;;
+    esac
+    stamp=$( { jq -r '.llama_cpp.tag // empty' "$(get_installed_versions_file)" 2>/dev/null || true
+               cat "$service_file"
+               cat "$work_dir/llama-sycl-server.sh" 2>/dev/null || true; } | cksum | cut -d' ' -f1 )
+    mkdir -p "$(dirname "$dropin")"
+    # $$ is a literal $ for systemd.
+    cat > "$dropin" <<EOF
+# Written by generate_llama_service. Empties the disk prompt cache after a new
+# llama build or unit, and removes prompt files older than 7 days.
+[Service]
+ExecStartPre=-/bin/sh -c 'd="\$\$0"; [ "\$\$(cat "\$\$d/.stamp" 2>/dev/null)" = "\$\$1" ] || { rm -f "\$\$d"/*.cache "\$\$d"/*.cache.tmp; echo "\$\$1" > "\$\$d/.stamp"; echo "prompt cache: new llama build or unit, emptied"; }; find "\$\$d" -maxdepth 1 -name "*.cache" -mmin +10080 -print -delete' ${cache_dir} ${stamp}
+EOF
+    chmod 644 "$dropin"
 }
 
 # Generate the systemd service file at runtime from model/platform config.
@@ -1155,6 +1194,7 @@ generate_llama_service() {
             && mv "${service_dest}.tmp" "$service_dest"
     fi
     chmod 644 "$service_dest"
+    _write_llama_prompt_cache_dropin "$service_dest" "$extra_flags" "$work_dir"
 }
 
 # Download model file with resume support

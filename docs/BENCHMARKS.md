@@ -3023,11 +3023,17 @@ cache, port 18001, production llama stopped:
   load), and a server that is killed instead of stopped, which loses what was
   only in RAM.
 - **Compatibility:** files carry an id of the model, mmproj, KV types and
-  related options, so a model switch ignores the old ones until the size
-  limit removes them.
+  related options, so a model switch ignores the old ones. The id does not
+  cover the llama build or the `--ple` table. A drop-in
+  (`llama-server.service.d/20-prompt-cache.conf`) therefore empties the
+  directory at the first start after llama is rebuilt or its unit changes.
+  Its stamp is the installed build id, the unit and the SYCL launcher.
 - **Privacy:** the files hold the prompts in plain text. The directory is
   0700 for the service user, the same reach as OpenClaw's own session files,
-  and backups do not include `ai-runtime/`.
+  and backups do not include `ai-runtime/`. The same drop-in removes files
+  older than 7 days at every start, so a deleted conversation does not stay
+  on disk until the size limit reaches it. A conversation in use gets a new
+  file at every save, because its token sequence grows.
 - What this cannot fix: a prompt that changes before its end is reused only
   up to its nearest checkpoint. A conversation that compaction rewrote, or a
   system prompt that changes, is read again.

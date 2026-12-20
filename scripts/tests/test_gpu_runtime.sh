@@ -128,3 +128,56 @@ if grep -E '^Exec' "$ROOT/config/llama-server.service" | grep -qE '(^|[^$])\$\{'
     exit 1
 fi
 echo 'ok: llama-server Exec lines escape shell braces from systemd'
+
+# Disk prompt cache (patch 0034): only a build that has the flag gets it, and a
+# drop-in empties the directory after a new build or unit and drops week-old
+# files, before the server starts.
+eval "$(extract _llama_prompt_cache_dir)"
+eval "$(extract _llama_prompt_cache_flags)"
+eval "$(extract _write_llama_prompt_cache_dropin)"
+eval "$(extract generate_llama_service)"
+cp "$ROOT/config/llama-server.service" "$TMP/config/llama-server.service"
+_write_sycl_launcher() { printf '#!/bin/sh\n' > "$(dirname "$1")/llama-sycl-server.sh"; echo "$(dirname "$1")/llama-sycl-server.sh"; }
+get_installed_versions_file() { echo "$TMP/installed.json"; }
+HOMEBRAIN_USER=$(id -un)
+mkdir -p "$TMP/llama-new" "$TMP/llama-old"
+printf 'x --cache-disk-max-size N y' > "$TMP/llama-new/libllama-common.so.1"
+printf 'x --cache-ram N y' > "$TMP/llama-old/libllama-common.so.1"
+echo '{"llama_cpp":{"tag":"build-a"}}' > "$TMP/installed.json"
+pc_unit="$TMP/systemd/llama-server.service"
+pc_dropin="$TMP/systemd/llama-server.service.d/20-prompt-cache.conf"
+pc_dir="$HOMEBRAIN_HOME/ai-runtime/llama-prompt-cache"
+pc_stamp() { awk '/^ExecStartPre=/ {print $NF}' "$pc_dropin"; }
+generate_llama_service "$TMP/llama-new/llama-server" /m/model.gguf 8192 "--jinja"
+grep -q -- "--cache-disk $pc_dir --cache-disk-max-size 16384" "$pc_unit" || fail "a build with the flag gets the disk prompt cache"
+grep -q "^ExecStartPre=-/bin/sh -c .* $pc_dir [0-9]*\$" "$pc_dropin" || fail "the drop-in checks the cache directory at start: $(cat "$pc_dropin" 2>/dev/null)"
+stamp_a=$(pc_stamp)
+generate_llama_service "$TMP/llama-new/llama-server" /m/model.gguf 8192 "--jinja"
+[[ "$(pc_stamp)" == "$stamp_a" ]] || fail "an unchanged build and unit keep the stamp"
+echo '{"llama_cpp":{"tag":"build-b"}}' > "$TMP/installed.json"
+generate_llama_service "$TMP/llama-new/llama-server" /m/model.gguf 8192 "--jinja"
+stamp_b=$(pc_stamp)
+[[ "$stamp_b" != "$stamp_a" ]] || fail "a new llama build changes the stamp"
+generate_llama_service "$TMP/llama-new/llama-server" /m/model.gguf 8192 "--jinja --ple /m/other-ple.gguf"
+stamp_c=$(pc_stamp)
+[[ "$stamp_c" != "$stamp_b" ]] || fail "a new unit changes the stamp"
+echo 'ok: the prompt cache stamp follows the llama build and the unit'
+
+# run the drop-in's check the way systemd runs it ($$ is a literal $)
+pc_script=$(sed -n "s/^ExecStartPre=-\/bin\/sh -c '\(.*\)' [^ ]* [^ ]*\$/\1/p" "$pc_dropin" | sed 's/\$\$/$/g')
+[[ -n "$pc_script" ]] || fail "the drop-in has one ExecStartPre script"
+touch "$pc_dir/aaaa.cache" "$pc_dir/bbbb.cache.tmp"
+sh -c "$pc_script" "$pc_dir" "$stamp_c" > /dev/null
+{ test ! -e "$pc_dir/aaaa.cache" && test ! -e "$pc_dir/bbbb.cache.tmp"; } || fail "a new stamp empties the cache"
+[[ "$(cat "$pc_dir/.stamp")" == "$stamp_c" ]] || fail "the check records the stamp"
+touch "$pc_dir/new.cache"
+touch -t 202001010000 "$pc_dir/old.cache"
+sh -c "$pc_script" "$pc_dir" "$stamp_c" > /dev/null
+test -e "$pc_dir/new.cache" || fail "the same stamp keeps recent files"
+test ! -e "$pc_dir/old.cache" || fail "files older than 7 days are removed"
+echo 'ok: the check empties the cache for a new stamp and removes week-old files'
+
+generate_llama_service "$TMP/llama-old/llama-server" /m/model.gguf 8192 "--jinja"
+if grep -q -- '--cache-disk' "$pc_unit"; then fail "a build without the flag must not get it"; fi
+test ! -e "$pc_dropin" || fail "the drop-in goes when the flag does"
+echo 'ok: a build without the flag gets neither the flag nor the drop-in'
