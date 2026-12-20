@@ -3037,3 +3037,83 @@ cache, port 18001, production llama stopped:
 - What this cannot fix: a prompt that changes before its end is reused only
   up to its nearest checkpoint. A conversation that compaction rewrote, or a
   system prompt that changes, is read again.
+
+## 2026-12-20 — Arc Pro B60: Qwen4's experts get a VRAM cache
+
+At 196K context only the experts of blocks 0-33 fit on the card, so the
+routed experts of blocks 34-39 ran on the CPU. With every expert on the GPU
+(no room for 196K), Qwen4 decodes about 66 t/s against 54 with the six CPU
+blocks.
+
+llama.cpp #29887 (in the pin since 2026-10-07) adds `--moe-cache-mib`: experts
+kept in host memory get a VRAM cache, and a small batch (decode) runs the
+experts it finds there on the GPU. A large batch (prefill) still uploads the
+experts it uses, once per ubatch. Keeping all experts in host memory (`-cmoe`)
+does not fit .69: 20.2 GB of experts plus the 10.7 GiB n-gram table in 30 GB
+of RAM. So the trial moves more blocks to the CPU and spends the freed VRAM on
+the cache.
+
+Expert sizes for UD-Q4_K_M: 470 MB per block for blocks 0-7, 487 MB for 8-31,
+589 MB for 32-39.
+
+Setup: the production binary (39e074877 + patches 0002-0033), production flags,
+ctx 196608, q8_0 KV. Each variant ran as llama-server on a test port with
+production llama stopped and whisper resident on the GPU, so the VRAM budget
+was production's. The client was chat requests with timings. Free VRAM is the
+`free:` field of `vram_mm`, read after the fills and the image.
+
+| CPU expert blocks | cache MiB | -ub | decode short | after 20K | prefill 6K | prefill 20K | free VRAM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 34-39 (before) | 0 | 1024 | 53.7-54.6 | 49.1-50.7 | 1,189-1,217 | 1,234-1,286 | 812-883 |
+| 30-39 | 1,950 | 1024 | 59.5 | 53.7 | 1,045 | 1,124 | 987 |
+| 26-39 | 3,800 | 1024 | 60.8 | 56.3-56.7 | 1,009-1,037 | 1,070-1,073 | 990 |
+| 20-39 | 6,550 | 1024 | 60.9 | 56.4 | 991 | 1,039 | 1,029 |
+| 26-39, cpu-share 0.5 | 3,800 | 1024 | 58.3 | 52.8 | 1,047 | 1,085 | 990 |
+| 30-39 | 950 | 2048 | 54.5 | 47.5 | 1,271 | 1,297 | 1,507 |
+| 26-39 | 2,800 | 2048 | 58.2 | 54.5 | 1,223 | 1,237 | 1,510 |
+| **26-39 (shipped)** | **3,300** | **2048** | **59.8** | **55.0** | **1,243** | **1,267** | **940** |
+| 26-39 | 3,600 | 2048 | 60.3 | 55.6 | 1,254 | 1,269 | 638 |
+
+Decode short is the mean of four 256-token replies: networking, a German
+shopping list, Python, and the first prompt again. The code reply runs about
+2-6 t/s below the rest in every cache variant: the cache depends on the
+experts the text routes to.
+
+- At -ub 1024 the cache buys +12-14% decode and costs 11-18% prefill. The
+  cost grows with the number of CPU blocks, because each 1024-token ubatch
+  uploads the experts it routes to.
+- -ub 2048 halves those uploads and wins prefill back. Its compute buffers
+  take about 450 MiB more, so the cache shrinks to fit.
+- 20-39 decodes no faster than 26-39, and a CPU share of 0.5 is slower.
+
+The shipped variant against the previous one, same window, at a long fill:
+
+| | blocks 34-39, -ub 1024 | blocks 26-39 + 3,300 MiB cache, -ub 2048 |
+|---|---:|---:|
+| prefill 54,876 tokens | 1,198 t/s | 1,221 t/s |
+| decode after it | 48.96 t/s | 52.28 t/s |
+| image (2,097 tokens) prefill / decode | 417 / 51.4 t/s | 418 / 54.7 t/s |
+| free VRAM fresh / after fills and image | 1,019 / 812 MiB | 1,176 / 940 MiB |
+
+Notes:
+- The shipped variant leaves 128-157 MiB more VRAM free than the old
+  placement, so whisper and images keep the same headroom. A 3,600 MiB cache
+  adds only 0.5 t/s for 300 MiB less.
+- The experts of blocks 26-39 are about 7.6 GB of page cache, 4.1 GB more
+  than blocks 34-39. With the 10.7 GiB n-gram table that is about 18.3 GB of
+  the 30 GB. Available memory after the fills read 24.9-25.3 GB either way.
+- Load time is unchanged: 12-15 s from page cache.
+- Experts found in the cache run on the GPU instead of the CPU, so replies are
+  not bit-identical to the old placement. Both placements summarized the 55K
+  fill, described the image and wrote the merge function correctly.
+- These chat-endpoint prefill numbers run lower than the 2026-12-11 entry
+  (1,395 at 5,918 tokens) for both placements. Compare within this table.
+- `--moe-cache-fit` (pick the size automatically) is newer than this pin.
+- The RAM prompt cache goes from llama's default 8 GiB to 4 GiB
+  (`--cache-ram 4096`). Those windows ran fresh servers with an empty prompt
+  cache. A full 8 GiB of cached prompts, on top of the 18.3 GB in page cache
+  and the rest of the box, would leave .69's 31 GB with no room, and the
+  kernel would start dropping expert pages that decode needs. With the disk
+  prompt cache (patch 0034), a prompt the RAM cache drops comes back from disk
+  in about a second (945 MiB at 48K tokens). 4 GiB still holds the chat, the
+  heartbeat and the daily job together.
