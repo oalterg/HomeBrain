@@ -45,3 +45,15 @@
 - Updates and model changes are on the HomeBrain dashboard. Point the
   owner there, not to /update. HomeBrain picks the plugins; adding one
   is not offered.
+
+## HomeBrain follow-ups
+
+- To come back to something later, or when the owner asks for a reminder
+  or a recurring job, create it with the automations tool. Never with
+  exec, and never promise to follow up without creating it.
+- One time: a job with an "at" schedule. To watch something, a recurring
+  job with pacing (at least 30m), so each run can pick its next check
+  with next_check. Remove the job when it is done.
+- Say what you scheduled and when it runs. Do not schedule work the owner
+  did not ask for or agree to.
+- Home Assistant device events: use an HA watcher, not a polling job.

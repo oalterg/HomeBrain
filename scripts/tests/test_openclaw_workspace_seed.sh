@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Regression tests for utilities.sh:seed_openclaw_workspace,
-# seed_heartbeat_scratch and heartbeat_checklist_is_empty.
+# Regression tests for utilities.sh:seed_openclaw_workspace and
+# configure_proactive_check.
 #
 #   bash scripts/tests/test_openclaw_workspace_seed.sh
 #
@@ -23,7 +23,7 @@ extract_fn() {
     ' "$UTILITIES"
 }
 
-for fn in heartbeat_checklist_is_empty seed_heartbeat_scratch seed_openclaw_workspace; do
+for fn in configure_proactive_check seed_openclaw_workspace; do
     body="$(extract_fn "$fn")"
     if [[ -z "$body" ]]; then
         echo "could not extract $fn from $UTILITIES"; exit 1
@@ -41,121 +41,33 @@ TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 HOMEBRAIN_HOME="$TMP_ROOT/home"
 
-echo "== empty checklist detection matches OpenClaw's skip rules =="
-if heartbeat_checklist_is_empty $'# Heading\n\n- [ ]\n'; then
-    ok "headings and empty checkboxes count as empty"
-else
-    bad "headings and empty checkboxes count as empty" "treated as body"
-fi
-
-# OpenClaw 2026.7.1-2 shipped a comments-only HEARTBEAT.md that skips the
-# hourly turn, and doctor imports it into the scratch as it is. We have to
-# classify it empty so an upgrade replaces it.
-if heartbeat_checklist_is_empty $'<!-- Heartbeat template; comments-only content prevents scheduled heartbeat API calls. -->\n\n# Keep this file empty (or with only comments) to skip heartbeat API calls.\n\n# Add tasks below when you want the agent to check something periodically.\n'; then
-    ok "OpenClaw's stock comments-only HEARTBEAT.md counts as empty"
-else
-    bad "OpenClaw's stock comments-only HEARTBEAT.md counts as empty" \
-        "an upgraded box would keep a file that skips every heartbeat"
-fi
-
-if heartbeat_checklist_is_empty $'#TODO ping Oliver about the holiday dates\n'; then
-    bad "#TODO without a space is not an ATX heading" \
-        "would overwrite current work on the next update"
-else
-    ok "#TODO without a space is not an ATX heading"
-fi
-
-if heartbeat_checklist_is_empty "$(cat "$TEST_DIR/../../config/openclaw-workspace/heartbeat.scratch")"; then
-    bad "the seeded heartbeat scratch is not empty" "empty-checklist detector would skip hourly heartbeats"
-else
-    ok "the seeded heartbeat scratch is not empty"
-fi
-
-echo "== heartbeat scratch is seeded through the gateway, never over work =="
-# seed_heartbeat_scratch reaches the gateway through heartbeat_scratch.sh
-# behind run_as_admin. SCRATCH is what its --json read answers ("fail" = no
-# gateway or no heartbeat job); a write lands in $TMP_ROOT/written.
+echo "== the check-in job is taken over or made, never doubled =="
+# JOBS is what `automations list` answers; the edit or add is logged.
 openclaw() { :; }
+sleep() { :; }
 run_as_admin() {
-    case "$*" in
-        "bash $SCRIPT_DIR/heartbeat_scratch.sh --json")
-            [[ "$SCRATCH" == fail ]] && return 1
-            printf '%s' "$SCRATCH" ;;
-        "bash $SCRIPT_DIR/heartbeat_scratch.sh") cat > "$TMP_ROOT/written" ;;
-        *) echo "unexpected: $*" >> "$TMP_ROOT/unexpected" ;;
+    case "$3" in
+        list) printf '%s' "$JOBS" ;;
+        *) printf '%s %s\n' "$3" "$4" >> "$TMP_ROOT/verbs"; [[ ! -f "$TMP_ROOT/refuse" ]] || { rm "$TMP_ROOT/refuse"; return 1; } ;;
     esac
 }
-scratch_case() {   # scratch_case <name> <want: seeded|kept> — uses SCRATCH
-    rm -f "$TMP_ROOT/written"
-    seed_heartbeat_scratch
-    local got=kept
-    [[ -f "$TMP_ROOT/written" ]] && got=seeded
-    if [[ "$got" == "$2" ]]; then ok "$1"; else bad "$1" "scratch was $got"; fi
+job_case() {   # job_case <name> <want: logged verbs, space-joined>
+    : > "$TMP_ROOT/verbs"
+    configure_proactive_check
+    local got; got=$(paste -sd' ' "$TMP_ROOT/verbs")
+    if [[ "$got" == "$2" ]]; then ok "$1"; else bad "$1" "got: $got"; fi
 }
-SCRATCH='{"scratch":null,"currentRevision":0,"maxBytes":262144}'
-scratch_case "a missing scratch is seeded" seeded
-if cmp -s "$TMP_ROOT/written" "$TEST_DIR/../../config/openclaw-workspace/heartbeat.scratch"; then
-    ok "the seed is the template, byte for byte"
-else
-    bad "the seed is the template, byte for byte" "$(head -3 "$TMP_ROOT/written" 2>/dev/null)"
-fi
-SCRATCH='{"scratch":{"content":"# Heartbeat\n\n- [ ]\n","revision":3},"currentRevision":3,"maxBytes":262144}'
-scratch_case "a headings-only scratch is replaced with the template" seeded
-SCRATCH='{"scratch":{"content":"## Current work\nOliver prefers tea.\n","revision":3},"currentRevision":3,"maxBytes":262144}'
-scratch_case "a filled scratch is not replaced" kept
-SCRATCH=fail
-scratch_case "a scratch that could not be read is not replaced" kept
-SCRATCH=''
-scratch_case "an empty answer is not taken for an empty scratch" kept
-if [[ -f "$TMP_ROOT/unexpected" ]]; then
-    bad "nothing else is run" "$(cat "$TMP_ROOT/unexpected")"
-else
-    ok "nothing else is run"
-fi
-
-echo "== heartbeat_scratch.sh finds the heartbeat job and guards the write =="
-# A fake `openclaw` on PATH: `cron list` answers $JOBS, `cron scratch` logs
-# its arguments and stdin.
-FAKE_BIN="$TMP_ROOT/bin"; mkdir -p "$FAKE_BIN"
-cat > "$FAKE_BIN/openclaw" <<'FAKE'
-#!/usr/bin/env bash
-case "$1 $2" in
-    "cron list") printf '%s' "$JOBS" ;;
-    "cron scratch")
-        echo "$*" >> "$FAKE_LOG"
-        if [[ "$4" == "--json" ]]; then echo '{"scratch":null,"currentRevision":0,"maxBytes":262144}'
-        else cat > "$FAKE_LOG.stdin"; fi ;;
-esac
-FAKE
-chmod +x "$FAKE_BIN/openclaw"
-helper() { PATH="$FAKE_BIN:$PATH" FAKE_LOG="$TMP_ROOT/fake.log" JOBS="$JOBS" bash "$TEST_DIR/../heartbeat_scratch.sh" "$@"; }
-JOBS='{"jobs":[{"id":"job-0","declarationKey":"skill-collection-review:main"},{"id":"job-1","declarationKey":"heartbeat:main"}]}'
-out=$(printf 'Checklist\n\n## Current work\nwater the plants\n' | helper 2>&1); rc=$?
-if [[ $rc -eq 0 && "$(cat "$TMP_ROOT/fake.log")" == "cron scratch job-1 --file -" ]] \
-        && grep -q 'water the plants' "$TMP_ROOT/fake.log.stdin"; then
-    ok "stdin replaces the heartbeat job's scratch"
-else
-    bad "stdin replaces the heartbeat job's scratch" "rc=$rc out=$out log=$(cat "$TMP_ROOT/fake.log" 2>/dev/null)"
-fi
-rm -f "$TMP_ROOT/fake.log"
-if helper --json | jq -e 'has("maxBytes")' >/dev/null && [[ "$(cat "$TMP_ROOT/fake.log")" == "cron scratch job-1 --json" ]]; then
-    ok "--json reads it"
-else
-    bad "--json reads it" "log=$(cat "$TMP_ROOT/fake.log" 2>/dev/null)"
-fi
-rm -f "$TMP_ROOT/fake.log"
-if printf '\n  \n' | helper >/dev/null 2>&1 || [[ -f "$TMP_ROOT/fake.log" ]]; then
-    bad "an empty scratch is refused" "it would skip every heartbeat from then on"
-else
-    ok "an empty scratch is refused"
-fi
-for JOBS in '{"jobs":[{"id":"job-0","declarationKey":"skill-collection-review:main"}]}' ''; do
-    if echo text | helper >/dev/null 2>&1 || [[ -f "$TMP_ROOT/fake.log" ]]; then
-        bad "no heartbeat job, no write (jobs='${JOBS:0:20}')" "wrote anyway"
-    else
-        ok "no heartbeat job, no write (jobs='${JOBS:0:20}')"
-    fi
-done
+JOBS='{"jobs":[{"id":"job-0","name":"morning-quote"},{"id":"job-1","name":"heartbeat-main"}]}'
+job_case "the converted heartbeat is taken over" "edit job-1"
+JOBS='{"jobs":[{"id":"job-0","name":"morning-quote"},{"id":"job-1","name":"homebrain-check"}]}'
+job_case "our own job is updated in place" "edit job-1"
+touch "$TMP_ROOT/refuse"
+job_case "a refused write is tried again" "edit job-1 edit job-1"
+JOBS='{"jobs":[{"id":"job-0","name":"morning-quote"}]}'
+job_case "a missing job is made" "add --name"
+JOBS=''
+job_case "no answer from the gateway adds nothing" ""
+unset -f sleep
 
 echo "== seed creates missing files and leaves filled ones =="
 mkdir -p "$HOMEBRAIN_HOME/.openclaw"
@@ -279,7 +191,6 @@ if (
     set -euo pipefail
     SCRIPT_DIR="$empty_root/scripts"
     seed_openclaw_workspace 1
-    seed_heartbeat_scratch
 ); then
     ok "empty template dir does not abort under set -e"
 else

@@ -121,9 +121,10 @@ No private network; access via `homebrain.local`.
 - [ ] OpenClaw chat UI accessible from pre-authenticated dashboard link (no token prompt)
 - [ ] Telegram message → OpenClaw → llama-server → response delivered end-to-end
 - [ ] Gateway token is stable across a `homebrain-manager` restart
-- [ ] The heartbeat scratch has a Current work section, not headings only (`openclaw cron list --all` for the job id, then `openclaw cron scratch <id>`), and there is no `~/.openclaw/workspace/HEARTBEAT.md`
+- [ ] `openclaw automations list --all` shows one `homebrain-check` job (hourly, pacing 30m to 12h, isolated, delivery none), and there is no `~/.openclaw/workspace/HEARTBEAT.md`
+- [ ] A check-in with nothing to do picks its next run with `next_check` (next run about 12 h away) and sends nothing to Telegram
+- [ ] "Remind me in 3 minutes to ..." in Telegram creates a job, and the reminder arrives on time
 - [ ] `jq -r '.agents.defaults.memorySearch.provider' ~/.openclaw/openclaw.json` is `none`
-- [ ] Hourly heartbeat does not send a status summary to Telegram (`heartbeat.target` is `none`)
 
 ### HomeBrain Vault (Vaultwarden)
 
