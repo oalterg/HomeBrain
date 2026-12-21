@@ -3037,6 +3037,21 @@ cache, port 18001, production llama stopped:
 - What this cannot fix: a prompt that changes before its end is reused only
   up to its nearest checkpoint. A conversation that compaction rewrote, or a
   system prompt that changes, is read again.
+- **A date in the chat template (2026-12-21, Glimmer 1.5 on .69).** The 22:00
+  power-off saved 13 prompts (4.3 GB) and the 06:00 start found all 13, but
+  the first heartbeat (24,802 tokens, 42 s) and the first chat turn (44,395
+  tokens, 66 s) read everything again. Their files and last night's share only
+  the first 39 tokens: Glimmer 1.5's template writes `Current date:
+  2026-12-21.` (UTC) right after the knowledge cutoff, so every prompt changes
+  there each day. That also costs a full read on the first turn after
+  midnight in a conversation that runs on. A restart within the day did carry
+  over: after the 06:30 update, the 07:00 and 07:02 turns loaded the 45K and
+  26K prompts saved at 06:31. The template skips the line for an empty
+  `current_date`, so both Glimmer 1.5 profiles pass `"current_date": ""` in
+  `--chat-template-kwargs`. The model still has the date: OpenClaw adds a
+  `## Temporal Context` with `Current date` (Europe/Berlin) to every turn.
+  Of the other templates on .69, only Muse Glimmer 30B writes a date, and it
+  falls back to today's date for an empty value, so it is not changed here.
 
 ## 2026-12-20 — Arc Pro B60: Qwen4's experts get a VRAM cache
 

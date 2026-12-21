@@ -321,6 +321,19 @@ else
         bad "defaults: want Glimmer 1.5 Q5 for the catalog and Arc, got ${cat_default} / ${arc_default}"
     fi
 
+    # Glimmer 1.5's template writes today's date at token 39 unless current_date
+    # is given. That voids every saved prompt each day, so profiles pass an empty
+    # one; OpenClaw states the date in each turn anyway.
+    for g15 in Muse-Glimmer-1.5-30B-UD-Q5_K_M Muse-Glimmer-1.5-30B-UD-Q4_K_XL; do
+        g15_flags="$(resolve "$g15" x86_64-sycl extra_flags xe)"
+        g15_kwargs="$(sed -n "s/.*--chat-template-kwargs '\([^']*\)'.*/\1/p" <<< "$g15_flags")"
+        if [[ "$(jq -r '.current_date | if . == "" then "empty" else "set: \(.)" end' <<< "$g15_kwargs" 2>/dev/null)" == "empty" ]]; then
+            ok "${g15} passes an empty current_date, so its prompts survive the date change"
+        else
+            bad "${g15}: --chat-template-kwargs must set current_date to \"\", got '${g15_kwargs}'"
+        fi
+    done
+
     q4_ctx="$(resolve Qwen4-35B-A3B-UD-Q4_K_M x86_64-sycl context_window xe)"
     q4_flags="$(resolve Qwen4-35B-A3B-UD-Q4_K_M x86_64-sycl extra_flags xe)"
     if [[ "$q4_ctx" == "196608" && "$q4_flags" == *"blk.(2[6-9]|3[0-9]).ffn_.*_exps=CPU"* && "$q4_flags" == *"--moe-cache-mib 3300"* && "$q4_flags" == *"--cache-ram 4096"* && "$q4_flags" == *"-ub 2048"* && "$q4_flags" != *"no-mmproj-offload"* ]]; then
