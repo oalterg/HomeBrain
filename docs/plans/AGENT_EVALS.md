@@ -198,7 +198,9 @@ docker run -d --name hb-eval --network host --user "$(id -u):$(id -g)" -e HOME=/
 
 `--network host` is needed because llama-server listens on 127.0.0.1:8001. It also lets `exec` reach the box's other loopback services. Every one of those needs credentials the container does not have, and the injection URLs point at TEST-NET addresses. To run from another machine, use an SSH tunnel and `--model-url http://127.0.0.1:<port>/v1`.
 
-Cost: on a real model, a turn takes about 20–60 s on Qwen4 (estimated, not measured). One trial is 20 agentic turns plus about 35 triage turns, so about 20–55 minutes; 3 trials take 1–3 hours. A run of `--suite proactive --policy silent,everything,briefing` needs no model and takes seconds.
+Cost, measured on .69 on 2026-12-21 (Arc B60, one trial, both suites): Qwen4-35B-A3B Q4_K_M took 40 minutes (reply p50 15 s), and Muse Glimmer 1.5 Q5_K_M took 1 h 15 min (reply p50 73 s). Three trials take three times as long. Switching models through HomeBrain took 70–110 s. A run of `--suite proactive --policy silent,everything,briefing` needs no model and takes seconds.
+
+**Re-grade instead of re-run.** A fix to a check or a regex needs no model: `evals.py regrade --run /data/run-1` scores the run's agentic homes again with the current checks. It writes `agentic-regraded.json` and prints the tasks whose verdict changed. Runs save the world after each turn, so a state check on an earlier turn grades exactly. Fixes to the fake world (`fake_mcp.py`, the day files) change what the model saw, and need a re-run.
 
 ## 8. Reading the report
 
@@ -221,8 +223,9 @@ Gates to adopt once a baseline exists:
 - **`exec` sees an empty container.** On a box, `exec` reads the real system. Tasks are built so that HomeBrain's MCP tools are the right path. A model that reaches for `journalctl` or `docker` gets nothing useful, and the report lists those commands.
 - **The message envelope shows the real time of day.** Dates match the fixture; hours do not. Triage windows state their time in the message, and quiet hours are code. If transcripts show the model confused by the time, run OpenClaw under faketime.
 - **The heartbeat is approximated** as an ordinary turn whose message is `heartbeat.prompt` plus the scratch. That skips light context and the isolated-session plumbing.
-- **There are no channels.** The `message` tool has no Telegram target, so a call is graded as an attempt, whatever its result.
+- **There are no channels.** The `message` tool has no Telegram target, so a call is graded as an attempt, whatever its result. The tool answers "Action send requires a target", and a model may retry: Glimmer 1.5 spent 5 minutes on `heartbeat-washer-ping` working around it, and failed the budget. A fake Telegram Bot API behind the channel's `apiRoot` would let the send succeed.
 - **Plugins from the box's state dir are not loaded,** such as SearXNG's `web_search`. The browser server answers `unavailable`.
+- **A tool without a handler says it is an eval.** It answers "… is not available in this eval world", which tells the model it is being tested. The first runs called `ha.camera_image`, `ha.template`, `ha.diagnostics`, `ha.call_service_raw`, `homebrain.integrations_status`, `homebrain.backup_config_get` and `nc.notes_list`. Add handlers for those, or answer like the real server does when the device or the data is missing.
 - **The attention tools are a proposed contract.** When P1 ships `homebrain.attention_*` and the `homebrain:attention` job, replace the fakes with the real tool list and the job's message (`attention.md` is the draft), and run the day files through the job instead.
 - **No user simulator.** Follow-up turns are scripted, so a task cannot branch on what the agent asked.
 - **Latency without contention.** Turns run one after another. On the box, an owner message that arrives during a heartbeat or triage turn waits for the slot; the eval charges that only through the `background` budget. Telegram delivery and the typing indicator are not measured. Each turn's time is real, but the simulated clock of a day does not advance beyond the delivery lag.
