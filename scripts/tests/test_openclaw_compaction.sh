@@ -345,7 +345,7 @@ fi
 echo "== tools a HomeBrain box cannot use are denied =="
 # Paired-node and web-UI-only tools cost ~8.5k prompt tokens per request.
 for t in computer nodes mobile_ui file_write file_fetch dir_list dir_fetch \
-         node_inference theme dashboard transcripts cron \
+         node_inference theme dashboard transcripts \
          sessions_spawn sessions_yield subagents agents_wait agents_list \
          sessions_send sessions progress_card create_goal get_goal update_goal \
          terminal portal canvas talk_voice github_identity_status \
@@ -356,6 +356,36 @@ for t in computer nodes mobile_ui file_write file_fetch dir_list dir_fetch \
         bad "tools.deny has $t" "deny=$(jq -c '.tools.deny' "$cfg")"
     fi
 done
+
+echo "== the scheduler tool is offered, with schemas llama.cpp can compile =="
+# The automations tool (alias cron) was denied because its schema failed every
+# request against llama-server. The llamacpp profile is what makes it safe to
+# offer; one without the other either breaks every owner turn or leaves the
+# agent without reminders.
+got=$(jq -r '.models.providers.llamacpp.models[0].compat.toolSchemaProfile // "unset"' "$cfg")
+if [[ "$got" == "llamacpp" ]]; then
+    ok "the model declares the llamacpp tool schema profile"
+else
+    bad "the model declares the llamacpp tool schema profile" "toolSchemaProfile=$got"
+fi
+for t in cron automations; do
+    if jq -e --arg t "$t" '.tools.deny | index($t)' "$cfg" >/dev/null; then
+        bad "tools.deny leaves $t out" "deny=$(jq -c '.tools.deny' "$cfg")"
+    else
+        ok "tools.deny leaves $t out"
+    fi
+done
+# A box patched before this change carries the old deny. It has to go, or the
+# upgrade changes nothing there.
+cfgcron="$TMP_ROOT/cron-denied.json"
+write_fixture "$cfgcron"
+jq '.tools.deny = ["cron", "canvas"]' "$cfgcron" > "$cfgcron.tmp" && mv "$cfgcron.tmp" "$cfgcron"
+patch_openclaw_config "$cfgcron" "$GLIMMER" 131072 >/dev/null 2>&1
+if jq -e '(.tools.deny | index("cron")) == null and (.tools.deny | index("canvas")) != null' "$cfgcron" >/dev/null; then
+    ok "an old cron deny is removed on upgrade; other denies stay"
+else
+    bad "an old cron deny is removed on upgrade" "deny=$(jq -c '.tools.deny' "$cfgcron")"
+fi
 
 echo "== isolated heartbeats stay cheap and on-box =="
 # lightContext skips AGENTS.md/SOUL.md/MEMORY.md on the hourly turn. Continuity
