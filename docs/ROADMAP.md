@@ -40,6 +40,9 @@ Track planned features and shipped releases against that. For questions or contr
 
 ## Planned
 
+[Restore from another HomeBrain](plans/DISASTER_RECOVERY.md) through the
+setup wizard when both the original appliance and its USB drive are gone.
+
 Remote access with no HomeBrain server and nothing a third party can read:
 [`REMOTE_ACCESS.md`](plans/REMOTE_ACCESS.md). The private-network join is in
 tree, with phone setup and encrypted identity recovery. The registrar, the
