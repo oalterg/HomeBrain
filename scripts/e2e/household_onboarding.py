@@ -44,21 +44,22 @@ client = hb.app.test_client()
 with client.session_transaction(base_url="https://homebrain.local") as session:
     session["authenticated"] = True
 
-network = {"limited": False, "people": []}
+network = {"BackendState": "Running", "Self": {"UserID": 1, "TailscaleIPs": ["100.64.0.1"]},
+           "Peer": {"phone": {"UserID": 2, "ShareeNode": True}}}
+netmap = {"UserProfiles": {"2": {"DisplayName": "Alex T"}}}
+hb.mesh._json = lambda args, **kwargs: network if args[0] == "status" else netmap
 devices = [{"name": "Alex phone", "id": 8, "last_activity": 1}]
 
 
 def serve(route):
     req = route.request
     path = urlsplit(req.url).path
-    if path == "/api/mesh/household":
-        return route.fulfill(json=network)
     if path == "/api/household/members/alex":
         return route.fulfill(json={"user": "alex", "devices": devices, "quota": "none", "used": 0})
     if path == "/api/household/members/alex/devices/8" and req.method == "DELETE":
         devices.clear()
         return route.fulfill(json={"status": "ok"})
-    if path in ("/", "/api/household/members") or path.startswith("/static/"):
+    if path in ("/", "/api/household/members", "/api/mesh/household") or path.startswith("/static/"):
         response = client.open(path, method=req.method, base_url="https://homebrain.local",
                                json=req.post_data_json if req.method == "POST" else None)
         return route.fulfill(status=response.status_code, body=response.data,
@@ -80,9 +81,14 @@ with sync_playwright() as pw:
         expect(guide).to_contain_text(f"https://{domain}:{port}")
     expect(guide).not_to_contain_text("https://vault-homebrain.local")
     expect(guide.locator("#member-qr")).to_be_hidden()
+    expect(guide).to_contain_text("Could not verify the access rule")
+    expect(guide.locator("#member-invite")).to_be_hidden()
+    rule = {"SrcIPs": ["100.64.0.2"], "DstPorts": [{"Ports": {"First": 0, "Last": 65535}}]}
+    netmap["PacketFilterRules"] = [rule]
+    guide.get_by_text("Check access", exact=True).click()
     expect(guide).to_contain_text("Check the access rule")
     expect(guide.locator("#member-invite")).to_be_hidden()
-    network.update(limited=True, people=[{"name": "Alex T", "shared": True}])
+    rule["DstPorts"] = [{"Ports": {"First": port, "Last": port}} for port in (9443, 8443, 10000)]
     guide.get_by_text("Check access", exact=True).click()
     expect(guide).to_contain_text("Alex T")
     invite = guide.locator("#member-invite")
