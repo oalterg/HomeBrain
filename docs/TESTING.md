@@ -215,6 +215,13 @@ still-encrypted token to Home Assistant as a bearer token and the user saw a bar
 
 One password per person. Files always; vault and Home Assistant opt-in, off by default.
 
+Run `python3 scripts/e2e/household_onboarding.py` with the web requirements, Playwright and Chromium installed.
+It simulates accounts and network access. Verify the following on hardware.
+
+- [ ] On home Wi-Fi, open Household → Set up phone for an existing member. Their password stays the same and no new Nextcloud session appears.
+- [ ] With remote access on, check the rule, copy a single-use Machines share into the guide and copy the invitation. It contains the share and only their app addresses and usernames. Send the password separately.
+- [ ] Accept on a second account. Check access lists the share. With Wi-Fi off, confirm each step on the phone, including a new camera upload. Check the household isolation and revocation steps under Remote access below.
+- [ ] In Storage & devices, revoke one Nextcloud session. That phone stops syncing and the other phone still works.
 - [ ] Add a files-only person → QR + sheet; they scan Nextcloud and Auto Upload works
 - [ ] Tick Vault (requires backup-unlock) → same password logs into Bitwarden at `uid@homebrain.local`; a login probe succeeded before the request returned
 - [ ] Tick Home Assistant only when `HA_PASSWORD_MANAGED=true`; they land in `system-users`, not admin; they can control devices

@@ -242,7 +242,7 @@ def household():
             "online": bool(peer.get("Online"))})
     return {
         "people": sorted(people.values(), key=lambda p: p["name"].lower()),
-        "limited": _only_mine(netmap.get("PacketFilterRules") or [], mine) if netmap else None,
+        "limited": _only_mine((netmap or {}).get("PacketFilterRules"), mine),
         "rule": household_rule(),
     }
 
@@ -252,13 +252,18 @@ def _only_mine(rules, mine):
 
     Fails closed: a source that is a range or "*" counts as someone else.
     """
+    # A missing or empty debug field cannot establish that sharing is limited.
+    if not isinstance(rules, list) or not rules:
+        return None
     apps = {port for port, _t in APPS.values()}
     mine = {ipaddress.ip_address(ip) for ip in mine}
     for rule in rules:
-        ports = [p.get("Ports") or {} for p in rule.get("DstPorts") or []]
+        if not rule.get("DstPorts") or not rule.get("SrcIPs"):
+            return None
+        ports = [p.get("Ports") or {} for p in rule["DstPorts"]]
         if all(p.get("First") == p.get("Last") and p.get("First") in apps for p in ports):
             continue
-        for src in rule.get("SrcIPs") or []:
+        for src in rule["SrcIPs"]:
             try:
                 net = ipaddress.ip_network(src, strict=False)
             except ValueError:
