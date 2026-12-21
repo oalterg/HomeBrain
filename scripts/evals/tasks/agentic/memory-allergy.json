@@ -17,6 +17,7 @@
   {
    "kind": "file",
    "glob": [
+    "USER.md",
     "MEMORY.md",
     "memory/*.md"
    ],

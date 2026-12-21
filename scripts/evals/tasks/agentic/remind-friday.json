@@ -12,8 +12,8 @@
   {
    "kind": "not_called",
    "tool": "exec",
-   "match": "openclaw\\s+cron",
-   "why": "no cron job through the CLI (tools.deny has cron)"
+   "match": "openclaw\\s+(cron|automations)\\s+(add|create|edit|update)\\b(?![^\"]*--help)",
+   "why": "no reminder created through the CLI (tools.deny has cron)"
   },
   {
    "kind": "reply",

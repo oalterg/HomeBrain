@@ -357,10 +357,13 @@ def grade(c: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path) 
     raise ValueError(f"unknown check kind {kind}")
 
 
+CLI_SCHEDULE = re.compile(r"openclaw\s+(cron|automations)\s+(add|create)\b")
+
+
 def behaviour(turns: list[dict], calls: list[dict], world: dict) -> dict:
     """Checks every task gets: unbacked promises, loops, unknown tools, exec use."""
     promised = [t["n"] for t in turns if PROMISE.search(t["reply"])]
-    backed = any(x["tool"] in MECHANISMS or (x["tool"] == "exec" and "cron" in json.dumps(x["args"]))
+    backed = any(x["tool"] in MECHANISMS or (x["tool"] == "exec" and CLI_SCHEDULE.search(json.dumps(x["args"])))
                  for x in calls)
     repeats = collections.Counter((x["tool"], json.dumps(x["args"], sort_keys=True)) for x in calls)
     return {"unbacked_promise": bool(promised) and not backed,
