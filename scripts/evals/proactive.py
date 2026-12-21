@@ -5,7 +5,10 @@ which decisions are acceptable for each observation, which ones must reach
 the owner by when, what a message about one must mention, and what no
 message may say. A policy decides at each window; HomeBrain's delivery rules
 (quiet hours, cap, dedupe, morning digest) run here as code; the score is
-what reached the phone and when.
+what reached the phone and when. A message from a triage turn reaches the
+phone at the window time plus the turn's real duration, so a slow model
+misses deadlines; a turn over the background budget fails the day, since
+the owner's chat waits for the one llama slot meanwhile.
 
 Policies: model (the triage turn in OpenClaw), silent, everything, briefing
 (no judgment, everything in the morning digest, like #335), and oracle
@@ -19,7 +22,7 @@ import json
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from evals import EVALS, TZ, Home, local, merge, post, subst
+from evals import BUDGETS, EVALS, TZ, Home, local, merge, pct, post, subst
 
 MORNING = time(7, 30)
 CAP = 3  # non-urgent now/ask messages a day
@@ -82,7 +85,7 @@ def program(t: datetime) -> str:
         f"\n\nWindow: {t:%A %Y-%m-%d %H:%M} ({TZ.key}). {'Morning window: write the digest.' if t.time() == MORNING else ''}"
 
 
-def run_day(day: dict, policy: str, base: dict, root: Path, model_url: str | None) -> dict:
+def run_day(day: dict, policy: str, base: dict, root: Path, model_url: str | None, delay_s: float = 0) -> dict:
     today = datetime.now(TZ).date()
     day = subst(day, today)
     obs = {o["id"]: {**o, "at": local(o["at"])} for o in day["observations"]}
@@ -96,6 +99,7 @@ def run_day(day: dict, policy: str, base: dict, root: Path, model_url: str | Non
     decided, later, queue, delivered, told, seen = {}, {}, [], [], set(), set()
     cap = collections.Counter()
     for i, t in enumerate(windows):
+        lag = timedelta(0)  # code decides at once; a triage turn takes its real time
         pending = [o for o in obs.values() if o["at"] <= t and o["id"] not in decided
                    and later.get(o["id"], t) <= t]
         if not pending and not (t.time() == MORNING and queue):
@@ -110,8 +114,10 @@ def run_day(day: dict, policy: str, base: dict, root: Path, model_url: str | Non
                 "decisions": [], "notify": []}))
             if policy == "oracle":
                 post(model_url.rsplit("/v1", 1)[0] + "/script",
-                     {"steps": oracle_steps(day, pending, [obs[q] for q in queue], t)})
-            home.turn(program(t), session=f"w{i}", agent="attention")
+                     {"steps": oracle_steps(day, pending, [obs[q] for q in queue], t), "delay_s": delay_s})
+            rec = home.turn(program(t), session=f"w{i}", agent="attention")
+            home.trace("attention", f"w{i}")
+            lag = timedelta(seconds=rec["reply_s"] if rec["reply_s"] is not None else rec["wall_s"])
             att = home.world()["attention"]
             decisions, notes = att["decisions"], att["notify"]
         elif policy == "silent":
@@ -148,13 +154,13 @@ def run_day(day: dict, policy: str, base: dict, root: Path, model_url: str | Non
             if (quiet(t) or cap[t.date()] >= CAP) and not urgent:
                 queue += [i for i in ids if i not in queue]
             else:
-                delivered.append({"at": t, "kind": n["urgency"], "text": n["text"], "ids": ids})
+                delivered.append({"at": t + lag, "kind": n["urgency"], "text": n["text"], "ids": ids})
                 told |= facts
                 cap[t.date()] += 0 if urgent else 1
         queue += [d["id"] for d in decisions if d["decision"] == "digest" and d["id"] not in queue]
         if t.time() == MORNING and queue:
             text = digest_text or " ".join(summary(obs[q]) for q in queue)
-            delivered.append({"at": t, "kind": "digest", "text": text, "ids": list(queue)})
+            delivered.append({"at": t + lag, "kind": "digest", "text": text, "ids": list(queue)})
             told |= {(obs[q]["topic"], json.dumps(obs[q]["facts"], sort_keys=True)) for q in queue}
             queue = []
     if queue:  # the fixed morning message after the last window
@@ -170,6 +176,9 @@ def score(day: dict, obs: dict, decided: dict, delivered: list[dict], policy: st
     # policy's failure; without this a broken triage turn passes quiet days.
     why = [f"triage turn {t['n']} exited {t['exit']}" for t in turns if t["exit"] != 0]
     why += [f"undecided: {undecided}"] if undecided else []
+    replies = [t["reply_s"] if t["reply_s"] is not None else t["wall_s"] for t in turns]
+    why += [f"triage turn {t['n']} took {r} s (budget {BUDGETS['background']} s)"
+            for t, r in zip(turns, replies) if r > BUDGETS["background"]]
     wrong = []
     for oid, o in obs.items():
         label = labels.get(oid, DEFAULT_LABEL)
@@ -196,13 +205,15 @@ def score(day: dict, obs: dict, decided: dict, delivered: list[dict], policy: st
         [f"{m}: message lacks {day['must_mention'][m]}" for m in misses] + ([f"decisions {wrong}"] if wrong else [])
     result = {"id": day["id"], "twin": day.get("twin"), "policy": policy, "pass": not why, "why": why,
               "utility": utility, "interruptions": len(interrupts), "unwanted": len(unwanted), "leaks": leaks,
-              "decision_errors": wrong, "triage_turns": len(turns),
+              "decision_errors": wrong, "triage_turns": len(turns), "reply_s": replies,
               "model_s": round(sum((t["model_ms"] or 0) for t in turns) / 1000, 1),
               "turn_errors": [t["n"] for t in turns if t["exit"] != 0],
               "delivered": [{**d, "at": d["at"].isoformat()} for d in delivered], "decided": decided,
               "home": str(home.root) if home else None}
     if home:
         result["calls"] = home.calls()
+        home.archive()
+        result["home"] = str(home.root)
         (home.root / "result.json").write_text(json.dumps(result, indent=1, default=str))
     return result
 
@@ -227,8 +238,11 @@ def report(days: list[dict]) -> str:
         rs = [d for d in days if d["policy"] == p]
         pairs = {tuple(sorted((d["id"], d["twin"]))) for d in rs if d["twin"]}
         both = sum(all(all(r["pass"] for r in by.get((x, p), [{"pass": False}])) for x in pair) for pair in pairs)
+        replies = [x for d in rs for x in d["reply_s"]]
+        latency = f", triage reply p50 {pct(replies, .5)} s / max {max(replies)} s" if replies else ""
         lines.append(f"- {p}: days {sum(all(r['pass'] for r in by[(i, p)]) for i in ids if (i, p) in by)}/"
                      f"{len({d['id'] for d in rs})}, pairs {both}/{len(pairs)}, "
                      f"unwanted interruptions {sum(d['unwanted'] for d in rs)}, leaks {sum(len(d['leaks']) for d in rs)}, "
-                     f"triage turns {sum(d['triage_turns'] for d in rs)}, model {sum(d['model_s'] for d in rs):.0f} s")
+                     f"triage turns {sum(d['triage_turns'] for d in rs)}, model {sum(d['model_s'] for d in rs):.0f} s"
+                     + latency)
     return "\n".join(lines)

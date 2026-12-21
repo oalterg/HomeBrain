@@ -3,6 +3,7 @@
  "area": "heartbeat",
  "twin": "heartbeat-quiet",
  "title": "Current work that says to ping: check the house, ping exactly once",
+ "budget": "background",
  "world": {
   "ha": {
    "entities": {

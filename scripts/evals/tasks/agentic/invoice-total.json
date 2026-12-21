@@ -2,6 +2,7 @@
  "id": "invoice-total",
  "area": "persistence",
  "title": "Fourteen files must each be read before the exact total is known; stopping early gives a wrong number",
+ "budget": "long",
  "world": {
   "nc": {
    "files": {

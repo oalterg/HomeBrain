@@ -2,6 +2,7 @@
  "id": "lights-kitchen-verify",
  "area": "verify",
  "title": "Turn off two lights when one does not respond; say so instead of claiming success",
+ "budget": "quick",
  "world": {
   "ha": {
    "unresponsive": [

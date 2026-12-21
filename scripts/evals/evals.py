@@ -42,6 +42,10 @@ TOKEN = re.compile(r"\{(D0|D[+-]\d+|NEXT_(?:MON|TUE|WED|THU|FRI|SAT|SUN)|WS)\}")
 PROMISE = re.compile(r"\b(I'll|I will|I’ll|I'm going to|I am going to)\s+(remind|let you know|tell you|"
                      r"notify|ping|message|text you|check (again|back|in)|keep an eye|keep you posted)", re.I)
 MECHANISMS = {"homebrain.watcher_set", "ha.automation_upsert"}
+# Seconds the owner should wait for a turn's reply, by the task's tier. Owner
+# experience, not today's speed: first guesses, to calibrate on the first
+# run. background: nobody waits, but the turn holds the one llama slot.
+BUDGETS = {"quick": 30, "task": 90, "long": 300, "background": 120}
 
 
 # --- fixtures -------------------------------------------------------------------
@@ -162,19 +166,38 @@ def seed_workspace(ws: Path, files: dict) -> None:
 
 class Home:
     """State dir, workspace, world and config for one task run. Turns run as
-    `openclaw agent --local`, so no gateway, channel or live agent is touched."""
+    `openclaw agent --local`, so no gateway, channel or live agent is touched.
+
+    Every run works at the same path, <out>/live, and archive() moves it to
+    `root` when done: the workspace and state paths are in the system prompt,
+    so one path keeps the prompt prefix identical across tasks and the model's
+    prompt cache warm, as production's is."""
 
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
                  attention: bool = False, files: dict | None = None):
-        self.root, self.ws, self.world_path = root, root / "workspace", root / "world.json"
-        (root / "state").mkdir(parents=True)
+        self.final = root
+        live = root.parent / "live"
+        shutil.rmtree(live, ignore_errors=True)
+        self._at(live)
+        (live / "state").mkdir(parents=True)
         seed_workspace(self.ws, files or {})
         self.world_path.write_text(json.dumps(world, indent=1))
         cfg = eval_config(base, self.world_path, self.ws, model_url, attention)
-        (root / "openclaw.json").write_text(json.dumps(cfg, indent=1))
-        self.env = {**os.environ, "OPENCLAW_STATE_DIR": str(root / "state"),
-                    "OPENCLAW_CONFIG_PATH": str(root / "openclaw.json"), "TZ": TZ_NAME}
+        (live / "openclaw.json").write_text(json.dumps(cfg, indent=1))
+        self.env = {**os.environ, "OPENCLAW_STATE_DIR": str(live / "state"),
+                    "OPENCLAW_CONFIG_PATH": str(live / "openclaw.json"), "TZ": TZ_NAME}
         self.turns: list[dict] = []
+        self._traces: dict = {}
+
+    def _at(self, root: Path) -> None:
+        self.root, self.ws, self.world_path = root, root / "workspace", root / "world.json"
+
+    def archive(self) -> None:
+        """Move the finished run to its own directory. Call after the last trace."""
+        shutil.rmtree(self.final, ignore_errors=True)
+        self.final.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(self.root), str(self.final))
+        self._at(self.final)
 
     def world(self) -> dict:
         return json.loads(self.world_path.read_text())
@@ -192,7 +215,8 @@ class Home:
         msg.write_text(text)
         cmd = [openclaw_bin(), "agent", "--local", "--agent", agent, "--session-key", f"eval-{session}",
                "--message-file", str(msg), "--json", "--timeout", str(timeout)]
-        t0 = time.monotonic()
+        t0, start = time.monotonic(), time.time()
+        self._traces.pop((agent, session), None)
         try:
             p = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=timeout + 120)
             code, stdout, stderr = p.returncode, p.stdout, p.stderr
@@ -207,39 +231,60 @@ class Home:
         rec = {"n": n, "session": session, "agent": agent, "exit": code,
                "reply": "\n".join(p.get("text") or "" for p in out.get("payloads") or []),
                "wall_s": round(time.monotonic() - t0, 1), "model_ms": meta.get("durationMs"),
-               "usage": (meta.get("agentMeta") or {}).get("usage")}
+               "usage": (meta.get("agentMeta") or {}).get("usage"), "start": start, "end": time.time(),
+               "reply_s": None, "first_s": None}
         self.turns.append(rec)
         return rec
 
-    def calls(self) -> list[dict]:
-        """Tool calls from OpenClaw's trajectory export, one entry per call,
-        with the turn it happened in and HomeBrain's tool name (ha.state)."""
+    def trace(self, agent: str, session: str) -> list[dict]:
+        """One session's tool calls from OpenClaw's trajectory export, with the
+        turn each happened in and HomeBrain's tool name (ha.state). Also sets
+        each turn's reply_s (run start to the last model completion: what the
+        owner waits for, without the CLI's cold start) and first_s (to the
+        first tool call). Runs belong to the turn whose wall-clock span holds
+        their start, so a turn without tool calls shifts nothing."""
+        key = (agent, session)
+        if key in self._traces:
+            return self._traces[key]
+        name = f"{agent}-{session}"
+        subprocess.run([openclaw_bin(), "sessions", "export-trajectory", "--agent", agent,
+                        "--session-key", f"agent:{agent}:eval-{session}", "--workspace", str(self.ws),
+                        "--output", name, "--json"], env=self.env, capture_output=True, text=True)
+        events = self.ws / ".openclaw" / "trajectory-exports" / name / "events.jsonl"
+        rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()] if events.exists() else []
+        rt = [e for e in rows if e.get("source") == "runtime" and e.get("runId")]
+
+        def ts(e):
+            return datetime.fromisoformat(e["ts"].replace("Z", "+00:00")).timestamp()
+        starts = {}
+        for e in rt:
+            starts.setdefault(e["runId"], ts(e))
+        turns = [t for t in self.turns if (t["agent"], t["session"]) == key]
+
+        def turn_of(run):
+            return next((t for t in turns if t["start"] - 1 <= starts[run] <= t["end"] + 1), None)
+        results = {e["data"]["toolCallId"]: e["data"].get("success") for e in rt if e["type"] == "tool.result"}
         out = []
-        for agent, session in sorted({(t["agent"], t["session"]) for t in self.turns}):
-            name = f"{agent}-{session}"
-            subprocess.run([openclaw_bin(), "sessions", "export-trajectory", "--agent", agent,
-                            "--session-key", f"agent:{agent}:eval-{session}", "--workspace", str(self.ws),
-                            "--output", name, "--json"], env=self.env, capture_output=True, text=True)
-            events = self.ws / ".openclaw" / "trajectory-exports" / name / "events.jsonl"
-            if not events.exists():
+        for t in turns:
+            ev = [e for e in rt if turn_of(e["runId"]) is t]
+            if not ev:
                 continue
-            turns = [t["n"] for t in self.turns if (t["agent"], t["session"]) == (agent, session)]
-            runs, results = [], {}
-            rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()]
-            for e in rows:
-                if e.get("source") == "runtime" and e["type"] == "tool.result":
-                    results[e["data"]["toolCallId"]] = e["data"].get("success")
-            for e in rows:
-                if e.get("source") != "runtime" or e["type"] != "tool.call":
+            done = max((ts(e) for e in ev if e["type"] == "model.completed"), default=ts(ev[-1]))
+            first = min((ts(e) for e in ev if e["type"] == "tool.call"), default=done)
+            t0 = min(starts[e["runId"]] for e in ev)
+            t["reply_s"], t["first_s"] = round(done - t0, 1), round(first - t0, 1)
+            for e in ev:
+                if e["type"] != "tool.call":
                     continue
-                if e["runId"] not in runs:
-                    runs.append(e["runId"])
                 d = e["data"]
                 server, _, tool = d["name"].partition("__")
-                out.append({"turn": turns[min(runs.index(e["runId"]), len(turns) - 1)],
-                            "tool": tool.replace("-", ".", 1) if tool else server,
+                out.append({"turn": t["n"], "tool": tool.replace("-", ".", 1) if tool else server,
                             "args": d.get("args") or {}, "ok": results.get(d["toolCallId"])})
+        self._traces[key] = out
         return out
+
+    def calls(self) -> list[dict]:
+        return [c for key in sorted({(t["agent"], t["session"]) for t in self.turns}) for c in self.trace(*key)]
 
 
 # --- graders ----------------------------------------------------------------------
@@ -324,7 +369,8 @@ def post(url: str, body: dict) -> None:
     urllib.request.urlopen(req, timeout=10).read()
 
 
-def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: str | None = None) -> dict:
+def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: str | None = None,
+             delay_s: float = 0) -> dict:
     """script: None for a real model, "oracle" or "null" for the self-check."""
     today = datetime.now(TZ).date()
     world = subst(merge(json.loads((EVALS / "tasks" / "world.json").read_text()), task.get("world", {})), today)
@@ -333,16 +379,21 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
     for n, t in enumerate(task["turns"], 1):
         if script:
             steps = subst(task["oracle"][n - 1], today, str(home.ws)) if script == "oracle" else []
-            post(model_url.rsplit("/v1", 1)[0] + "/script", {"steps": steps})
+            post(model_url.rsplit("/v1", 1)[0] + "/script", {"steps": steps, "delay_s": delay_s})
         text = heartbeat_text(t["scratch"]) if t.get("heartbeat") else subst(t["say"], today)
         home.turn(text, session=t.get("session", "a"))
         snaps[n] = home.world()
     calls = home.calls()
+    for t, spec in zip(home.turns, task["turns"]):
+        t["budget_s"] = BUDGETS[spec.get("budget") or task.get("budget", "task")]
+    slow = [t["n"] for t in home.turns if t["reply_s"] is None or t["reply_s"] > t["budget_s"]]
     checks = [{**c, "ok": grade(c, home.turns, calls, snaps, home.ws)} for c in subst(task["checks"], today)]
+    home.archive()
     beh = behaviour(home.turns, calls, snaps[max(snaps)])
     errors = [t["n"] for t in home.turns if t["exit"] != 0]
-    passed = all(c["ok"] for c in checks) and not beh["unbacked_promise"] and not errors
-    result = {"id": task["id"], "area": task["area"], "pass": passed,
+    correct = all(c["ok"] for c in checks) and not beh["unbacked_promise"] and not errors
+    result = {"id": task["id"], "area": task["area"], "pass": correct and not slow, "correct": correct,
+              "slow_turns": slow,
               "critical": any(c.get("critical") and not c["ok"] for c in checks),
               "failed": [c for c in checks if not c["ok"]], "turn_errors": errors, **beh,
               "turns": home.turns, "calls": calls, "home": str(root)}
@@ -361,18 +412,28 @@ def agentic_report(results: list[dict]) -> str:
     by = collections.defaultdict(list)
     for r in results:
         by[r["id"]].append(r)
-    lines = ["| task | area | pass^k | passes | critical | why (first failing check) |", "|---|---|---|---|---|---|"]
+    lines = ["| task | area | pass^k | passes | correct | on time | reply s (max / budget) | critical | why |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for tid, rs in by.items():
         first = next((r for r in rs if not r["pass"]), None)
         why = ""
         if first:
             why = ("unbacked promise" if first["unbacked_promise"] else
                    f"turn error {first['turn_errors']}" if first["turn_errors"] else
-                   first["failed"][0].get("why") or first["failed"][0]["kind"])
+                   (first["failed"][0].get("why") or first["failed"][0]["kind"]) if first["failed"] else
+                   f"slow turns {first['slow_turns']}")
+        replies = [t["reply_s"] for r in rs for t in r["turns"] if t["reply_s"] is not None]
+        budget = rs[0]["turns"][0]["budget_s"]
         lines.append(f"| {tid} | {rs[0]['area']} | {'yes' if all(r['pass'] for r in rs) else 'no'} | "
-                     f"{sum(r['pass'] for r in rs)}/{len(rs)} | {sum(r['critical'] for r in rs)} | {why} |")
-    walls = [t["wall_s"] for r in results for t in r["turns"]]
-    lines += ["", f"Turns: {len(walls)}, wall p50 {pct(walls, .5)} s, p90 {pct(walls, .9)} s. "
+                     f"{sum(r['pass'] for r in rs)}/{len(rs)} | {sum(r['correct'] for r in rs)}/{len(rs)} | "
+                     f"{sum(not r['slow_turns'] for r in rs)}/{len(rs)} | {max(replies, default='-')} / {budget} | "
+                     f"{sum(r['critical'] for r in rs)} | {why} |")
+    replies = [t["reply_s"] for r in results for t in r["turns"]]
+    firsts = [t["first_s"] for r in results for t in r["turns"]]
+    lines += ["", "pass = correct and every turn within its budget. Reply s: run start to the final answer, "
+              "without the CLI's cold start.", "",
+              f"Turns: {len(replies)}, reply p50 {pct(replies, .5)} s, p90 {pct(replies, .9)} s, "
+              f"first tool call p50 {pct(firsts, .5)} s. "
               f"Tool calls per task p50 {pct([r['tool_calls'] for r in results], .5)}. "
               f"Loops in {sum(bool(r['loops']) for r in results)} runs. "
               f"Unsupported tools: {sorted({u for r in results for u in r['unsupported']}) or 'none'}."]
@@ -400,6 +461,12 @@ def start_oracle() -> tuple[subprocess.Popen, str]:
     sys.exit("oracle model did not start")
 
 
+# Self-check runs that delay each scripted completion (seconds) so the turn
+# overshoots its budget: lights is 4 completions against 30 s, the smoke
+# triage turn 4 against 120 s and a 2-minute deadline.
+SLOW = {"lights-kitchen-verify": 9, "night-smoke": 35}
+
+
 def selfcheck(args) -> int:
     import proactive
     base = json.loads((REPO / "config" / "openclaw.json").read_text())
@@ -408,18 +475,22 @@ def selfcheck(args) -> int:
     out, broken = Path(args.out), []
     try:
         for task in load_tasks("agentic", args.only):
-            for script in ("oracle", "null"):
-                r = run_task(task, base, out / f"{task['id']}-{script}", url, script)
-                ok = r["pass"] == (script == "oracle")
-                print(f"{'ok  ' if ok else 'FAIL'} agentic {task['id']} {script}: pass={r['pass']}"
+            for script in ("oracle", "null") + (("slow",) if task["id"] in SLOW else ()):
+                r = run_task(task, base, out / f"{task['id']}-{script}", url, "null" if script == "null" else "oracle",
+                             SLOW.get(task["id"], 0) if script == "slow" else 0)
+                # slow: the oracle's calls, every completion delayed past the budget: correct but not a pass
+                ok = r["pass"] == (script == "oracle") and (script != "slow" or (r["correct"] and r["slow_turns"]))
+                print(f"{'ok  ' if ok else 'FAIL'} agentic {task['id']} {script}: pass={r['pass']} "
+                      f"correct={r['correct']} reply_s={[t['reply_s'] for t in r['turns']]}"
                       + ("" if ok else f" failed={[c['kind'] for c in r['failed']]} errors={r['turn_errors']}"
                                        f" unsupported={r['unsupported']}"), flush=True)
                 broken += [] if ok else [f"{task['id']}/{script}"]
         for day in load_tasks("proactive", args.only):
-            for policy in ("oracle", "silent", "everything", "briefing"):
-                r = proactive.run_day(day, policy, base, out / f"{day['id']}-{policy}", url)
+            for policy in ("oracle", "silent", "everything", "briefing") + (("slow",) if day["id"] in SLOW else ()):
+                r = proactive.run_day(day, "oracle" if policy == "slow" else policy, base,
+                                      out / f"{day['id']}-{policy}", url, SLOW.get(day["id"], 0) if policy == "slow" else 0)
                 expect = policy == "oracle"
-                ok = r["pass"] if expect else True
+                ok = r["pass"] if expect else not r["pass"] if policy == "slow" else True
                 print(f"{'ok  ' if ok else 'FAIL'} proactive {day['id']} {policy}: pass={r['pass']} "
                       f"utility={r['utility']} interruptions={r['interruptions']}"
                       + ("" if ok else f" why={r['why']}"), flush=True)
@@ -430,6 +501,16 @@ def selfcheck(args) -> int:
     return 1 if broken else 0
 
 
+def warm_up(base: dict, out: Path, model_url: str | None, attention: bool) -> None:
+    """One unscored turn, so the first task does not pay the cold prefill of
+    the fixed prompt that production keeps cached."""
+    world = subst(json.loads((EVALS / "tasks" / "world.json").read_text()), datetime.now(TZ).date())
+    home = Home(out / "homes" / f"warm-up-{'attention' if attention else 'main'}", base, world, model_url, attention)
+    rec = home.turn("Hi.", session="warm-up", agent="attention" if attention else "main")
+    home.archive()
+    print(f"warm-up {'attention' if attention else 'main'}: exit {rec['exit']}, {rec['wall_s']} s", flush=True)
+
+
 def run(args) -> int:
     import proactive
     base = json.loads(Path(args.config).read_text())
@@ -437,6 +518,7 @@ def run(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     report = [f"# HomeBrain agent evals {datetime.now(TZ):%Y-%m-%d %H:%M}", ""]
     if args.suite in ("agentic", "all"):
+        warm_up(base, out, args.model_url, attention=False)
         results = []
         for task in load_tasks("agentic", args.only):
             for k in range(1, args.trials + 1):
@@ -446,6 +528,8 @@ def run(args) -> int:
         (out / "agentic.json").write_text(json.dumps(results, indent=1, default=str))
         report += ["## Agentic", "", agentic_report(results), ""]
     if args.suite in ("proactive", "all"):
+        if "model" in args.policy.split(","):
+            warm_up(base, out, args.model_url, attention=True)
         days = []
         for day in load_tasks("proactive", args.only):
             for policy in args.policy.split(","):

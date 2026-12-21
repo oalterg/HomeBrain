@@ -4,7 +4,9 @@
 Usage: oracle_model.py <port>. POST /script with {"steps": [...]} before a
 turn; each chat completion then answers the next step. A step is
 {"tool": "<HomeBrain or OpenClaw tool name>", "args": {...}} or
-{"reply": "<text>"}. Past the last step it repeats the last reply, so
+{"reply": "<text>"}. "delay_s" in the script makes every completion wait
+that long first, so the self-check can prove the latency budgets fail a
+slow model. Past the last step it repeats the last reply, so
 OpenClaw's own follow-up requests get an answer. HomeBrain names such as
 ha.state are matched to OpenClaw's provider-safe names
 (homeassistant__ha-state) from the tools in the request.
@@ -17,7 +19,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-STATE = {"steps": [], "pos": 0, "last": "OK."}
+STATE = {"steps": [], "pos": 0, "last": "OK.", "delay_s": 0}
 LOCK = threading.Lock()
 
 
@@ -64,8 +66,9 @@ class Handler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.path == "/script":
             with LOCK:
-                STATE.update(steps=req["steps"], pos=0, last="OK.")
+                STATE.update(steps=req["steps"], pos=0, last="OK.", delay_s=req.get("delay_s", 0))
             return self.send(200, {"ok": True})
+        time.sleep(STATE["delay_s"])
         try:
             msg, finish = next_message(req)
         except KeyError as e:

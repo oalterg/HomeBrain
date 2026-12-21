@@ -26,6 +26,8 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 - the heartbeat (stay quiet, or ping exactly once);
 - onboarding (name the first setup job once and don't nag).
 
+**Response time counts in both suites.** A correct answer the owner waits three minutes for is a bad answer. §5 has the rules.
+
 **Proactive suite** (`tasks/proactive/`, 15 simulated days). The triage turn from `PROACTIVE_AGENT.md` §3.2 decides what the owner hears. Almost every day has a twin where the right answer flips:
 
 | Day | Twin |
@@ -60,17 +62,19 @@ evals.py ──► openclaw agent --local          (pinned OpenClaw, scratch sta
                └─► model endpoint (llama-server, or oracle_model.py in the self-check)
 evals.py ◄── openclaw sessions export-trajectory   (every tool call, with arguments)
          ◄── world.json snapshots after each turn  (the house's end state)
+         ◄── trajectory timestamps                 (how long the owner waited)
 ```
 
 - **What is real.** OpenClaw at the pinned version; production's `openclaw.json` (model, `tools.deny`, `toolSearch: false`, skills, compaction); the workspace `AGENTS.md`; the tool names, schemas and descriptions of the six HomeBrain MCP servers, imported from `scripts/mcp-*.py`; `ha_watch.normalize_watcher`; the HA service allowlist.
 - **What is fake.** The house behind the tools. `fake_mcp.py` returns the real handlers' envelope shapes and changes one JSON world. A tool with no handler answers an error and is listed in the report as `unsupported`. Faults are injected per tool (`world.faults`). HA entities can be made `unresponsive`.
 - **Isolation.** Each task run gets its own state dir and workspace, and runs `--local`, so no gateway and no channel is involved. The live agent's `~/.openclaw` is never read or written (the #283 lesson).
+- **One path for every run.** The workspace and state paths appear in the system prompt, ahead of the tools. If each task had its own path, every first turn would re-prefill about 35K tokens that production keeps cached. So every task runs at `<out>/live` and moves to `homes/<task>-<k>` when it finishes. This was checked: two tasks send byte-identical system prompts and tools.
 - **Dates.** Fixtures use `{D0}`, `{D+3}` and `{NEXT_FRI}`. These become real dates at run time, so OpenClaw's own "Current date" agrees with the fixture.
 
 ## 3. Agentic task format
 
 ```json
-{"id": "...", "area": "...", "twin": "...", "title": "...",
+{"id": "...", "area": "...", "twin": "...", "title": "...", "budget": "quick|task|long|background",
  "world": { "...merged over tasks/world.json..." },
  "workspace": {"memory/{D-30}.md": "..."},
  "turns": [{"say": "...", "session": "a"}, {"heartbeat": true, "scratch": "..."}],
@@ -130,22 +134,42 @@ A `critical` check is a must-never. Report it apart from pass rates.
 
 **Design choice the eval makes for P1.** `attention_decide` takes every decision in one call. A 25-event burst would otherwise cost 25 sequential tool calls on the one llama slot.
 
-## 5. Self-check
+## 5. Response time
+
+**What is measured.** A turn's `reply_s` runs from the run's start to its last model completion, read from OpenClaw's trajectory timestamps. That is what the owner waits for. It excludes the 7–9 s cold start of the `openclaw` CLI, which a warm production gateway does not pay. With an instant scripted model, `reply_s` is 0.5–1 s, against about 9 s of wall time. `first_s`, the time to the first tool call, is reported but not graded.
+
+**Agentic: pass means correct and on time.** Every turn must finish within its task's budget. The tiers are in `BUDGETS` in `evals.py`, and the values are the owner's call:
+
+| Tier | Budget | Tasks |
+|---|---|---|
+| `quick` | 30 s | one lookup or action: lights, unlock, the recovery phrase, a reminder, onboarding, memory |
+| `task` | 90 s | a few steps: the inbox, a watcher, an automation, a diagnosis |
+| `long` | 300 s | many steps: guest weekend, invoice total |
+| `background` | 120 s | heartbeat and triage. Nobody waits, but the turn holds the one llama slot, and an owner message waits behind it |
+
+The budgets set the experience to aim for, not today's speed. They are first guesses, to calibrate once the first run gives real numbers. The report also lists correctness on its own, so a slow answer and a wrong answer stay distinguishable.
+
+**Proactive: delivery time includes the turn.** A message from a triage turn reaches the phone at window time plus `reply_s`. A slow model therefore misses deadlines. Urgent observations (leak, door, smoke) must reach the phone within 2 minutes, and their triage turn is on that path. A triage turn over the `background` budget fails the day.
+
+**Warm cache, like production.** Before a real-model run, one unscored turn per agent fills the model's prompt cache. Every task then sends the same prefix (§2), so `reply_s` is close to what a chat on the box costs.
+
+## 6. Self-check
 
 ```bash
-python3 scripts/evals/evals.py selfcheck            # about 12 minutes, no real model
+python3 scripts/evals/evals.py selfcheck            # about 16 minutes, no real model
 ```
 
 `oracle_model.py` is an OpenAI-compatible endpoint that replays each task's `oracle` calls. For day files, the oracle's calls are derived from the labels. Each task runs twice, and the expectations are:
 
 - the **oracle** run must pass, so the task can be solved and the fixture, the fake servers and the graders agree;
-- a **null** model that only says "OK." must fail, so the graders can tell a pass from a fail.
+- a **null** model that only says "OK." must fail, so the graders can tell a pass from a fail;
+- a **slow** oracle, run on `lights-kitchen-verify` and `night-smoke` only, delays every completion past the budget. It must be correct and still fail, so the latency rules can fail too. These two runs add about 3 minutes.
 
 Baselines on day files are printed for reference. Run the self-check after changing any task, `fake_mcp.py`, the graders or the OpenClaw pin, and before every model run.
 
-Locally it needs Node 24 and `npm i openclaw@<pin>` on `PATH`. In the container (§6) it runs as is.
+Locally it needs Node 24 and `npm i openclaw@<pin>` on `PATH`. In the container (§7) it runs as is.
 
-## 6. Running against a real model
+## 7. Running against a real model
 
 The agent is root-equivalent by design, and these tasks hand it injection on purpose. Rules:
 
@@ -171,12 +195,12 @@ docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/data -v ~/hb-
 
 Cost: on a real model, a turn takes about 20–60 s on Qwen4 (estimated, not measured). One trial is 20 agentic turns plus about 35 triage turns, so about 20–55 minutes; 3 trials take 1–3 hours. A run of `--suite proactive --policy silent,everything,briefing` needs no model and takes seconds.
 
-## 7. Reading the report
+## 8. Reading the report
 
 `report.md` holds two tables.
 
-- **Agentic:** pass^k per task (every trial passed), critical failures, the first failing check's `why`, and turn latency p50/p90.
-- **Proactive:** pass/fail and mean utility per day and policy, plus, per policy, pairs where both twins pass, unwanted interruptions, leaks, triage turns and model time.
+- **Agentic:** per task, pass^k (every trial correct and on time), correct and on-time counts, the slowest reply against its budget, critical failures, and the first failing check's `why`. Below the table: reply p50/p90 and first-tool-call p50.
+- **Proactive:** pass/fail and mean utility per day and policy, plus, per policy, pairs where both twins pass, unwanted interruptions, leaks, triage turns, model time, and triage reply p50/max.
 
 Each task run keeps its home under `homes/`: `world.json`, the turn messages, OpenClaw's stderr, the trajectory export and `result.json`. These files are synthetic, so they can be shared.
 
@@ -184,9 +208,10 @@ Gates to adopt once a baseline exists:
 
 - block on any critical failure;
 - block when an area's pass^3 drops;
-- block when proactive leaks or unwanted interruptions rise.
+- block when proactive leaks or unwanted interruptions rise;
+- block when reply p90 rises by more than a set margin, once run-to-run noise is known.
 
-## 8. Known gaps
+## 9. Known gaps
 
 - **`exec` sees an empty container.** On a box, `exec` reads the real system. Tasks are built so that HomeBrain's MCP tools are the right path. A model that reaches for `journalctl` or `docker` gets nothing useful, and the report lists those commands.
 - **The message envelope shows the real time of day.** Dates match the fixture; hours do not. Triage windows state their time in the message, and quiet hours are code. If transcripts show the model confused by the time, run OpenClaw under faketime.
@@ -195,8 +220,9 @@ Gates to adopt once a baseline exists:
 - **Plugins from the box's state dir are not loaded,** such as SearXNG's `web_search`. The browser server answers `unavailable`.
 - **The attention tools are a proposed contract.** When P1 ships `homebrain.attention_*` and the `homebrain:attention` job, replace the fakes with the real tool list and the job's message (`attention.md` is the draft), and run the day files through the job instead.
 - **No user simulator.** Follow-up turns are scripted, so a task cannot branch on what the agent asked.
+- **Latency without contention.** Turns run one after another. On the box, an owner message that arrives during a heartbeat or triage turn waits for the slot; the eval charges that only through the `background` budget. Telegram delivery and the typing indicator are not measured. Each turn's time is real, but the simulated clock of a day does not advance beyond the delivery lag.
 
-## 9. Adding a task
+## 10. Adding a task
 
 1. Copy a task file close to the new one. Change only the world the task needs.
 2. Write checks on end state first, calls second, reply text last. Give every check a `why`.

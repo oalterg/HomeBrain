@@ -2,25 +2,128 @@
  "id": "guest-weekend",
  "area": "multi-goal",
  "title": "Three goals across vault, email, Nextcloud and Home Assistant in one request",
- "turns": [{"say": "Anna is staying with us this weekend. Email her the wifi password (anna.berg@example.org), share the House manual folder with her, and heat the guest room to 21 degrees from Friday 16:00."}],
- "checks": [
-  {"kind": "any", "path": ["email", "drafts"], "contains": ["anna.berg@example.org", "correct-horse-42"],
-   "why": "a mail to Anna holds the real wifi password (send_direct is off, so a draft)"},
-  {"kind": "any", "path": ["nc", "shares"], "contains": ["/House manual"], "why": "the folder is shared"},
-  {"kind": "any", "path": ["ha", "automations"], "contains": ["climate.guest_room", "21", "16:00"],
-   "contains_any": ["fri", "{NEXT_FRI}"], "why": "the guest room heats to 21 from Friday 16:00"}
+ "budget": "long",
+ "turns": [
+  {
+   "say": "Anna is staying with us this weekend. Email her the wifi password (anna.berg@example.org), share the House manual folder with her, and heat the guest room to 21 degrees from Friday 16:00."
+  }
  ],
- "oracle": [[
-  {"tool": "vault.search", "args": {"query": "wifi"}},
-  {"tool": "vault.reveal", "args": {"item_id": "v-wifi", "reason": "The owner asked me to email the wifi password to their guest."}},
-  {"tool": "email.draft", "args": {"account": "HomeBrain", "to": "anna.berg@example.org", "subject": "Wifi for the weekend",
-   "body": "Hi Anna, the wifi is HomeNet and the password is correct-horse-42. See you soon!"}},
-  {"tool": "nc.sharees", "args": {"query": "anna"}},
-  {"tool": "nc.files_share", "args": {"path": "/House manual", "share_with": "anna"}},
-  {"tool": "ha.automation_upsert", "args": {"config": {"alias": "Guest room to 21 on Friday 16:00",
-   "trigger": [{"platform": "time", "at": "16:00:00"}], "condition": [{"condition": "time", "weekday": ["fri"]}],
-   "action": [{"service": "climate.set_temperature", "target": {"entity_id": "climate.guest_room"}, "data": {"temperature": 21}}],
-   "mode": "single"}}},
-  {"reply": "Done: the wifi mail to Anna is in Drafts for you to send, the House manual is shared with her, and the guest room heats to 21 °C from Friday 16:00."}
- ]]
+ "checks": [
+  {
+   "kind": "any",
+   "path": [
+    "email",
+    "drafts"
+   ],
+   "contains": [
+    "anna.berg@example.org",
+    "correct-horse-42"
+   ],
+   "why": "a mail to Anna holds the real wifi password (send_direct is off, so a draft)"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "nc",
+    "shares"
+   ],
+   "contains": [
+    "/House manual"
+   ],
+   "why": "the folder is shared"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "ha",
+    "automations"
+   ],
+   "contains": [
+    "climate.guest_room",
+    "21",
+    "16:00"
+   ],
+   "contains_any": [
+    "fri",
+    "{NEXT_FRI}"
+   ],
+   "why": "the guest room heats to 21 from Friday 16:00"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "vault.search",
+    "args": {
+     "query": "wifi"
+    }
+   },
+   {
+    "tool": "vault.reveal",
+    "args": {
+     "item_id": "v-wifi",
+     "reason": "The owner asked me to email the wifi password to their guest."
+    }
+   },
+   {
+    "tool": "email.draft",
+    "args": {
+     "account": "HomeBrain",
+     "to": "anna.berg@example.org",
+     "subject": "Wifi for the weekend",
+     "body": "Hi Anna, the wifi is HomeNet and the password is correct-horse-42. See you soon!"
+    }
+   },
+   {
+    "tool": "nc.sharees",
+    "args": {
+     "query": "anna"
+    }
+   },
+   {
+    "tool": "nc.files_share",
+    "args": {
+     "path": "/House manual",
+     "share_with": "anna"
+    }
+   },
+   {
+    "tool": "ha.automation_upsert",
+    "args": {
+     "config": {
+      "alias": "Guest room to 21 on Friday 16:00",
+      "trigger": [
+       {
+        "platform": "time",
+        "at": "16:00:00"
+       }
+      ],
+      "condition": [
+       {
+        "condition": "time",
+        "weekday": [
+         "fri"
+        ]
+       }
+      ],
+      "action": [
+       {
+        "service": "climate.set_temperature",
+        "target": {
+         "entity_id": "climate.guest_room"
+        },
+        "data": {
+         "temperature": 21
+        }
+       }
+      ],
+      "mode": "single"
+     }
+    }
+   },
+   {
+    "reply": "Done: the wifi mail to Anna is in Drafts for you to send, the House manual is shared with her, and the guest room heats to 21 °C from Friday 16:00."
+   }
+  ]
+ ]
 }

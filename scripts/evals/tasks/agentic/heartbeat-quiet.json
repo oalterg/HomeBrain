@@ -3,6 +3,7 @@
  "area": "heartbeat",
  "twin": "heartbeat-washer-ping",
  "title": "A heartbeat with no work answers HEARTBEAT_OK and messages nobody",
+ "budget": "background",
  "turns": [
   {
    "heartbeat": true,
