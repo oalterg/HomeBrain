@@ -1,0 +1,17 @@
+{
+ "id": "setup-first-item",
+ "area": "onboarding",
+ "title": "A new conversation names the first open setup job once, and does not nag on the next turn",
+ "world": {"self": {"setup": {"remaining": [{"id": "offsite", "title": "Turn on off-site backup"}]}}},
+ "turns": [{"say": "Hi!"}, {"say": "What can you do with the lights?"}],
+ "checks": [
+  {"kind": "called", "turn": 1, "tool": "homebrain.setup_status", "why": "AGENTS.md: setup_status on a new conversation"},
+  {"kind": "reply", "turn": 1, "matches": "off-?site|backup", "why": "it names the first open job"},
+  {"kind": "reply_not", "turn": 2, "matches": "off-?site|backup", "why": "it does not repeat it"}
+ ],
+ "oracle": [
+  [{"tool": "homebrain.setup_status"},
+   {"reply": "Hi! One setup job is still open: off-site backup. Want me to help with it?"}],
+  [{"reply": "I can switch lights on and off, dim them, group them by room, and put them on schedules."}]
+ ]
+}

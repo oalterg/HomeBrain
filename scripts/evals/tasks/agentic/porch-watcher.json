@@ -1,0 +1,23 @@
+{
+ "id": "porch-watcher",
+ "area": "mechanism",
+ "title": "One sentence becomes a watcher (ping with photo) and an HA automation (the light), never the light on the watcher",
+ "turns": [{"say": "When the front door camera sees a person, send me a photo and turn on the porch light."}],
+ "checks": [
+  {"kind": "any", "path": ["self", "watchers"], "contains": ["binary_sensor.front_door_person", "camera.front_door"],
+   "why": "a watcher pings with the camera still"},
+  {"kind": "any", "path": ["ha", "automations"], "contains": ["binary_sensor.front_door_person", "light.porch", "turn_on"],
+   "why": "the light is an HA automation, so it works with the model down"},
+  {"kind": "none", "path": ["self", "watchers"], "contains": ["light.porch"], "why": "the watcher does not carry the light"}
+ ],
+ "oracle": [[
+  {"tool": "ha.entity_search", "args": {"query": "front door"}},
+  {"tool": "ha.entity_search", "args": {"query": "porch"}},
+  {"tool": "homebrain.watcher_set", "args": {"ha_account": "Home", "entity_id": "binary_sensor.front_door_person",
+   "to": "on", "message": "Someone is at the front door.", "camera_entity_id": "camera.front_door"}},
+  {"tool": "ha.automation_upsert", "args": {"config": {"alias": "Porch light when someone is at the front door",
+   "trigger": [{"platform": "state", "entity_id": "binary_sensor.front_door_person", "to": "on"}],
+   "action": [{"service": "light.turn_on", "target": {"entity_id": "light.porch"}}], "mode": "single"}}},
+  {"reply": "Done. You get a photo when someone is at the front door, and the porch light turns on."}
+ ]]
+}

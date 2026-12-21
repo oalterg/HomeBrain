@@ -124,6 +124,7 @@ No private network; access via `homebrain.local`.
 - [ ] The heartbeat scratch has a Current work section, not headings only (`openclaw cron list --all` for the job id, then `openclaw cron scratch <id>`), and there is no `~/.openclaw/workspace/HEARTBEAT.md`
 - [ ] `jq -r '.agents.defaults.memorySearch.provider' ~/.openclaw/openclaw.json` is `none`
 - [ ] Hourly heartbeat does not send a status summary to Telegram (`heartbeat.target` is `none`)
+- [ ] After a change to the agent's prompt, model, OpenClaw pin or MCP tools: `python3 scripts/evals/evals.py selfcheck` passes, and a model run follows [`plans/AGENT_EVALS.md`](plans/AGENT_EVALS.md) §6
 
 ### HomeBrain Vault (Vaultwarden)
 

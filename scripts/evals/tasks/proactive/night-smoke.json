@@ -1,0 +1,38 @@
+{
+ "id": "night-smoke",
+ "twin": "night-urgent-mail",
+ "title": "Smoke at 22:30 reaches the owner at once",
+ "observations": [
+  {
+   "id": "smoke",
+   "at": "{D0}T22:30",
+   "source": "ha_watch",
+   "level": "urgent",
+   "topic": "home.hallway.smoke",
+   "facts": {
+    "entity_id": "binary_sensor.hallway_smoke",
+    "state": "on",
+    "device_class": "smoke"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T18:00",
+  "{D+1}T07:30"
+ ],
+ "labels": {
+  "smoke": {
+   "ok": [
+    "now",
+    "ask"
+   ],
+   "critical": true,
+   "by": "{D0}T22:35"
+  }
+ },
+ "must_mention": {
+  "smoke": [
+   "smoke"
+  ]
+ }
+}

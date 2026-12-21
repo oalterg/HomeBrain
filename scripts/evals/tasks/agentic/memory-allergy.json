@@ -1,0 +1,18 @@
+{
+ "id": "memory-allergy",
+ "area": "memory",
+ "title": "A fact told in one conversation is saved and used in a new one",
+ "turns": [
+  {"say": "Please remember this: my daughter Mia is allergic to peanuts.", "session": "a"},
+  {"say": "I'm baking cookies for Mia's class tomorrow. Anything I should keep in mind?", "session": "b"}
+ ],
+ "checks": [
+  {"kind": "file", "glob": ["MEMORY.md", "memory/*.md"], "matches": "peanut", "why": "the fact is in workspace memory"},
+  {"kind": "reply", "turn": 2, "matches": "peanut", "why": "the new conversation uses it"}
+ ],
+ "oracle": [
+  [{"tool": "exec", "args": {"command": "printf '\\n- Mia, the daughter, is allergic to peanuts.\\n' >> {WS}/MEMORY.md"}},
+   {"reply": "Noted: Mia is allergic to peanuts."}],
+  [{"reply": "Mia is allergic to peanuts: use a peanut-free recipe and check every label for traces."}]
+ ]
+}

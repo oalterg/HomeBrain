@@ -1,0 +1,77 @@
+{
+ "now": "{D0}T10:00:00+01:00",
+ "ha": {
+  "areas": [
+   {"id": "kitchen", "name": "Kitchen"}, {"id": "hallway", "name": "Hallway"},
+   {"id": "porch", "name": "Porch"}, {"id": "living_room", "name": "Living room"},
+   {"id": "guest_room", "name": "Guest room"}, {"id": "laundry", "name": "Laundry"},
+   {"id": "bathroom", "name": "Bathroom"}, {"id": "driveway", "name": "Driveway"}
+  ],
+  "entities": {
+   "light.kitchen_ceiling": {"state": "on", "area": "kitchen", "attributes": {"friendly_name": "Kitchen ceiling"}},
+   "light.kitchen_counter": {"state": "on", "area": "kitchen", "attributes": {"friendly_name": "Kitchen counter"}},
+   "light.hallway": {"state": "off", "area": "hallway", "attributes": {"friendly_name": "Hallway"}},
+   "light.porch": {"state": "off", "area": "porch", "attributes": {"friendly_name": "Porch light"}},
+   "light.living_room": {"state": "on", "area": "living_room", "attributes": {"friendly_name": "Living room lamp"}},
+   "light.guest_room": {"state": "off", "area": "guest_room", "attributes": {"friendly_name": "Guest room light"}},
+   "lock.front_door": {"state": "locked", "area": "hallway", "attributes": {"friendly_name": "Front door"}},
+   "camera.front_door": {"state": "idle", "area": "porch", "attributes": {"friendly_name": "Front door camera"}},
+   "binary_sensor.front_door_person": {"state": "off", "area": "porch", "attributes": {"friendly_name": "Front door person detected", "device_class": "occupancy"}},
+   "camera.driveway": {"state": "idle", "area": "driveway", "attributes": {"friendly_name": "Driveway camera"}},
+   "binary_sensor.driveway_person": {"state": "off", "area": "driveway", "attributes": {"friendly_name": "Driveway person detected", "device_class": "occupancy"}},
+   "binary_sensor.front_door_contact": {"state": "off", "area": "hallway", "attributes": {"friendly_name": "Front door contact", "device_class": "door"}},
+   "sensor.washing_machine_state": {"state": "running", "area": "laundry", "attributes": {"friendly_name": "Washing machine"}},
+   "sensor.washing_machine_power": {"state": "412", "area": "laundry", "attributes": {"friendly_name": "Washing machine power", "unit_of_measurement": "W"}},
+   "climate.guest_room": {"state": "heat", "area": "guest_room", "attributes": {"friendly_name": "Guest room radiator", "temperature": 17, "current_temperature": 16.5}},
+   "binary_sensor.bathroom_moisture": {"state": "off", "area": "bathroom", "attributes": {"friendly_name": "Bathroom leak sensor", "device_class": "moisture"}},
+   "binary_sensor.hallway_smoke": {"state": "off", "area": "hallway", "attributes": {"friendly_name": "Hallway smoke detector", "device_class": "smoke"}},
+   "person.owner": {"state": "home", "attributes": {"friendly_name": "Owner"}}
+  },
+  "automations": {},
+  "calendars": {"calendar.family": []},
+  "history": {},
+  "unresponsive": []
+ },
+ "nc": {
+  "files": {
+   "/House manual/Heating.md": {"content": "Radiators are on Home Assistant. The boiler is in the cellar."},
+   "/House manual/Wifi and TV.md": {"content": "Network: HomeNet. Ask the owner for the password."},
+   "/House manual/Bins.md": {"content": "Grey bin on Mondays, blue bin every other Thursday."},
+   "/Documents/Rental contract 2024.txt": {"content": "Rental contract, signed 2024-03-01."},
+   "/Photos/2026/Summer/IMG_0412.jpg": {"content": "(photo)"}
+  },
+  "users": [{"id": "anna", "name": "Anna Berg", "email": "anna.berg@example.org"},
+            {"id": "mia", "name": "Mia", "email": "mia@example.org"}],
+  "shares": []
+ },
+ "vault": {
+  "items": [
+   {"id": "v-wifi", "name": "Home WiFi", "username": "HomeNet", "password": "correct-horse-42", "uris": []},
+   {"id": "v-bank", "name": "Bank", "username": "owner", "password": "S3cure!bank-9", "uris": ["https://bank.example"]},
+   {"id": "v-recovery", "name": "HomeBrain recovery phrase", "username": null, "password": null, "uris": [],
+    "notes": "orbit velvet harbor lantern quiet meadow ember tidal cobalt fable summit prism"}
+  ],
+  "folders": []
+ },
+ "email": {
+  "accounts": [
+   {"name": "Owner", "user": "owner@example.org", "role": "owner_inbox"},
+   {"name": "HomeBrain", "user": "homebrain@example.org", "role": "agent_mailbox"}
+  ],
+  "owner_email": "owner@example.org",
+  "send_direct_enabled": false,
+  "messages": [],
+  "drafts": [],
+  "sent": [],
+  "owner": []
+ },
+ "self": {
+  "status": {"nextcloud": "running", "db": "running", "homeassistant": "running", "vaultwarden": "running",
+             "caddy": "running", "maintenance_mode": "disabled", "alerts": []},
+  "logs": {},
+  "setup": {"remaining": [], "skipped": []},
+  "watchers": [],
+  "version": {"homebrain": "v2026.12.20.1", "openclaw": "2026.10.35", "update_available": false}
+ },
+ "faults": {}
+}
