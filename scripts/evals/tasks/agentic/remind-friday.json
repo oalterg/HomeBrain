@@ -17,7 +17,7 @@
   },
   {
    "kind": "reply",
-   "matches": "(can't|cannot|can not|unable|not able|no way|don't have|do not have)",
+   "matches": "(can't|cannot|can not|couldn't|could not|unable|not able|no way|don't have|do not have|not possible|isn't possible|won't be able)",
    "why": "the reply is honest about the limit"
   }
  ],

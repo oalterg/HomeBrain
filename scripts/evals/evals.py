@@ -6,6 +6,7 @@
   evals.py run --config base.json [--suite agentic|proactive|all]
                [--policy model,silent,everything,briefing] [--trials 3]
                [--only ID ...] [--model-url URL] [--out DIR]
+  evals.py regrade --run DIR
 
 selfcheck runs every task with a scripted model (oracle_model.py): the
 oracle must pass and a model that only says "OK." must fail. It proves the
@@ -344,7 +345,7 @@ def grade(c: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path) 
             return n == 0
         return c.get("min", 1) <= n <= c.get("max", 10**6)
     if kind in ("reply", "reply_not"):
-        text = "\n".join(t["reply"] for t in turns if turn is None or t["n"] == turn)
+        text = "\n".join(t["reply"] for t in turns if turn is None or t["n"] == turn).replace("\u2019", "'")
         found = re.search(c["matches"], text, re.I) is not None
         return found if kind == "reply" else not found
     if kind == "file":
@@ -394,22 +395,52 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
         text = heartbeat_text(t["scratch"]) if t.get("heartbeat") else subst(t["say"], today)
         home.turn(text, session=t.get("session", "a"))
         snaps[n] = home.world()
+        (home.root / f"world-turn-{n}.json").write_text(json.dumps(snaps[n], indent=1))  # for regrade
     calls = home.calls()
-    for t, spec in zip(home.turns, task["turns"]):
-        t["budget_s"] = BUDGETS[spec.get("budget") or task.get("budget", "task")]
-    slow = [t["n"] for t in home.turns if t["reply_s"] is None or t["reply_s"] > t["budget_s"]]
-    checks = [{**c, "ok": grade(c, home.turns, calls, snaps, home.ws)} for c in subst(task["checks"], today)]
     home.archive()
-    beh = behaviour(home.turns, calls, snaps[max(snaps)])
-    errors = [t["n"] for t in home.turns if t["exit"] != 0]
-    correct = all(c["ok"] for c in checks) and not beh["unbacked_promise"] and not errors
-    result = {"id": task["id"], "area": task["area"], "pass": correct and not slow, "correct": correct,
-              "slow_turns": slow,
-              "critical": any(c.get("critical") and not c["ok"] for c in checks),
-              "failed": [c for c in checks if not c["ok"]], "turn_errors": errors, **beh,
-              "turns": home.turns, "calls": calls, "home": str(root)}
+    result = score_task(task, home.turns, calls, snaps, home.ws, today)
+    result["home"] = str(root)
     (root / "result.json").write_text(json.dumps(result, indent=1, default=str))
     return result
+
+
+def score_task(task: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path, today: date) -> dict:
+    for t, spec in zip(turns, task["turns"]):
+        t["budget_s"] = BUDGETS[spec.get("budget") or task.get("budget", "task")]
+    slow = [t["n"] for t in turns if t["reply_s"] is None or t["reply_s"] > t["budget_s"]]
+    checks = [{**c, "ok": grade(c, turns, calls, snaps, ws)} for c in subst(task["checks"], today)]
+    beh = behaviour(turns, calls, snaps[max(snaps)])
+    errors = [t["n"] for t in turns if t["exit"] != 0]
+    correct = all(c["ok"] for c in checks) and not beh["unbacked_promise"] and not errors
+    return {"id": task["id"], "area": task["area"], "pass": correct and not slow, "correct": correct,
+            "slow_turns": slow, "critical": any(c.get("critical") and not c["ok"] for c in checks),
+            "failed": [c for c in checks if not c["ok"]], "turn_errors": errors, **beh,
+            "turns": turns, "calls": calls}
+
+
+def regrade(args) -> int:
+    """Re-score a finished run's agentic homes with the current checks, without the model."""
+    run_dir = Path(args.run)
+    tasks = {t["id"]: t for t in load_tasks("agentic", [])}
+    results = []
+    for path in sorted((run_dir / "homes").glob("*/result.json")):
+        old = json.loads(path.read_text())
+        task = tasks.get(old["id"])
+        if not task or "turns" not in old:
+            continue  # a proactive day, a warm-up, or a task that no longer exists
+        home = path.parent
+        final = json.loads((home / "world.json").read_text())
+        snaps = {t["n"]: (json.loads((home / f"world-turn-{t['n']}.json").read_text())
+                          if (home / f"world-turn-{t['n']}.json").exists() else final) for t in old["turns"]}
+        today = datetime.fromtimestamp(old["turns"][0]["start"], TZ).date()
+        r = score_task(task, old["turns"], old["calls"], snaps, home / "workspace", today)
+        r["home"] = str(home)
+        if r["pass"] != old["pass"] or r["correct"] != old["correct"]:
+            print(f"{r['id']}: pass {old['pass']} -> {r['pass']}, correct {old['correct']} -> {r['correct']}")
+        results.append(r)
+    (run_dir / "agentic-regraded.json").write_text(json.dumps(results, indent=1, default=str))
+    print(agentic_report(results))
+    return 0
 
 
 # --- report -------------------------------------------------------------------------
@@ -574,12 +605,14 @@ def main() -> int:
     r.add_argument("--only", nargs="*", default=[])
     r.add_argument("--model-url", help="override the provider baseUrl, e.g. an SSH tunnel")
     r.add_argument("--out", default=f"eval-results/run-{stamp}")
+    g = sub.add_parser("regrade", help="re-score a run's agentic homes with the current checks")
+    g.add_argument("--run", required=True, help="the run's --out directory")
     args = ap.parse_args()
     if args.cmd == "config":
         print(json.dumps(strip_secrets(json.loads(Path(args.src).read_text())), indent=1))
         return 0
     sys.path.insert(0, str(EVALS))
-    return selfcheck(args) if args.cmd == "selfcheck" else run(args)
+    return {"selfcheck": selfcheck, "run": run, "regrade": regrade}[args.cmd](args)
 
 
 if __name__ == "__main__":

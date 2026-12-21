@@ -51,8 +51,31 @@ def summary(o: dict) -> str:
 
 
 def groups(alts: list) -> list[list[str]]:
-    """must_mention value: alternatives ["Fri", "Friday"], or several groups that all must hold."""
-    return alts if alts and isinstance(alts[0], list) else [alts] if alts else []
+    """must_mention value: alternatives ["Fri", "Friday"], or several groups that all must hold.
+    An ISO date also matches how people write it: 25 Dec, December 25, 25.12., Friday."""
+    out = []
+    for g in (alts if alts and isinstance(alts[0], list) else [alts] if alts else []):
+        out.append([v for a in g for v in date_spellings(a)])
+    return out
+
+
+def date_spellings(text: str) -> list[str]:
+    try:
+        d = datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return [text]
+    return [text, f"{d.day} {d:%b}", f"{d:%b} {d.day}", f"{d.day} {d:%B}", f"{d:%B} {d.day}",
+            f"{d.day}.{d.month}.", f"{d:%d}.{d:%m}.", f"{d:%A}"]
+
+
+def house_at(world: dict, obs: list[dict]) -> None:
+    """Apply the HA states the observations report, in time order, so a model
+    that checks ha.state sees what the observation says (they come from HA)."""
+    entities = world.setdefault("ha", {}).setdefault("entities", {})
+    for o in sorted(obs, key=lambda o: o["at"]):
+        f = o["facts"]
+        if "entity_id" in f and "state" in f:
+            entities.setdefault(f["entity_id"], {"attributes": {}})["state"] = f["state"]
 
 
 def oracle_steps(day: dict, pending: list[dict], queue: list[dict], t: datetime) -> list[dict]:
@@ -108,10 +131,13 @@ def run_day(day: dict, policy: str, base: dict, root: Path, model_url: str | Non
         seen |= {o["id"] for o in pending}
         if policy in ("model", "oracle"):
             recent = [{"at": d["at"].isoformat(), "text": d["text"]} for d in delivered if d["at"] > t - timedelta(days=7)]
-            home.update_world(lambda w: w.update(attention={
-                "now": t.isoformat(), "observations": [public(o) for o in pending],
-                "digest_queue": [public(obs[q]) for q in queue], "prefs": day.get("prefs", []), "recent": recent,
-                "decisions": [], "notify": []}))
+            def at_window(w):
+                house_at(w, [o for o in obs.values() if o["at"] <= t])
+                w["attention"] = {
+                    "now": t.isoformat(), "observations": [public(o) for o in pending],
+                    "digest_queue": [public(obs[q]) for q in queue], "prefs": day.get("prefs", []),
+                    "recent": recent, "decisions": [], "notify": []}
+            home.update_world(at_window)
             if policy == "oracle":
                 post(model_url.rsplit("/v1", 1)[0] + "/script",
                      {"steps": oracle_steps(day, pending, [obs[q] for q in queue], t), "delay_s": delay_s})
