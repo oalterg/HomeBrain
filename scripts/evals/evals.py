@@ -36,7 +36,10 @@ EVALS = Path(__file__).resolve().parent
 REPO = EVALS.parents[1]
 TZ_NAME = "Europe/Berlin"
 TZ = ZoneInfo(TZ_NAME)
-SERVERS = ["self", "homeassistant", "nextcloud", "vault", "email", "browser"]
+# HomeBrain's MCP server names by kind, as src/integrations.py wires them. The
+# names reach the model in every tool name (homebrain-self__homebrain-version).
+SERVERS = {"self": "homebrain-self", "homeassistant": "homebrain-homeassistant", "nextcloud": "homebrain-nextcloud",
+           "vault": "homebrain-vault", "email": "homebrain-email", "browser": "homebrain-browser"}
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 TOKEN = re.compile(r"\{(D0|D[+-]\d+|NEXT_(?:MON|TUE|WED|THU|FRI|SAT|SUN)|WS)\}")
 PROMISE = re.compile(r"\b(I'll|I will|I’ll|I'm going to|I am going to)\s+(remind|let you know|tell you|"
@@ -113,10 +116,18 @@ def strip_secrets(cfg: dict) -> dict:
 
 def eval_config(base: dict, world: Path, ws: Path, model_url: str | None, attention: bool) -> dict:
     cfg = strip_secrets(base)
-    names = list(cfg["mcp"]["servers"]) or SERVERS
+    names = list(cfg["mcp"]["servers"]) or list(SERVERS.values())
+    kinds = {n: next((k for k, v in SERVERS.items() if n in (k, v)), None) for n in names}
+    if None in kinds.values():
+        sys.exit(f"unknown MCP servers in the config: {[n for n, k in kinds.items() if k is None]}")
     env = {"EVAL_WORLD": str(world), "HOMEBRAIN_NC_MEDIA_DIR": str(ws / "media" / "nextcloud")}
-    cfg["mcp"] = {"servers": {n: {"command": sys.executable, "args": [str(EVALS / "fake_mcp.py"), n], "env": env}
-                              for n in names}}
+    # Same server names as the box, so the model sees the same tool names.
+    cfg["mcp"] = {"servers": {n: {"command": sys.executable, "args": [str(EVALS / "fake_mcp.py"), k], "env": env}
+                              for n, k in kinds.items()}}
+    name_of = {k: n for n, k in kinds.items()}
+
+    def tool(kind, name):  # OpenClaw's provider-safe tool name
+        return f"{name_of[kind]}__{name.replace('.', '-', 1)}"
     agents = cfg.setdefault("agents", {})
     defaults = agents.setdefault("defaults", {})
     defaults["workspace"] = str(ws)
@@ -129,10 +140,10 @@ def eval_config(base: dict, world: Path, ws: Path, model_url: str | None, attent
         agents["ownership"] = "explicit"
         defaults.setdefault("systemAgent", {"agentId": "main"})
         agents.setdefault("entries", {})["attention"] = {"workspace": str(ws), "tools": {"allow": [
-            "self__homebrain-attention_list", "self__homebrain-attention_decide",
-            "self__homebrain-attention_notify", "homeassistant__ha-state",
-            "homeassistant__ha-entity_search", "homeassistant__ha-calendar_events",
-            "nextcloud__nc-files_search", "nextcloud__nc-files_list", "memory_search"]}}
+            tool("self", "homebrain.attention_list"), tool("self", "homebrain.attention_decide"),
+            tool("self", "homebrain.attention_notify"), tool("homeassistant", "ha.state"),
+            tool("homeassistant", "ha.entity_search"), tool("homeassistant", "ha.calendar_events"),
+            tool("nextcloud", "nc.files_search"), tool("nextcloud", "nc.files_list"), "memory_search"]}}
     return cfg
 
 
