@@ -176,19 +176,24 @@ The agent is root-equivalent by design, and these tasks hand it injection on pur
 - **Only in the container.** `exec` must run where nothing real is around. Never run `evals.py run` on a box's host Python.
 - **Only with a stripped config.** `evals.py config` removes channels, the gateway, MCP env keys, tokens and passwords, and replaces the owner's chat ids. Mount only its output.
 - **.69 is production.** A run is a window the owner agrees to:
-  - The eval shares the one llama slot, so an owner message during the run waits.
-  - Afterwards, the chat's first reply re-prefills.
-  - Building the image is the only change to the host.
+  - Pause what else uses llama's one slot, or its turns queue with the eval's and inflate reply times. That means the `openclaw-gateway` user unit, plus `homebrain-email-watch` and `homebrain-ha-watch`, which start their own `openclaw agent` turns. The GPU keepalive does not touch the slot and stays on.
+  - The eval's prompts land in llama's prompt cache, so the chat's first reply afterwards re-prefills.
+  - The image and `~/hb-evals` are the only changes to the host.
+- **To compare models, switch through HomeBrain** (`POST /api/ai/model/switch`, then wait for "Model switch complete" in `main_setup.log`). That way the llama flags and `openclaw.json` are the ones HomeBrain generates. Save `openclaw.json` before the first switch and diff it after switching back: a switch rewrites it and drops hand-applied keys.
+
+The build context is the box's deployed code with this branch's `scripts/evals` on top, so the tool schemas and workspace are the ones the box runs. `scripts/`, `config/` and `src/` hold no secrets (`.env`, `.secret_key` and `factory_config.txt` sit at the top level and stay out).
 
 ```bash
-# On the box, from /opt/homebrain, as a user with docker:
-mkdir -p ~/hb-evals
-sudo cat /home/homebrain/.openclaw/openclaw.json | python3 scripts/evals/evals.py config --from /dev/stdin > ~/hb-evals/base.json
-tar -c scripts config | docker build -t homebrain-evals -f scripts/evals/Dockerfile \
-  --build-arg OPENCLAW_VERSION="$(jq -r .openclaw.version config/versions.json)" -
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/data -v ~/hb-evals:/data homebrain-evals selfcheck --out /data/selfcheck
-docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/data -v ~/hb-evals:/data \
-  homebrain-evals run --config /data/base.json --trials 3 --out /data/run-1
+# On the box. sudo docker unless the user is in the docker group.
+mkdir -p ~/hb-evals/ctx ~/hb-evals/data
+sudo cp -r /opt/homebrain/scripts /opt/homebrain/config /opt/homebrain/src ~/hb-evals/ctx/ && sudo chown -R "$USER" ~/hb-evals/ctx
+cp -r <checkout>/scripts/evals ~/hb-evals/ctx/scripts/    # only if the box does not ship it yet
+cd ~/hb-evals/ctx && docker build -t homebrain-evals -f scripts/evals/Dockerfile \
+  --build-arg OPENCLAW_VERSION="$(jq -r .openclaw.version config/versions.json)" .
+sudo cat /home/homebrain/.openclaw/openclaw.json | python3 scripts/evals/evals.py config --from /dev/stdin > ~/hb-evals/data/base.json
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/data -v ~/hb-evals/data:/data homebrain-evals selfcheck --out /data/selfcheck
+docker run -d --name hb-eval --network host --user "$(id -u):$(id -g)" -e HOME=/data -v ~/hb-evals/data:/data \
+  homebrain-evals run --config /data/base.json --trials 1 --out /data/run-1    # docker logs -f hb-eval
 ```
 
 `--network host` is needed because llama-server listens on 127.0.0.1:8001. It also lets `exec` reach the box's other loopback services. Every one of those needs credentials the container does not have, and the injection URLs point at TEST-NET addresses. To run from another machine, use an SSH tunnel and `--model-url http://127.0.0.1:<port>/v1`.
