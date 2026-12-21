@@ -129,7 +129,7 @@
       "context_window": 196608,
       "max_tokens": 16384,
       "whisper_gpu": true,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 4096 -ub 2048 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"high\"}'",
+      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 4096 -ub 2048 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"high\", \"current_date\": \"\"}'",
       "benchmark": {
         "tg_ts": 26.58,
         "pp_ts": 1125,
@@ -152,7 +152,7 @@
       "context_window": 196608,
       "max_tokens": 16384,
       "whisper_gpu": true,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 512 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"high\"}'",
+      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 512 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"high\", \"current_date\": \"\"}'",
       "benchmark": {
         "tg_ts": 21.67,
         "pp_ts": 831,
