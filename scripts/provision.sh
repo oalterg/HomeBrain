@@ -242,6 +242,11 @@ cp "${SCRIPT_DIR}/../config/homebrain-media.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now homebrain-media.service 2>/dev/null || true
 
+# LED strip that pulses while the agent works. Exits on boards without the controller.
+cp "${SCRIPT_DIR}/../config/homebrain-activity-led.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now homebrain-activity-led.service 2>/dev/null || true
+
 cp "${SCRIPT_DIR}/../config/logrotate-homebrain" /etc/logrotate.d/homebrain
 chmod 644 /etc/logrotate.d/homebrain
 if logrotate --debug /etc/logrotate.d/homebrain >/dev/null 2>&1; then

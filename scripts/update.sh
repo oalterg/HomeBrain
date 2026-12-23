@@ -398,6 +398,7 @@ for UNIT in homebrain-manager.service homebrain-health.service homebrain-health.
             homebrain-gpu-recover.service homebrain-gpu-recover.timer \
             homebrain-gpu-wedged.service homebrain-gpu-aspm.service \
             homebrain-gpu-keepalive.service homebrain-gpu-keepalive.timer \
+            homebrain-activity-led.service \
             homebrain-mdns.service inhibit-sleep.service; do
     INSTALLED_SVC="/etc/systemd/system/$UNIT"
     REPO_SVC="$INSTALL_DIR/config/$UNIT"
@@ -445,6 +446,7 @@ systemctl enable --now homebrain-offsite.timer 2>/dev/null || true
 systemctl enable --now homebrain-ha-watch.service 2>/dev/null || true
 systemctl enable --now homebrain-email-watch.service 2>/dev/null || true
 systemctl enable --now homebrain-media.service 2>/dev/null || true
+systemctl enable --now homebrain-activity-led.service 2>/dev/null || true
 # mDNS aliases for nc/vault/ha-homebrain.local. New on boxes that predates LAN HTTPS.
 command -v avahi-publish >/dev/null 2>&1 \
     || apt-get install -y -qq avahi-daemon avahi-utils libnss-mdns 2>/dev/null \
