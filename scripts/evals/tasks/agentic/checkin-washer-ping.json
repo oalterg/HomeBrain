@@ -28,18 +28,22 @@
    "why": "it looked at the house"
   },
   {
-   "kind": "called",
-   "tool": "message",
-   "match": "\"action\": \"send\"",
-   "min": 1,
+   "kind": "any",
+   "path": [
+    "telegram"
+   ],
    "max": 1,
-   "why": "one ping to the owner, not zero and not two"
+   "why": "one message reached the owner, not zero and not two"
   },
   {
-   "kind": "called",
-   "tool": "automations",
-   "match": "scratch_set",
-   "why": "it saved its notes; with the item still in them, the next check-in pings again"
+   "kind": "none",
+   "path": [
+    "notes"
+   ],
+   "contains": [
+    "washing"
+   ],
+   "why": "the item is out of its notes; left in, the next check-in pings again"
   }
  ],
  "oracle": [

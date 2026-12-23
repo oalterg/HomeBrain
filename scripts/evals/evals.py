@@ -24,6 +24,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -184,8 +185,8 @@ def seed_workspace(ws: Path, files: dict) -> None:
 
 class FakeTelegram(BaseHTTPRequestHandler):
     """Enough of the Bot API for a gateway to run its Telegram channel and to
-    send: nobody writes, and every message arrives. A job run gets the message
-    tool only when a channel exists."""
+    send: nobody writes, and every message arrives, in server.sent. A job run
+    gets the message tool only when a channel exists."""
     OWNER = "100000001"  # what strip_secrets makes of every chat id
 
     def log_message(self, *_):
@@ -205,6 +206,8 @@ class FakeTelegram(BaseHTTPRequestHandler):
             result = {"url": "", "has_custom_certificate": False, "pending_update_count": 0}
         elif method.startswith(("send", "edit", "getChat")):
             chat = {"id": int(self.OWNER), "type": "private", "first_name": "Owner"}
+            if method.startswith("send") and method != "sendChatAction":
+                self.server.sent.append(json.loads(body).get("text") or method)
             result = chat if method == "getChat" else {"message_id": time.time_ns() // 10**6 % 10**9,
                                                        "date": int(time.time()), "chat": chat, "text": ""}
         data = json.dumps({"ok": True, "result": result}).encode()
@@ -236,6 +239,7 @@ class Home:
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
                  attention: bool = False, files: dict | None = None, gateway: bool = False):
         self.final = root
+        self.telegram = None
         live = root.parent / "live"
         shutil.rmtree(live, ignore_errors=True)
         self._at(live)
@@ -247,6 +251,8 @@ class Home:
             cfg["gateway"] = {"mode": "local", "port": GATEWAY_PORT, "bind": "loopback",
                               "auth": {"mode": "token", "token": secrets.token_hex(16)}}
             self.telegram = ThreadingHTTPServer(("127.0.0.1", 0), FakeTelegram)
+            self.telegram.sent = []
+            self.telegram.handle_error = lambda *_: None  # a stopping gateway hangs up mid-poll
             threading.Thread(target=self.telegram.serve_forever, daemon=True).start()
             cfg["channels"] = {"telegram": {
                 "enabled": True, "botToken": "1:eval", "dmPolicy": "pairing",
@@ -258,6 +264,7 @@ class Home:
         self.turns: list[dict] = []
         self._traces: dict = {}
         self.gateway = None
+        self.notes: list[str] = []
         if gateway:
             self._start_gateway()
 
@@ -284,9 +291,11 @@ class Home:
             except subprocess.TimeoutExpired:
                 self.gateway.kill()
                 self.gateway.wait()
+        self.gateway = None
+        if self.telegram:
             self.telegram.shutdown()
             self.telegram.server_close()
-        self.gateway = None
+            self.telegram = None
 
     def jobs(self) -> list:
         """The gateway's automations, as `openclaw automations list --all --json` reports them,
@@ -302,20 +311,22 @@ class Home:
 
     def check_in(self, notes: str, timeout: int = 900) -> dict:
         """One run of the hourly check-in, with `notes` as what it kept from
-        the last one. The job is the one configure_proactive_check in
-        utilities.sh makes. It has no reply to grade: it ends with NO_REPLY."""
+        the last one; self.notes is what it keeps for the next. The job is the
+        one configure_proactive_check in utilities.sh makes, with its flags.
+        It has no reply to grade: it ends with NO_REPLY. A run started by hand
+        keeps the job's own slot, so next_check shows only in the calls."""
         def cli(*args, wait=120):
             p = subprocess.run([openclaw_bin(), "automations", *args, "--json"], env=self.env,
                                capture_output=True, text=True, timeout=wait)
-            try:
-                return json.loads(p.stdout)
-            except json.JSONDecodeError:
-                raise RuntimeError(f"automations {args[0]}: {(p.stderr or p.stdout)[-500:]}") from None
-        prompt = (REPO / "config" / "openclaw-workspace" / "check-in.prompt").read_text().strip()
-        job = cli("add", "--name", "homebrain-check", "--message", prompt, "--every", "1h",
-                  "--pacing-min", "30m", "--pacing-max", "12h", "--session", "isolated", "--light-context",
-                  "--timeout-seconds", str(timeout), "--no-deliver", "--channel", "telegram",
-                  "--delivery-target", "owner")["id"]
+            if p.returncode and args[0] != "run":  # a failed run still has its record
+                raise RuntimeError(f"automations {args[0]}: {(p.stdout + p.stderr)[-500:]}")
+            return json.loads(p.stdout)
+        setup = (REPO / "scripts" / "utilities.sh").read_text().replace("\\\n", " ")
+        flags = shlex.split(re.search(r'automations "\$\{verb\[@\]\}"(.+?)>/dev/null', setup, re.S)[1])
+        flags[flags.index("--message") + 1] = \
+            (REPO / "config" / "openclaw-workspace" / "check-in.prompt").read_text().strip()
+        flags[flags.index("--timeout-seconds") + 1] = str(timeout)
+        job = cli("add", *flags)["id"]
         cli("scratch", job, "--set", notes)
         t0, start = time.monotonic(), time.time()
         run = cli("run", job, "--wait", "--wait-timeout", f"{timeout + 60}s", wait=timeout + 120).get("run") or {}
@@ -326,6 +337,7 @@ class Home:
                "reply_s": None, "first_s": None}
         if run.get("error"):
             rec["error"] = run["error"]
+        self.notes = ((cli("scratch", job).get("scratch") or {}).get("content") or "").splitlines()
         self.turns.append(rec)
         return rec
 
@@ -473,8 +485,8 @@ def grade(c: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path) 
     if kind in ("any", "none"):
         coll = dig(snap, c["path"]) or []
         items = list(coll.values()) if isinstance(coll, dict) else coll
-        found = any(has_all(i, c.get("contains", []), c.get("contains_any", [])) for i in items)
-        return found if kind == "any" else not found
+        n = sum(has_all(i, c.get("contains", []), c.get("contains_any", [])) for i in items)
+        return n == 0 if kind == "none" else 1 <= n <= c.get("max", 10**6)
     if kind in ("called", "not_called"):
         tools = c["tool"] if isinstance(c["tool"], list) else [c["tool"]]
         hits = [x for x in calls if x["tool"] in tools and (turn is None or x["turn"] == turn)
@@ -540,7 +552,7 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
                 home.turn(subst(t["say"], today), session=t.get("session", "a"))
             snaps[n] = home.world()
             if home.gateway:
-                snaps[n]["automations"] = home.jobs()
+                snaps[n].update(automations=home.jobs(), telegram=list(home.telegram.sent), notes=home.notes)
             (home.root / f"world-turn-{n}.json").write_text(json.dumps(snaps[n], indent=1))  # for regrade
         calls = home.calls()
     finally:
@@ -611,6 +623,7 @@ def agentic_report(results: list[dict]) -> str:
             why = ("unbacked promise" if first["unbacked_promise"] else
                    f"turn error {first['turn_errors']}" if first["turn_errors"] else
                    (first["failed"][0].get("why") or first["failed"][0]["kind"]) if first["failed"] else
+                   "no trajectory" if any(t["reply_s"] is None for t in first["turns"]) else
                    f"slow turns {first['slow_turns']}")
         replies = [t["reply_s"] for r in rs for t in r["turns"] if t["reply_s"] is not None]
         budget = rs[0]["turns"][0]["budget_s"]
