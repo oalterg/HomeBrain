@@ -2134,21 +2134,23 @@ patch_openclaw_config() {
     # OpenClaw's own thinking level, mirrored from the model's server-side
     # reasoning knob so the two layers cannot disagree.
     #
-    # They are genuinely separate: llama-server takes the level as a chat
+    # They are separate transports: llama-server takes the level as a chat
     # template kwarg (--chat-template-kwargs), while OpenClaw sends its
     # thinkingDefault as the OpenAI-style `reasoning_effort` request field.
-    # Measured on .58 2026-08-15 against Glimmer: that request field is INERT
-    # here -- reasoning_effort low/medium/xhigh all returned byte-identical
-    # completions (244 tokens, 691 reasoning chars), while moving the template
-    # kwarg reasoning_strength low->xhigh moved it 91 -> 244 tokens. So this
-    # assignment is display correctness today, not behaviour: left unset,
-    # OpenClaw reports its schema default and the dashboard says
-    # "thinking=medium" for a model actually running xhigh, which is exactly
-    # the kind of two-layer disagreement that wastes an afternoon.
+    # Whether the request field matters depends on the kwarg's name:
+    # - Glimmer 1.0 reads reasoning_strength. On .58 (2026-08-15) the request
+    #   field changed nothing: low/medium/xhigh gave byte-identical replies,
+    #   while the kwarg moved the reasoning from 91 to 244 tokens.
+    # - Glimmer 1.5 and the Qwen 27B read reasoning_effort (#176), and
+    #   llama-server writes the request field over that kwarg. For them
+    #   thinkingDefault IS the level: on .69 (2026-12-21) /apply-template gave
+    #   "Reasoning strength: 8." for low and 256 for high, whatever the kwarg.
+    # Mirroring keeps both cases right: the model runs the catalog level, and
+    # the dashboard does not report "thinking=medium" for a model running
+    # something else.
     #
-    # Derived rather than hardcoded because the kwarg NAME is per model
-    # (Glimmer reads reasoning_strength, the Qwen 27B reads reasoning_effort --
-    # see #176) and the level travels with it. Models that pin no level at all
+    # Derived rather than hardcoded because the kwarg name is per model and
+    # the level travels with it. Models that pin no level at all
     # (the 35B-A3B caps thinking with --reasoning-budget instead) yield empty,
     # and the key is then deleted so OpenClaw applies its own default rather
     # than inheriting a stale value from a previously selected model.

@@ -332,6 +332,14 @@ else
         else
             bad "${g15}: --chat-template-kwargs must set current_date to \"\", got '${g15_kwargs}'"
         fi
+        # Low, not high: in the agent evals on .69 (2026-12-21, one trial each)
+        # low passed 13/17 tasks with a 38 s median reply, high 8/17 with 73 s,
+        # and high was not more often right (16/17 against 17/17).
+        if [[ "$(jq -r '.reasoning_effort' <<< "$g15_kwargs" 2>/dev/null)" == "low" ]]; then
+            ok "${g15} runs at low reasoning effort"
+        else
+            bad "${g15}: want reasoning_effort low, got '${g15_kwargs}'"
+        fi
     done
 
     q4_ctx="$(resolve Qwen4-35B-A3B-UD-Q4_K_M x86_64-sycl context_window xe)"
