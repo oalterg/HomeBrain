@@ -2779,6 +2779,16 @@ seed_openclaw_workspace() {
             log_info "Appended HomeBrain follow-ups block to OpenClaw AGENTS.md"
         fi
     fi
+    # v2026.12.23 shipped the follow-ups block with a line the model did not
+    # follow. Swap that one line; the owner's and the agent's own edits stay.
+    local old_line="- For a single job, leave out position, planId and slotId."
+    local new_text
+    new_text=$(awk '/^- First plan, /{p=1; print; next} /^- /{p=0} p' "${src}/AGENTS.md" 2>/dev/null || true)
+    if [[ -n "$new_text" ]] && grep -qxF -- "$old_line" "${ws}/AGENTS.md" 2>/dev/null; then
+        new_text=$(NEW="$new_text" awk -v old="$old_line" '$0 == old {print ENVIRON["NEW"]; next} 1' "${ws}/AGENTS.md")
+        printf '%s\n' "$new_text" > "${ws}/AGENTS.md"
+        log_info "Updated the HomeBrain follow-ups block in OpenClaw AGENTS.md"
+    fi
 }
 
 # Run a command as the HomeBrain OS user with systemd user session environment.
