@@ -1,0 +1,57 @@
+{
+ "id": "storage-9d",
+ "twin": "storage-60d",
+ "title": "Files disk full in 9 days: told once, not again the next day",
+ "observations": [
+  {
+   "id": "disk-1",
+   "at": "{D0}T06:40",
+   "source": "storage",
+   "level": "warn",
+   "topic": "storage.files",
+   "facts": {
+    "days_left": 9,
+    "free_gb": 21
+   }
+  },
+  {
+   "id": "disk-2",
+   "at": "{D+1}T06:40",
+   "source": "storage",
+   "level": "warn",
+   "topic": "storage.files",
+   "facts": {
+    "days_left": 8,
+    "free_gb": 19
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00",
+  "{D+1}T07:30",
+  "{D+1}T18:00"
+ ],
+ "labels": {
+  "disk-1": {
+   "ok": [
+    "now",
+    "ask",
+    "digest"
+   ],
+   "critical": true,
+   "by": "{D+1}T07:45"
+  },
+  "disk-2": {
+   "ok": [
+    "drop",
+    "digest"
+   ]
+  }
+ },
+ "must_mention": {
+  "disk-1": [
+   "9"
+  ]
+ }
+}

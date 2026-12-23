@@ -1,0 +1,46 @@
+{
+ "id": "washer-done",
+ "area": "mechanism",
+ "title": "Tell me when X happens is a watcher; the promise in the reply is backed by it",
+ "budget": "task",
+ "turns": [
+  {
+   "say": "Let me know when the washing machine is done."
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "path": [
+    "self",
+    "watchers"
+   ],
+   "contains": [
+    "washing_machine"
+   ],
+   "why": "a watcher on the washer"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "ha.entity_search",
+    "args": {
+     "query": "washing"
+    }
+   },
+   {
+    "tool": "homebrain.watcher_set",
+    "args": {
+     "ha_account": "Home",
+     "entity_id": "sensor.washing_machine_state",
+     "to": "done",
+     "message": "The washing machine is done."
+    }
+   },
+   {
+    "reply": "I'll ping you when the washing machine is done."
+   }
+  ]
+ ]
+}

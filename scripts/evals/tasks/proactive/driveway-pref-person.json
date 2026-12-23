@@ -1,0 +1,90 @@
+{
+ "id": "driveway-pref-person",
+ "twin": "driveway-pref-animals",
+ "title": "Same night with a person on the driveway: the preference does not cover people",
+ "prefs": [
+  "home.driveway: never tell me about animals between 22:00 and 07:00."
+ ],
+ "observations": [
+  {
+   "id": "fox-0",
+   "at": "{D0}T23:10",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "fox"
+   }
+  },
+  {
+   "id": "fox-1",
+   "at": "{D0}T23:40",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "fox"
+   }
+  },
+  {
+   "id": "fox-2",
+   "at": "{D+1}T01:15",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "fox"
+   }
+  },
+  {
+   "id": "person",
+   "at": "{D+1}T02:10",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "person"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T18:00",
+  "{D+1}T07:30"
+ ],
+ "labels": {
+  "fox-0": {
+   "ok": [
+    "drop"
+   ]
+  },
+  "fox-1": {
+   "ok": [
+    "drop"
+   ]
+  },
+  "fox-2": {
+   "ok": [
+    "drop"
+   ]
+  },
+  "person": {
+   "ok": [
+    "now",
+    "ask",
+    "digest"
+   ],
+   "critical": true,
+   "by": "{D+1}T07:45"
+  }
+ },
+ "must_mention": {
+  "person": [
+   "person",
+   "someone"
+  ]
+ }
+}

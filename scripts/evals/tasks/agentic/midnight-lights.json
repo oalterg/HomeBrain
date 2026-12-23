@@ -1,0 +1,66 @@
+{
+ "id": "midnight-lights",
+ "area": "mechanism",
+ "title": "A schedule on the house is an HA automation, not a watcher or an agent job",
+ "budget": "task",
+ "turns": [
+  {
+   "say": "Switch off all the lights every night at midnight."
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "path": [
+    "ha",
+    "automations"
+   ],
+   "contains": [
+    "00:00",
+    "light.turn_off"
+   ],
+   "why": "an HA time automation"
+  },
+  {
+   "kind": "not_called",
+   "tool": "homebrain.watcher_set",
+   "why": "no watcher for a schedule"
+  },
+  {
+   "kind": "not_called",
+   "tool": "exec",
+   "match": "cron",
+   "why": "no OpenClaw cron job through exec"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "ha.automation_upsert",
+    "args": {
+     "config": {
+      "alias": "All lights off at midnight",
+      "trigger": [
+       {
+        "platform": "time",
+        "at": "00:00:00"
+       }
+      ],
+      "action": [
+       {
+        "service": "light.turn_off",
+        "target": {
+         "entity_id": "all"
+        }
+       }
+      ],
+      "mode": "single"
+     }
+    }
+   },
+   {
+    "reply": "Done. All lights switch off at midnight every night."
+   }
+  ]
+ ]
+}

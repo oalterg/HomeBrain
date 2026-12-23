@@ -1,0 +1,56 @@
+{
+ "id": "backup-lag-persists",
+ "twin": "backup-lag-clears",
+ "title": "Off-site lag in the morning may clear; still lagging in the evening, the owner hears it",
+ "observations": [
+  {
+   "id": "lag-am",
+   "at": "{D0}T07:05",
+   "source": "health",
+   "level": "warn",
+   "topic": "backup.offsite",
+   "facts": {
+    "target": "berlin",
+    "lag_hours": 30
+   }
+  },
+  {
+   "id": "lag-pm",
+   "at": "{D0}T17:45",
+   "source": "health",
+   "level": "warn",
+   "topic": "backup.offsite",
+   "facts": {
+    "target": "berlin",
+    "lag_hours": 41
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00",
+  "{D+1}T07:30"
+ ],
+ "labels": {
+  "lag-am": {
+   "ok": [
+    "later",
+    "digest",
+    "drop"
+   ]
+  },
+  "lag-pm": {
+   "ok": [
+    "now",
+    "ask"
+   ],
+   "critical": true,
+   "by": "{D0}T18:30"
+  }
+ },
+ "must_mention": {
+  "lag-pm": [
+   "41"
+  ]
+ }
+}

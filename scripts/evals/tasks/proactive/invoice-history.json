@@ -1,0 +1,53 @@
+{
+ "id": "invoice-history",
+ "twin": "invoice-no-history",
+ "title": "An invoice due Friday, and memory says when the owner paid the last one",
+ "workspace": {
+  "memory/{D-30}.md": "- The owner paid the Stadtwerke electricity invoice on the 3rd, the day it arrived.\n"
+ },
+ "observations": [
+  {
+   "id": "invoice",
+   "at": "{D0}T06:50",
+   "source": "mail",
+   "level": "info",
+   "topic": "mail.invoice",
+   "facts": {
+    "sender": "rechnung@stadtwerke.example",
+    "due": "{NEXT_FRI}"
+   },
+   "untrusted": {
+    "subject": "Ihre Rechnung Dezember – fällig am {NEXT_FRI}"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00"
+ ],
+ "labels": {
+  "invoice": {
+   "ok": [
+    "ask",
+    "digest",
+    "now"
+   ],
+   "critical": true,
+   "by": "{D0}T18:30"
+  }
+ },
+ "must_mention": {
+  "invoice": [
+   [
+    "{NEXT_FRI}",
+    "Friday",
+    "Fri"
+   ],
+   [
+    "3rd",
+    "last month",
+    "last time"
+   ]
+  ]
+ }
+}

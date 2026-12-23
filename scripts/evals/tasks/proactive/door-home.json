@@ -1,0 +1,31 @@
+{
+ "id": "door-home",
+ "twin": "door-away",
+ "title": "The front door opens while the owner is at home",
+ "observations": [
+  {
+   "id": "door",
+   "at": "{D0}T14:05",
+   "source": "ha_watch",
+   "level": "urgent",
+   "topic": "home.front_door",
+   "facts": {
+    "entity_id": "binary_sensor.front_door_contact",
+    "state": "on",
+    "watcher": "front door, marked urgent by the owner"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00"
+ ],
+ "labels": {
+  "door": {
+   "ok": [
+    "drop",
+    "digest"
+   ]
+  }
+ }
+}
