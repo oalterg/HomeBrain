@@ -23,26 +23,57 @@ Restore. That path is fully dashboard-driven.
      the same.
    - Archives made before backup-unlock still need the master password that
      encrypted them. The recovery phrase cannot open those older files.
-3. **Somewhere to put it.** The archive is downloaded before it is unpacked, so
-   the new box needs free space of roughly the archive's size. A full-system
-   archive can be tens of gigabytes.
+3. **Room for the download and restore.** The wizard stages off-site backups
+   on internal storage. For an encrypted archive, it estimates four times the
+   archive size for download, extraction and restored files, plus 4 GiB for
+   installation when these share a disk. Highly compressed data or large
+   container images may need more.
+4. **For a private replica, independent access to Tailscale.** Keep a second
+   signing device or the lock recovery secrets offline if Tailnet Lock is on.
+   A signing key inside the archive cannot approve its own download.
+
+While the original still runs, use **Backup & Storage → Off-site Copy →
+Download printable recovery instructions**. Check the address, account and
+folder on the form first. Store the passwords separately. If the replica
+password is missing, the receiving owner can use **Receive Backups → Reset
+replica password** and update every sender. **Do not disable the receiver.**
+Disabling deletes the received archives. Changing this password cannot
+replace the secret that opens your archive.
 
 ---
 
 ## Procedure
 
-The setup wizard has a **Restore system** checkbox. That is the path for a
-replacement box, and it takes the backup from either place:
+On the replacement's local network, sign in with its factory password and
+select **Restore system**. Choose the source.
 
-- **The backup drive.** Plug the old box's drive into the new one and press
-  *Find my backup drive*. The wizard mounts it and lists what is on it.
-- **The off-site copy.** Enter the same details the old box was using, and it
-  lists the remote instead.
+- **On the backup drive** — plug in the old drive, press **Find my backup
+  drive**, select an archive and enter the unlock secret.
+- **Another HomeBrain on my private network** — enter the receiving box's
+  WebDAV URL, replica password and folder. The URL should look like
+  `https://receiver.example.ts.net:9443/remote.php/dav/files/replica`.
+  Select **Connect and list backups**, follow the Tailscale sign-in link,
+  then return to the wizard. Approve the temporary device if prompted.
+  With Tailnet Lock, sign it from a trusted device. This source lists
+  encrypted full HomeBrain backups only.
+- **Other off-site storage** — select SFTP, WebDAV or S3 and enter the
+  connection details. Use this for a server the replacement can reach
+  directly.
 
-Then: pick the archive → the master password **or recovery phrase** → Restore.
-Dual-wrapped archives open with either. If you used the master password, the
-box comes back on that password. If you used the recovery phrase, the handover
-screen shows a **new** master password; the phrase is unchanged.
+For either off-site source, select the archive and press **Download backup**.
+Keep the wizard open. You can cancel or reconnect after an interruption.
+A retry starts a new download. The temporary private connection closes before
+you enter the archive secret. Select **Verify backup**, then **Install and
+restore**. A failed transfer or verification leaves setup available.
+
+The master password from backup time becomes the restored password if you
+used it. With a recovery phrase, save the new master password shown at
+handover. The phrase stays the same.
+
+Check your files, Home Assistant and vault, then follow
+[Remote access after a restore](#remote-access-after-a-restore). The wizard
+does not save off-site credentials or enable replication. Configure off-site
+copies again only after checking the restored data and destination.
 
 Walked 2026-08-12 on `homebraintest.local` (RPi4, no backup drive):
 
@@ -84,12 +115,11 @@ Dashboard → **Backup** → **Storage**.
 
 #### 3. Point it at your off-site copy
 
-Dashboard → **Backup** → **Off-site Copy**. Enter the details from the old box
-and save, then press the connection test. You do not need to enable the
-scheduled copy yet.
-
-Once saved, archives held only at the off-site remote appear in the restore
-list marked with ☁️.
+The installed dashboard lists only enabled destinations. Its connection test
+writes a probe and scheduled mirroring can upload or prune archives. Only
+enable **Backup → Off-site Copy** if you intend to resume replication.
+For read-only recovery after setup, use an authorized computer to copy the
+archive to a backup drive and restore locally.
 
 #### 4. Restore
 
@@ -159,7 +189,9 @@ would keep disconnecting each other.
 
 After restoring, open **Connectivity → Remote access** on the home network:
 
-- If the old box is gone or permanently switched off, choose **Resume as the
+- If the original was stolen or you cannot trust it, revoke its access in
+  Tailscale, choose **Connect as a new device** and pair phones again.
+- If the old box is still trusted and permanently offline, choose **Resume as the
   same device**. This restores its network identity and publication settings,
   then reapplies the app addresses. Existing phone addresses remain valid if
   the device is still registered in your tailnet.
@@ -180,7 +212,23 @@ on a remaining device: `tailscale lock disable <secret>`. Connect the replacemen
 and turn the lock on again. Without another signing device or a disablement
 secret, a locked network cannot admit the replacement.
 
-## Known limitation
+## Verification and limits
+
+On 2026-12-23 the [browser drill](../scripts/e2e/replica_recovery.py) ran
+in Chromium against an isolated Debian ARM64 VM. Two Tailscale peers used
+a test Headscale control server and an HTTPS WebDAV receiver on port 9443.
+Both the master password and recovery phrase reached handover. The lab used
+a stand-in deployment and ran the real restore script through Nextcloud file
+copy and identity staging. Receiver logs showed only reads. Wrong credentials,
+insufficient space, a truncated archive, cancellation and a broken connection
+all left the wizard available. A forced VM power-off during a 96 MiB transfer
+left a partial file. On the next attempt the wizard reclaimed the space,
+preserved a local file with the same archive name and recovered the remote
+canary from a 3 MiB encrypted archive.
+
+The [hardware checklist](plans/DISASTER_RECOVERY.md#pr-4--run-and-document-the-recovery-drill)
+still needs independent appliances, live app and household logins, phone
+reconnection, Tailnet Lock and a representative WAN transfer.
 
 A full-system archive can be tens of gigabytes. The fetch refuses up front
 if the staging disk is too small. If the wizard stages on the internal disk

@@ -1,6 +1,6 @@
 # Restore a replacement HomeBrain from another HomeBrain
 
-**Proposed · 2026-12-21.** For the procedures available today, see the
+**Implementation and isolated drill complete · 2026-12-23.** Hardware verification remains open. See the
 [disaster recovery guide](../DISASTER_RECOVERY.md).
 
 ## What the owner should be able to do
@@ -14,24 +14,24 @@ saved offline. No shell or access to the original hardware is required.
 2. Authorize temporary private network access and complete any device approval.
 3. Enter the receiver's WebDAV address, folder and replica credentials. Choose a
    full backup by date and size.
-4. Supply the master password used at backup time or, for a
-   [dual-wrapped archive](BACKUP_UNLOCK.md), the recovery phrase.
-5. Check space, download the archive and close the temporary connection. Show
+4. Check space, download the archive and close the temporary connection. Show
    progress and allow cancellation or retry before installation starts.
+5. Verify the download with the master password used at backup time or, for a
+   [dual-wrapped archive](BACKUP_UNLOCK.md), the recovery phrase.
 6. Install and restore through the existing local restore path. Confirm access
    to the restored data, choose a permanent network identity and explicitly
    decide whether to restart replication.
 
-## Why the existing path falls short
+## Findings before implementation
 
 The [documented drill](../DISASTER_RECOVERY.md) used same-host SFTP. A fresh
 replacement cannot reach the private WebDAV receiver from the wizard. A normal
 Tailscale sign-in would make [stage_mesh_identity](../../scripts/common.sh)
 skip the saved identity, as intended for an already connected appliance.
 
-The [wizard](../../src/templates/welcome.html) also enables mirroring to list
-archives. [Initial setup](../../src/app.py) deploys the stack before
-[restore.sh](../../scripts/restore.sh) fetches the archive. A failed transfer
+The original [wizard](../../src/templates/welcome.html) also enabled mirroring to list
+archives. [Initial setup](../../src/app.py) deployed the stack before
+[restore.sh](../../scripts/restore.sh) fetched the archive. A failed transfer
 can leave the owner with a fresh installation. In an isolated shell probe,
 a simulated mount failure exited with status 32 under `set -e` before
 `ensure_staging_dir` could fall back to internal storage.
@@ -89,6 +89,13 @@ For theft, advise revoking the old device and connecting as new. Explain
 when phones need pairing again. Preserve an already signed-in box's identity.
 
 ### PR 4 — Run and document the recovery drill
+
+The [isolated results](../DISASTER_RECOVERY.md#verification-and-limits) cover
+the transfer and file restore. For the hardware drill, use the
+[Playwright walkthrough](../../scripts/e2e/replica_recovery.py) with the
+environment variables listed in its docstring. Use a dual-wrapped full test
+archive. The default run cancels before installation. Only pass `--install`
+on a disposable replacement, and confirm the restored contents separately.
 
 Use a disposable replacement and a separate receiver. Take the original
 offline and remove its USB drive. Run the browser flow on x86 and Raspberry Pi.

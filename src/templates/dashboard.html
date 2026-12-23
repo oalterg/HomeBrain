@@ -661,6 +661,8 @@
                 </form>
                 <p class="hint">Another {{ platform.product_name }} can be the target — enable “Receive backups” on that box and
                     enter the WebDAV details it shows here.</p>
+                <button type="button" onclick="downloadOffsiteSheet()">Download printable recovery instructions</button>
+                <p class="hint">Uses the address, user and folder above. Keep passwords separately.</p>
             </section>
 
             <section class="section">
@@ -677,6 +679,7 @@
                     </div>
                 </div>
                 <div class="inline-row mt">
+                    <button id="replica-reset" hidden onclick="toggleReplica(true)">Reset replica password</button>
                     <button id="replica-btn" onclick="toggleReplica()" disabled>Loading…</button>
                 </div>
             </section>

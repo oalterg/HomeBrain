@@ -2016,7 +2016,8 @@ ensure_backup_dir() {
 # on the drive when there is one; fall back to the internal disk and say so.
 ensure_staging_dir() {
     if [[ "${BACKUP_INTERNAL:-false}" != "true" ]] && ! backup_drive_mounted; then
-        mount "$BACKUP_MOUNTDIR" 2>/dev/null
+        # A fresh replacement has no fstab entry. Keep the fallback reachable under set -e.
+        mount "$BACKUP_MOUNTDIR" 2>/dev/null || true
         if ! backup_drive_mounted; then
             log_warn "No backup drive at $BACKUP_MOUNTDIR — staging the off-site archive on the internal disk."
             BACKUP_MOUNTDIR="$INTERNAL_BACKUP_DIR"
@@ -2308,19 +2309,26 @@ ensure_rclone() {
 # on this box is pinned in versions.json. Installing does not join anything —
 # the box stays signed out until the owner connects it from the dashboard.
 ensure_tailscale() {
-    local want_ver="${1:-}"
+    local want_ver="${1:-}" recovery_dir="${2:-}"
     if [[ -z "$want_ver" ]]; then
         log_warn "No tailscale version pinned in versions.json."
         return 1
     fi
     if command -v tailscale >/dev/null 2>&1 && command -v tailscaled >/dev/null 2>&1 \
         && [[ "$(tailscale version 2>/dev/null | head -1)" == "$want_ver" ]]; then
-        # A running client keeps running if the filter fails here: cutting the
-        # owner off mid-update is worse than the exposure it already had. Its
-        # next start is filtered or does not happen.
-        ensure_tailnet_firewall || log_warn "The private network filter could not be installed."
-        systemctl enable --now tailscaled
-        return $?
+        if [[ -n "$recovery_dir" ]] && [[ "$(tailscaled --version | head -1)" == "$want_ver" ]]; then
+            ln -s "$(command -v tailscale)" "$recovery_dir/tailscale"
+            ln -s "$(command -v tailscaled)" "$recovery_dir/tailscaled"
+            return
+        fi
+        if [[ -z "$recovery_dir" ]]; then
+            # A running client keeps running if the filter fails here: cutting the
+            # owner off mid-update is worse than the exposure it already had. Its
+            # next start is filtered or does not happen.
+            ensure_tailnet_firewall || log_warn "The private network filter could not be installed."
+            systemctl enable --now tailscaled
+            return $?
+        fi
     fi
     if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
         log_warn "tailscale needs installing but this is not running as root — skipping."
@@ -2344,6 +2352,13 @@ ensure_tailscale() {
     dir="$tmp/tailscale_${want_ver}_${arch}"
     if [[ ! -x "$dir/tailscale" || ! -x "$dir/tailscaled" || ! -f "$dir/systemd/tailscaled.service" ]]; then
         rm -rf "$tmp"; log_warn "The tailscale download is missing a binary or its unit."; return 1
+    fi
+    # Recovery owns a temporary pair of binaries. Never start, restart or
+    # configure the system daemon to download a backup.
+    if [[ -n "$recovery_dir" ]]; then
+        install -m 0700 "$dir/tailscale" "$dir/tailscaled" "$recovery_dir/" || return 1
+        rm -rf "$tmp"
+        return 0
     fi
     # The unit's ExecStart is /usr/sbin/tailscaled; keep the vendor layout.
     install -m 0755 -o root -g root "$dir/tailscale" /usr/bin/tailscale

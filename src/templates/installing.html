@@ -39,7 +39,7 @@
         if (restoreMode) {
             document.getElementById('status-title').textContent = 'Restoring your HomeBrain';
             document.getElementById('status-sub').textContent =
-                'Please do not unplug. Installing, then downloading and unpacking your backup. '
+                'Keep this box powered on while it installs and unpacks your backup. '
                 + 'This takes longer than a fresh install — how much longer depends on the size '
                 + 'of the backup and your connection.';
         }
@@ -206,6 +206,11 @@
                 <div class="success-box mt">
                     <h2>${headline(data)}</h2>
                     <p>${blurb(data)}</p>
+                    ${data.restored && !data.restore_failed ? `
+                        <p class="hint">Check your files and vault. In Connectivity → Remote access,
+                        resume the old addresses only if the original box is permanently offline and trusted.
+                        If stolen, revoke it, connect as new and pair phones again.
+                        Review Backups before enabling off-site copies.</p>` : ''}
 
                     <div class="creds-block">
                         <span class="creds-label">Master username</span>

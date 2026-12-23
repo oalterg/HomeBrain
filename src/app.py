@@ -21,10 +21,13 @@ import tempfile
 import platform
 import requests
 import fcntl
+from pathlib import Path
 from functools import wraps
 from datetime import datetime, timedelta
 from flask import Flask, render_template, jsonify, request, Response, session, abort, send_file, stream_with_context, g
 import migration
+import restore_download
+import backup_crypto
 import selftest
 import integrations
 import recovery
@@ -1457,12 +1460,77 @@ def calculate_sha256(filepath):
     return sha256_hash.hexdigest()
 
 
+@sock.route("/api/setup/download")
+@limiter.limit("10 per minute")
+def setup_download(ws):
+    """Keep credentials, temporary network and transfer in one authenticated session."""
+    origin = request.headers.get("Origin", "")
+    if (origin not in ("https://" + request.host, "http://" + request.host)
+            or not _is_lan_request() or is_setup_complete()):
+        restore_download.send(ws, error="Start recovery from the setup wizard on your home network.")
+        return
+    stage = None
+    try:
+        # Multiple gunicorn workers can serve the wizard. Don't let a second
+        # browser start a deployment or another download while we own setup.
+        with open(SETUP_STARTED_MARKER + ".lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if is_setup_started() or task_running() or is_setup_complete():
+                raise restore_download.RestoreError("Setup is already running.")
+            # A power cut skips finally. Reclaim only the private directory
+            # recorded by our previous session before measuring free space.
+            root = Path(INTERNAL_BACKUP_DIR)
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            lock.seek(0)
+            previous = lock.read()
+            if re.fullmatch(r"\.restore-[a-z0-9_]+", previous):
+                for scratch in (root / previous, Path(INSTALL_DIR) / previous):
+                    if scratch.is_dir():
+                        shutil.rmtree(scratch)
+            stage = Path(tempfile.mkdtemp(prefix=".restore-", dir=root))
+            lock.truncate(0)
+            lock.write(stage.name)
+            lock.flush()
+            os.fsync(lock.fileno())
+            archive, unlock = restore_download.fetch(ws, SCRIPT_UTILITIES, stage)
+            restore_download.send(ws, ready=True)
+            if restore_download.receive(ws).get("action") != "install":
+                return
+            request_data = {"source": "local", "archive": archive.name, "unlock": unlock}
+            result = begin_setup({"restore": request_data}, staged=archive)
+            response = app.make_response(result).get_json()
+            if response.get("status") == "started":
+                stage = None  # The background command now owns this file.
+            restore_download.send(ws, **response)
+    except BlockingIOError:
+        restore_download.send(ws, error="Another setup is running. Close it before trying again.")
+    except restore_download.RestoreError as exc:
+        restore_download.send(ws, error=str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError, backup_crypto.BackupCryptoError):
+        restore_download.send(ws, error="Could not read the backup. Check connectivity and retry.")
+    finally:
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
 # --- Route: Trigger Initial Setup ---
 @app.route("/start_setup", methods=["POST"])
 @limiter.limit("3 per minute") # Strict limit on setup triggering
 def start_setup():
+    with open(SETUP_STARTED_MARKER + ".lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return jsonify({"error": "Another setup is running."}), 409
+        return begin_setup(request.get_json(silent=True) or {})
+
+
+def begin_setup(data, staged=None):
     if is_setup_complete():
         return jsonify({"error": "Setup already complete"}), 400
+
+    if task_running():
+        return jsonify({"error": "Task running"}), 409
 
     # 1. Mark setup as started
     with open(SETUP_STARTED_MARKER, "w") as f:
@@ -1470,11 +1538,8 @@ def start_setup():
 
     # 2. Bootstrap .env file
     ensure_env_file()
-    # Defaults, keyed off the values rather than off "did we just create the
-    # file". The restore door writes off-site credentials before this runs, so
-    # .env can already exist on a box that has never been set up — and gating
-    # these on that meant a restored box came up with no data directory.
-    # Still never overrides a redeploy: a set value is left alone.
+    # The file may already exist after a storage scan. Fill missing values
+    # without overriding a redeploy.
     _bootstrap = get_env_config()
     if not _bootstrap.get("NEXTCLOUD_DATA_DIR"):
         update_env_var("NEXTCLOUD_DATA_DIR", os.path.join(os.environ.get("HOMEBRAIN_HOME", "/home/homebrain"), "nextcloud-data"))
@@ -1484,7 +1549,11 @@ def start_setup():
 
     # Every box starts on the local network. Remote access is turned on from
     # the dashboard after setup (mesh.py).
-    data = request.get_json(silent=True) or {}
+    if staged:
+        update_env_var("OFFSITE_ENABLED", "false")
+        if not os.path.ismount(BACKUP_DIR):
+            update_env_var("BACKUP_INTERNAL", "true")
+            update_env_var("BACKUP_MOUNTDIR", INTERNAL_BACKUP_DIR)
     update_env_var("DEPLOYMENT_MODE", "local")
 
     # --- Restoring an existing HomeBrain onto bare metal ---------------------
@@ -1502,9 +1571,8 @@ def start_setup():
     # (spaces, and it is the wrong secret). See docs/plans/BACKUP_UNLOCK.md §3.7.
     restore_req = data.get("restore") or {}
     restore_archive = (restore_req.get("archive") or "").strip()
-    # Same two sources the dashboard restore takes. "local" is a drive attached
-    # to this box (the owner carried it over from the dead one); "offsite" is
-    # fetched by restore.sh itself.
+    # The wizard supplies a server-owned local path for a verified download.
+    # Older callers can still ask restore.sh to fetch a configured remote.
     restore_source = (restore_req.get("source") or "offsite").strip().lower()
     restore_pass_env = ""
     restore_target = restore_archive
@@ -1516,7 +1584,7 @@ def start_setup():
         if restore_source not in ("local", "offsite"):
             return jsonify({"error": "Invalid restore source"}), 400
         if restore_source == "local":
-            restore_target = find_backup(restore_archive)
+            restore_target = str(staged) if staged else find_backup(restore_archive)
             if not restore_target:
                 return jsonify({"error": (
                     "That archive is not on any drive attached to this box.")}), 404
@@ -1661,19 +1729,23 @@ def start_setup():
         # ends in an honest handover rather than a progress screen that never
         # moves. rc round-trips restore's status so `check=True` still sees a
         # failure.
+        cleanup = (f"; rm -f {shlex.quote(str(staged))}; rmdir {shlex.quote(str(staged.parent))}"
+                   if staged else "")
         cmd = (
             f"({cmd} && {restore_pass_env}RESTORE_LOG_FILE={LOG_FILES['setup']}"
             f" bash {SCRIPT_RESTORE} {shlex.quote(restore_target)}"
             f" --no-prompt{restore_flag}"
             f" && echo '=== Restore Complete - Ready for Handover ===')"
             f" >> {LOG_FILES['setup']} 2>&1"
-            f"; rc=$?; rm -f {shlex.quote(pass_path)}"
+            f"; rc=$?; rm -f {shlex.quote(pass_path)}{cleanup}"
             f"; bash {SCRIPT_UTILITIES} finish_restore $rc >> {LOG_FILES['setup']} 2>&1"
             f"; exit $rc"
         )
-        task_name = ("Restore From Backup Drive" if restore_source == "local"
+        task_name = ("Restore From Backup Drive" if restore_source == "local" and not staged
                      else "Restore From Off-site")
     if not start_background_task(task_name, cmd, "setup"):
+        if restore_archive:
+            os.unlink(pass_path)
         return jsonify({"error": "Task running"}), 409
     # Session already established by login
     return jsonify({"status": "started"})

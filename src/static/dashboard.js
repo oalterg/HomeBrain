@@ -1611,8 +1611,8 @@ async function meshResume() {
         title: 'Resume as the same device?',
         body: 'This box takes over the identity of the box the backup came from. Nextcloud, Home Assistant '
             + 'and Vault restart and return to their old away-from-home addresses.',
-        detail: 'If the old box is still running, both will keep dropping off your network. Switch it off first.',
-        confirm: 'Resume',
+        detail: 'Only resume if the old box is permanently offline and still trusted. If it was stolen, revoke it in Tailscale and connect as a new device.',
+        confirm: 'Old box is offline and trusted — resume',
     })) return;
     const btn = document.getElementById('mesh-resume-btn');
     if (btn) { btn.disabled = true; btn.textContent = 'Resuming…'; }
@@ -3507,6 +3507,7 @@ async function loadReplicaStatus() {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error);
         replicaEnabled = !!d.enabled;
+        document.getElementById("replica-reset").hidden = !replicaEnabled;
         if (replicaEnabled) {
             status.innerHTML = `<span class="status-badge status-running">Receiving</span> ` +
                 `<span class="muted small">at <code>${d.url}</code> · ${d.used} used</span>`;
@@ -3523,9 +3524,35 @@ async function loadReplicaStatus() {
     }
 }
 
-async function toggleReplica() {
+function downloadOffsiteSheet() {
+    const field = id => document.getElementById('os-' + id).value.trim();
+    const sheet = [
+        'HomeBrain | Recover from an off-site copy',
+        '', 'Type   ' + field('type'), 'Server   ' + field('host'),
+        'Account   ' + field('user'), 'Folder   ' + (field('path') || 'homebrain-backups'),
+        '', 'Keep these separately, somewhere you can reach if the original box is lost.',
+        '1. The off-site password. The receiving HomeBrain can reset the replica',
+        '   password under Receive Backups. Disabling the receiver deletes its copies.',
+        '2. The master password used for the backup or its recovery phrase.',
+        '   Older archives need the original password.',
+        '3. For private access, your Tailscale login. With Tailnet Lock, keep a',
+        '   second signing device or the lock recovery secrets offline.',
+        '', 'Open Restore system on the replacement. Choose Another HomeBrain for a',
+        'private replica, or Other off-site storage. Choose a full backup.',
+        'If the original was stolen, revoke its access and join as a new device.'
+    ].join('\n');
+    saveCredsSheet(sheet, 'HomeBrain-offsite-recovery.txt');
+}
+
+async function toggleReplica(reset = false) {
     const btn = document.getElementById('replica-btn');
-    if (replicaEnabled) {
+    if (reset) {
+        if (!await hbConfirm({
+            title: 'Reset replica password?',
+            body: 'Received archives stay here. Every sender must use the new password before backups can continue.',
+            confirm: 'Reset password',
+        })) return;
+    } else if (replicaEnabled) {
         if (!await hbConfirm({
             title: 'Stop receiving backups?',
             body: 'This deletes the replica account and every archive received from the other HomeBrain.',
@@ -3534,11 +3561,14 @@ async function toggleReplica() {
         })) return;
     }
     btn.disabled = true;
+    const resetBtn = document.getElementById('replica-reset');
+    resetBtn.disabled = true;
     const res = await fetch('/api/backup/replica', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: replicaEnabled ? 'disable' : 'enable' }),
+        body: JSON.stringify({ action: replicaEnabled && !reset ? 'disable' : 'enable' }),
     });
     const d = await res.json().catch(() => ({}));
+    resetBtn.disabled = false;
     if (!res.ok) {
         hbToast(d.error || 'Operation failed.', 'error');
         btn.disabled = false;

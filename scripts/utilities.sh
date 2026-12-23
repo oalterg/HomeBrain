@@ -3813,6 +3813,17 @@ case "${1:-}" in
     offsite_test)
         offsite_test
         ;;
+    recovery_list)
+        # Only the per-transfer environment supplied by the wizard. Never load
+        # a mirror config, write a probe or start a sync during recovery.
+        offsite_list
+        ;;
+    recovery_fetch)
+        offsite_fetch "$2" "$3"
+        ;;
+    recovery_client)
+        ensure_tailscale "$(jq -r '.tailscale.version' "$INSTALL_DIR/config/versions.json")" "$2"
+        ;;
     offsite_list)
         # Raw rclone lsjson on stdout for the dashboard's remote backup list.
         load_env

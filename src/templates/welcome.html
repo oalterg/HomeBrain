@@ -23,16 +23,19 @@
 
             <div id="restore-fields" style="display:none;">
                 <hr>
-                <p class="small muted">Where is the backup? This box installs first, then
-                    unpacks the archive you pick.</p>
+                <p class="small muted">Where is the backup?</p>
 
                 <label class="check">
                     <input type="radio" name="rsrc" value="local" checked onchange="setRestoreSource('local')">
                     <span>On the backup drive — plug the old box's drive into this one</span>
                 </label>
                 <label class="check">
+                    <input type="radio" name="rsrc" value="replica" onchange="setRestoreSource('replica')">
+                    <span>Another HomeBrain on my private network</span>
+                </label>
+                <label class="check">
                     <input type="radio" name="rsrc" value="offsite" onchange="setRestoreSource('offsite')">
-                    <span>In the off-site copy the old box was writing to</span>
+                    <span>Other off-site storage</span>
                 </label>
 
                 <div id="src-local">
@@ -43,36 +46,47 @@
                 </div>
 
                 <div id="src-offsite" style="display:none;">
-                <label for="os-type">Off-site type</label>
-                <select id="os-type">
-                    <option value="sftp">SFTP</option>
-                    <option value="webdav">WebDAV / Nextcloud</option>
-                    <option value="s3">S3</option>
-                </select>
-                <label for="os-host">Host or URL</label>
-                <input type="text" id="os-host" placeholder="backup.example.com or https://…" autocomplete="off">
-                <label for="os-user">User</label>
-                <input type="text" id="os-user" autocomplete="off">
-                <label for="os-pass">Password</label>
-                <input type="password" id="os-pass" autocomplete="off">
-                <label for="os-path">Remote path</label>
-                <input type="text" id="os-path" placeholder="homebrain-backups" autocomplete="off">
-
-                <button type="button" onclick="loadArchives()" id="btn-connect">Connect and list backups</button>
-                <p id="os-msg" class="small" style="min-height:1.3em;"></p>
+                    <p id="replica-help" class="hint" hidden>Copy the WebDAV URL and replica password from Receive Backups.
+                        You’ll sign in to Tailscale temporarily. With Tailnet Lock, approve the new device
+                        from a trusted signer. If you lost your only signer, use your offline lock recovery
+                        details or copy the backup to USB from an approved computer.</p>
+                    <fieldset id="remote-fields" style="border:0;padding:0;margin:0;min-width:0">
+                        <div id="remote-kind">
+                            <label for="os-type">Off-site type</label>
+                            <select id="os-type">
+                                <option value="sftp">SFTP</option>
+                                <option value="webdav">WebDAV / Nextcloud</option>
+                                <option value="s3">S3</option>
+                            </select>
+                        </div>
+                        <label for="os-host">Host or URL</label>
+                        <input type="text" id="os-host" placeholder="backup.example.com or https://…" autocomplete="off">
+                        <label for="os-user">User</label>
+                        <input type="text" id="os-user" autocomplete="off">
+                        <label for="os-pass">Password</label>
+                        <input type="password" id="os-pass" autocomplete="off">
+                        <label for="os-path">Remote path</label>
+                        <input type="text" id="os-path" placeholder="homebrain-backups" autocomplete="off">
+                    </fieldset>
+                    <a id="auth-link" target="_blank" rel="noopener noreferrer" hidden>Sign in to Tailscale ↗</a>
+                    <button type="button" onclick="loadArchives()" id="btn-connect">Connect and list backups</button>
+                    <button type="button" id="cancel-download" onclick="cancelDownload()" hidden>Cancel recovery</button>
+                    <p id="os-msg" role="status" class="small" style="min-height:1.3em;"></p>
                 </div>
 
                 <div id="archive-block" style="display:none;">
                     <label for="os-archive">Backup to restore</label>
                     <select id="os-archive"></select>
 
-                    <label for="os-master">Master password or recovery phrase</label>
-                    <input type="password" id="os-master" autocomplete="off">
-                    <p class="hint" id="unlock-hint">Either secret opens a backup made after backup-unlock shipped.
-                        Older archives still need the master password that encrypted them. If you
-                        enter the master password, this box comes back on that password. If you
-                        enter the recovery phrase, this box gets a new master password — save it
-                        on the next screen. Your recovery phrase stays the same.</p>
+                    <div id="unlock-fields">
+                        <label for="os-master">Master password or recovery phrase</label>
+                        <input type="password" id="os-master" autocomplete="off">
+                        <p class="hint" id="unlock-hint">Either secret opens a backup made after backup-unlock shipped.
+                            Older archives still need the master password that encrypted them. If you
+                            enter the master password, this box comes back on that password. If you
+                            enter the recovery phrase, this box gets a new master password — save it
+                            on the next screen. Your recovery phrase stays the same.</p>
+                    </div>
                 </div>
             </div>
         </div>
@@ -90,6 +104,7 @@
 
     <script>
         function toggleRestore() {
+            if (transfer) cancelDownload();
             var on = document.getElementById('chk-restore').checked;
             document.getElementById('restore-fields').style.display = on ? 'block' : 'none';
             document.getElementById('btn').textContent = on ? 'Restore system' : 'Initialize system';
@@ -98,12 +113,18 @@
         var restoreSource = 'local';
 
         function setRestoreSource(src) {
+            cancelDownload();
             restoreSource = src;
-            document.getElementById('src-local').style.display = src === 'local' ? 'block' : 'none';
-            document.getElementById('src-offsite').style.display = src === 'offsite' ? 'block' : 'none';
-            // Each source repopulates the picker; never carry a stale choice across.
-            document.getElementById('os-archive').innerHTML = '';
-            document.getElementById('archive-block').style.display = 'none';
+            const replica = src === 'replica';
+            el('src-local').style.display = src === 'local' ? 'block' : 'none';
+            el('src-offsite').style.display = src !== 'local' ? 'block' : 'none';
+            el('remote-kind').hidden = replica;
+            el('replica-help').hidden = !replica;
+            el('os-user').value = replica ? 'replica' : '';
+            el('os-user').readOnly = replica;
+            el('os-host').value = '';
+            el('os-host').placeholder = replica ? 'https://receiver.example.ts.net:9443/remote.php/dav/files/replica' : 'Host or URL';
+            el('os-path').value = '';
         }
 
         function fillArchives(list, msg) {
@@ -146,7 +167,7 @@
             msg.textContent = 'Looking for a backup drive…';
             fetch('/api/backups/local/scan', { method: 'POST' })
                 .then(function (r) { return r.json(); })
-                .then(function (list) { fillArchives(list, msg); })
+                .then(function (list) { if (restoreSource === 'local') fillArchives(list, msg); })
                 .catch(function (e) {
                     msg.textContent = e.message || 'Could not read a backup drive on this box.';
                     msg.style.color = 'var(--danger)';
@@ -157,51 +178,115 @@
                 });
         }
 
-        // Saves the off-site credentials the same way the settings page does,
-        // then lists what is actually there. Reuses /api/backup/offsite and
-        // /api/backups/offsite/list — a restore that invented its own path to
-        // the remote could differ from the one backups are written through.
+        let transfer;
+        const el = id => document.getElementById(id);
+
+        function cancelDownload(error) {
+            if (transfer) {
+                transfer.onclose = transfer.onmessage = null;
+                transfer.close();
+                transfer = null;
+            }
+            el('btn-connect').disabled = false;
+            el('remote-fields').disabled = false;
+            el('cancel-download').hidden = el('auth-link').hidden = true;
+            el('auth-link').removeAttribute('href');
+            el('os-msg').textContent = error || '';
+            el('os-msg').style.color = 'var(--danger)';
+            el('os-archive').disabled = false;
+            el('os-archive').innerHTML = '';
+            el('archive-block').style.display = 'none';
+            el('os-master').value = el('os-pass').value = '';
+            el('unlock-fields').hidden = false;
+            el('btn').disabled = false;
+            el('btn').textContent = 'Restore system';
+        }
+
         function loadArchives() {
-            var msg = document.getElementById('os-msg');
-            var btn = document.getElementById('btn-connect');
-            var body = {
-                enabled: true,
-                type: document.getElementById('os-type').value,
-                host: document.getElementById('os-host').value.trim(),
-                user: document.getElementById('os-user').value.trim(),
-                pass: document.getElementById('os-pass').value,
-                path: document.getElementById('os-path').value.trim()
+            const msg = el('os-msg');
+            const btn = el('btn');
+            const remote = {
+                type: el('os-type').value, host: el('os-host').value.trim(),
+                user: el('os-user').value.trim(), pass: el('os-pass').value,
+                path: el('os-path').value.trim()
             };
-            if (!body.host) {
-                msg.textContent = 'Enter the host or URL of the off-site copy.';
-                msg.style.color = 'var(--danger)';
+            if (!remote.host) {
+                msg.textContent = 'Enter the address of the off-site copy.';
                 return;
             }
-            btn.disabled = true;
-            btn.textContent = 'Connecting…';
+            btn.disabled = el('btn-connect').disabled = el('remote-fields').disabled = true;
+            el('cancel-download').hidden = false;
             msg.style.color = '';
-            msg.textContent = 'Saving credentials and installing rclone if needed…';
-
-            fetch('/api/backup/offsite', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-            })
-                .then(function (r) { return r.json(); })
-                .then(function (d) {
-                    if (d.error) throw new Error(d.error);
-                    msg.textContent = 'Listing backups…';
-                    return fetch('/api/backups/offsite/list').then(function (r) { return r.json(); });
-                })
-                .then(function (list) { fillArchives(list, msg); })
-                .catch(function (e) {
-                    msg.textContent = e.message || 'Could not reach the off-site copy.';
-                    msg.style.color = 'var(--danger)';
-                })
-                .finally(function () {
+            msg.textContent = 'Preparing a temporary connection…';
+            const ws = transfer = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://')
+                                                 + location.host + '/api/setup/download');
+            ws.onopen = () => ws.send(JSON.stringify({source: restoreSource}));
+            ws.onclose = () => cancelDownload('Connection lost. Connect again to retry.');
+            ws.onmessage = event => {
+                const data = JSON.parse(event.data);
+                if (data.error) return cancelDownload(data.error);
+                if (data.message) { msg.style.color = ''; msg.textContent = data.message; }
+                if ('auth' in data) {
+                    const link = el('auth-link');
+                    link.hidden = !data.auth.startsWith('https://');
+                    if (!link.hidden) link.href = data.auth;
+                } else if (data.connected) {
+                    el('auth-link').hidden = true;
+                    el('auth-link').removeAttribute('href');
+                    msg.textContent = 'Looking for backups…';
+                    ws.send(JSON.stringify(remote));
+                    remote.pass = el('os-pass').value = '';
+                } else if (data.archives) {
+                    fillArchives(data.archives, msg);
+                    el('unlock-fields').hidden = true;
+                    btn.textContent = 'Download backup';
                     btn.disabled = false;
-                    btn.textContent = 'Connect and list backups';
-                });
+                } else if ('progress' in data) {
+                    msg.textContent = 'Downloading backup… ' + data.progress + '%';
+                } else if (data.retry) {
+                    msg.style.color = 'var(--danger)';
+                    msg.textContent = data.retry;
+                } else if (data.unlock) {
+                    if (el('unlock-fields').hidden) {
+                        msg.textContent = 'Download complete. The off-site connection is closed.';
+                    }
+                    el('unlock-fields').hidden = false;
+                    el('os-master').focus();
+                    btn.disabled = false;
+                    btn.textContent = 'Verify backup';
+                } else if (data.ready) {
+                    el('unlock-fields').hidden = true;
+                    msg.style.color = 'var(--accent)';
+                    msg.textContent = 'Verified. Installation will restore this backup. Off-site copying stays off until you enable it.';
+                    btn.disabled = false;
+                    btn.textContent = 'Install and restore';
+                } else if (data.status === 'started') {
+                    ws.onclose = null;
+                    location.reload();
+                }
+            };
+        }
+
+        function advanceDownload() {
+            const archive = el('os-archive');
+            const msg = el('os-msg');
+            if (!transfer || transfer.readyState !== WebSocket.OPEN) {
+                msg.textContent = 'Connect and choose a backup first.';
+                return;
+            }
+            if (!archive.disabled) {
+                transfer.send(JSON.stringify({archive: archive.value}));
+                archive.disabled = true;
+                msg.textContent = 'Checking available space…';
+            } else if (!el('unlock-fields').hidden) {
+                transfer.send(JSON.stringify({secret: el('os-master').value}));
+                el('os-master').value = '';
+            } else {
+                transfer.send(JSON.stringify({action: 'install'}));
+                el('cancel-download').hidden = true;
+                msg.textContent = 'Starting installation…';
+            }
+            el('btn').disabled = true;
         }
 
         function startSetup() {
@@ -210,12 +295,11 @@
             var btn = document.getElementById('btn');
 
             if (document.getElementById('chk-restore').checked) {
+                if (restoreSource !== 'local') return advanceDownload();
                 var sel = document.getElementById('os-archive');
                 var master = document.getElementById('os-master').value;
                 if (!sel.value) {
-                    msg.textContent = restoreSource === 'local'
-                        ? 'Scan for the backup drive and choose a backup first.'
-                        : 'Connect to the off-site copy and choose a backup first.';
+                    msg.textContent = 'Scan for the backup drive and choose a backup first.';
                     msg.style.color = 'var(--danger)';
                     return;
                 }
