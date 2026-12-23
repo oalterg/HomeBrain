@@ -3163,8 +3163,38 @@ restored the same state and generated 96 tokens greedily, twice per depth.
 - Both builds return the three codes hidden in the 190K prompt, with identical
   tokens. At the other three depths, which continue raw WikiText, the greedy
   text of the two builds parts after 6 to 50 tokens. Each build repeats its
-  own text exactly.
+  own text exactly. The next section is why, and which one is closer.
 - FLASH_ATTN_EXT at head size 128: F16 220/220, q4_0/q8_0 20/20, K/V row lists
   38/38, indexed bias 48/48. Four of these cover shapes the kernel must
   decline.
 - Not measured: UD-Q4_K_XL, which has the same K/V layout, and other Arc cards.
+
+**Text quality (2026-12-23, second window).** The old kernel sums the values in
+F16, the new one in F32. Error of the attention output on the card against a
+double-precision reference (2 K/V heads x 16 query heads, random K/V, logits
+with a spread of 0.33 to 5, worst case):
+
+| cached tokens | tile kernel (before) | + 0035 |
+|---:|---:|---:|
+| 8,192 | 1.4e-5 | 1.4e-7 |
+| 32,768 | 2.5e-4 | 3.1e-7 |
+| 131,072 | 6.9e-3 | 2.3e-7 |
+
+The new kernel is at least 7 times closer in all 15 cases. On the model, both
+builds restored the same state and read the same 400 further tokens of
+WikiText one at a time, so every token is a single-token decode:
+
+| cached tokens | perplexity before | + 0035 | same top token | KL, median | KL, mean |
+|---:|---:|---:|---:|---:|---:|
+| 8,192 | 4.549 | 4.523 | 392/400 | 4e-5 | 0.011 |
+| 32,768 | 22.230 | 21.687 | 394/400 | 1e-4 | 0.026 |
+| 65,536 | 13.587 | 13.643 | 383/400 | 3e-4 | 0.058 |
+
+- Over all 1,200 tokens the log-loss changes by -0.009 +- 0.008 per token
+  (negative is better for 0035): no loss of quality can be seen.
+- The mean KL comes from a few tokens (17 of 1,200 above 0.5) where the two
+  builds disagree strongly, in both directions. On the 50 tokens above 0.05
+  the new build's log-loss is lower at every depth. Which build is right on a
+  single token was not checked against a third path.
+- The real token was outside the 2,000 scored candidates in 31 of 2,400
+  lookups; it then counts as the last candidate.

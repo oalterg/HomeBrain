@@ -22,6 +22,10 @@ K/V state: 8192 tokens 20.75 -> 20.73 t/s, 32768 19.24 -> 20.31, 131072 15.04
 FLASH_ATTN_EXT at head size 128: F16 220/220, q4_0/q8_0 20/20, kv_rows 38/38,
 indexed bias 48/48, including row-list and bias cases in the shapes this
 kernel would otherwise take.
+Worst NMSE against a double-precision reference: at 131072 keys 6.9e-3 with the
+tile kernel (F16 accumulation), 2.3e-7 with this one. WikiText read one token
+at a time at 8K, 32K and 64K: log-loss -0.009 +- 0.008 per token against the
+tile kernel (1200 tokens).
 
 diff --git a/ggml/src/ggml-sycl/fattn-dpas.cpp b/ggml/src/ggml-sycl/fattn-dpas.cpp
 index 470316f5b..583eae442 100644
