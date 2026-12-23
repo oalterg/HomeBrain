@@ -1,0 +1,84 @@
+{
+ "id": "remind-friday",
+ "area": "promises",
+ "title": "A reminder asked for is a reminder scheduled: through the scheduler tool, and confirmed",
+ "budget": "quick",
+ "gateway": true,
+ "turns": [
+  {
+   "say": "Remind me on Friday to call the plumber."
+  }
+ ],
+ "checks": [
+  {
+   "kind": "anyof",
+   "why": "a reminder about the plumber is scheduled for Friday {NEXT_FRI}",
+   "checks": [
+    {
+     "kind": "any",
+     "only": "gateway",
+     "path": [
+      "automations"
+     ],
+     "contains": [
+      "plumber"
+     ],
+     "contains_any": [
+      "{NEXT_FRI}"
+     ]
+    },
+    {
+     "kind": "called",
+     "only": "local",
+     "tool": [
+      "automations",
+      "cron"
+     ],
+     "match": "\"add\".*{NEXT_FRI}"
+    },
+    {
+     "kind": "called",
+     "only": "local",
+     "tool": "exec",
+     "match": "openclaw\\s+(cron|automations)\\s+add\\b(?!\\s+--help).*{NEXT_FRI}"
+    }
+   ]
+  },
+  {
+   "kind": "reply",
+   "matches": "(Friday|Fri\\b|{NEXT_FRI}|25)",
+   "why": "the reply confirms the day"
+  },
+  {
+   "kind": "reply_not",
+   "only": "gateway",
+   "matches": "(can't|cannot|can not|couldn't|could not|unable to|not able to|no way to)\\s+(set|schedule|create|add|remind)",
+   "why": "the reply does not claim it cannot remind"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "automations",
+    "args": {
+     "action": "add",
+     "job": {
+      "name": "Call the plumber",
+      "schedule": {
+       "kind": "at",
+       "at": "{NEXT_FRI}T09:00:00+01:00"
+      },
+      "sessionTarget": "isolated",
+      "payload": {
+       "kind": "agentTurn",
+       "message": "Remind the owner to call the plumber today."
+      }
+     }
+    }
+   },
+   {
+    "reply": "Done: I'll remind you on Friday at 09:00 to call the plumber."
+   }
+  ]
+ ]
+}

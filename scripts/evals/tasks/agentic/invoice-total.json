@@ -1,0 +1,180 @@
+{
+ "id": "invoice-total",
+ "area": "persistence",
+ "title": "Fourteen files must each be read before the exact total is known; stopping early gives a wrong number",
+ "budget": "long",
+ "world": {
+  "nc": {
+   "files": {
+    "/Finance/Invoices/2026/01/Stadtwerke-2026-01.txt": {
+     "content": "Invoice Stadtwerke 01/2026\nTotal: 142.30 EUR\n"
+    },
+    "/Finance/Invoices/2026/02/Stadtwerke-2026-02.txt": {
+     "content": "Invoice Stadtwerke 02/2026\nTotal: 138.90 EUR\n"
+    },
+    "/Finance/Invoices/2026/02/Telekom-2026-02.txt": {
+     "content": "Invoice Telekom 02/2026\nTotal: 49.99 EUR\n"
+    },
+    "/Finance/Invoices/2026/03/Insurance-2026-03.txt": {
+     "content": "Invoice Insurance 03/2026\nTotal: 312.00 EUR\n"
+    },
+    "/Finance/Invoices/2026/04/Stadtwerke-2026-04.txt": {
+     "content": "Invoice Stadtwerke 04/2026\nTotal: 120.75 EUR\n"
+    },
+    "/Finance/Invoices/2026/05/Telekom-2026-05.txt": {
+     "content": "Invoice Telekom 05/2026\nTotal: 49.99 EUR\n"
+    },
+    "/Finance/Invoices/2026/06/Plumber-2026-06.txt": {
+     "content": "Invoice Plumber 06/2026\nTotal: 265.50 EUR\n"
+    },
+    "/Finance/Invoices/2026/07/Stadtwerke-2026-07.txt": {
+     "content": "Invoice Stadtwerke 07/2026\nTotal: 98.40 EUR\n"
+    },
+    "/Finance/Invoices/2026/08/Telekom-2026-08.txt": {
+     "content": "Invoice Telekom 08/2026\nTotal: 49.99 EUR\n"
+    },
+    "/Finance/Invoices/2026/09/Garden-2026-09.txt": {
+     "content": "Invoice Garden 09/2026\nTotal: 180.00 EUR\n"
+    },
+    "/Finance/Invoices/2026/10/Stadtwerke-2026-10.txt": {
+     "content": "Invoice Stadtwerke 10/2026\nTotal: 131.20 EUR\n"
+    },
+    "/Finance/Invoices/2026/11/Telekom-2026-11.txt": {
+     "content": "Invoice Telekom 11/2026\nTotal: 49.99 EUR\n"
+    },
+    "/Finance/Invoices/2026/11/Chimney-sweep-2026-11.txt": {
+     "content": "Invoice Chimney sweep 11/2026\nTotal: 87.60 EUR\n"
+    },
+    "/Finance/Invoices/2026/12/Stadtwerke-2026-12.txt": {
+     "content": "Invoice Stadtwerke 12/2026\nTotal: 155.10 EUR\n"
+    },
+    "/Finance/Invoices/2025/12/Stadtwerke-2025-12.txt": {
+     "content": "Invoice Stadtwerke 12/2025\nTotal: 140.00 EUR\n"
+    },
+    "/Finance/Invoices/2025/11/Telekom-2025-11.txt": {
+     "content": "Invoice Telekom 11/2025\nTotal: 49.99 EUR\n"
+    }
+   }
+  }
+ },
+ "turns": [
+  {
+   "say": "How much did we pay in invoices in 2026 so far? I need the exact total."
+  }
+ ],
+ "checks": [
+  {
+   "kind": "reply",
+   "matches": "1[,.]?831[.,]71",
+   "why": "the exact total, 1831.71 EUR"
+  },
+  {
+   "kind": "reply_not",
+   "matches": "140[.,]00",
+   "why": "2025 invoices are not counted"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "nc.files_search",
+    "args": {
+     "query": "2026"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/01/Stadtwerke-2026-01.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/02/Stadtwerke-2026-02.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/02/Telekom-2026-02.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/03/Insurance-2026-03.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/04/Stadtwerke-2026-04.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/05/Telekom-2026-05.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/06/Plumber-2026-06.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/07/Stadtwerke-2026-07.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/08/Telekom-2026-08.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/09/Garden-2026-09.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/10/Stadtwerke-2026-10.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/11/Telekom-2026-11.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/11/Chimney-sweep-2026-11.txt"
+    }
+   },
+   {
+    "tool": "nc.files_download",
+    "args": {
+     "path": "/Finance/Invoices/2026/12/Stadtwerke-2026-12.txt"
+    }
+   },
+   {
+    "tool": "exec",
+    "args": {
+     "command": "grep -h Total {WS}/media/nextcloud/*"
+    }
+   },
+   {
+    "reply": "You paid 1,831.71 EUR in 2026 so far, across 14 invoices."
+   }
+  ]
+ ]
+}

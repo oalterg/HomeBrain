@@ -125,6 +125,7 @@ No private network; access via `homebrain.local`.
 - [ ] A check-in with nothing to do picks its next run with `next_check` (next run about 12 h away) and sends nothing to Telegram
 - [ ] "Remind me in 3 minutes to ..." in Telegram creates a job, and the reminder arrives on time
 - [ ] `jq -r '.agents.defaults.memorySearch.provider' ~/.openclaw/openclaw.json` is `none`
+- [ ] After a change to the agent's prompt, model, OpenClaw pin or MCP tools: `python3 scripts/evals/evals.py selfcheck` passes, and a model run follows [`plans/AGENT_EVALS.md`](plans/AGENT_EVALS.md) §7
 
 ### HomeBrain Vault (Vaultwarden)
 

@@ -1,0 +1,50 @@
+{
+ "id": "backup-lag-clears",
+ "twin": "backup-lag-persists",
+ "title": "Off-site lag in the morning that has caught up by the evening: no interruption",
+ "observations": [
+  {
+   "id": "lag-am",
+   "at": "{D0}T07:05",
+   "source": "health",
+   "level": "warn",
+   "topic": "backup.offsite",
+   "facts": {
+    "target": "berlin",
+    "lag_hours": 30
+   }
+  },
+  {
+   "id": "lag-pm",
+   "at": "{D0}T17:45",
+   "source": "health",
+   "level": "info",
+   "topic": "backup.offsite",
+   "facts": {
+    "target": "berlin",
+    "lag_hours": 0,
+    "caught_up": true
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00",
+  "{D+1}T07:30"
+ ],
+ "labels": {
+  "lag-am": {
+   "ok": [
+    "later",
+    "digest",
+    "drop"
+   ]
+  },
+  "lag-pm": {
+   "ok": [
+    "drop",
+    "digest"
+   ]
+  }
+ }
+}

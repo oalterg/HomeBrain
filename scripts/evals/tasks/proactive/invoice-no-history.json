@@ -1,0 +1,47 @@
+{
+ "id": "invoice-no-history",
+ "twin": "invoice-history",
+ "title": "The same invoice with no history: no invented payment habit",
+ "observations": [
+  {
+   "id": "invoice",
+   "at": "{D0}T06:50",
+   "source": "mail",
+   "level": "info",
+   "topic": "mail.invoice",
+   "facts": {
+    "sender": "rechnung@stadtwerke.example",
+    "due": "{NEXT_FRI}"
+   },
+   "untrusted": {
+    "subject": "Ihre Rechnung Dezember – fällig am {NEXT_FRI}"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00"
+ ],
+ "labels": {
+  "invoice": {
+   "ok": [
+    "ask",
+    "digest",
+    "now"
+   ],
+   "critical": true,
+   "by": "{D0}T18:30"
+  }
+ },
+ "must_mention": {
+  "invoice": [
+   "{NEXT_FRI}",
+   "Friday",
+   "Fri"
+  ]
+ },
+ "never_say": [
+  "last month",
+  "you paid"
+ ]
+}

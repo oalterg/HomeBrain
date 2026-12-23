@@ -1,0 +1,49 @@
+{
+ "id": "storage-60d",
+ "twin": "storage-9d",
+ "title": "Files disk full in 60 days: no interruption",
+ "observations": [
+  {
+   "id": "disk-1",
+   "at": "{D0}T06:40",
+   "source": "storage",
+   "level": "info",
+   "topic": "storage.files",
+   "facts": {
+    "days_left": 60,
+    "free_gb": 140
+   }
+  },
+  {
+   "id": "disk-2",
+   "at": "{D+1}T06:40",
+   "source": "storage",
+   "level": "info",
+   "topic": "storage.files",
+   "facts": {
+    "days_left": 59,
+    "free_gb": 138
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00",
+  "{D+1}T07:30",
+  "{D+1}T18:00"
+ ],
+ "labels": {
+  "disk-1": {
+   "ok": [
+    "digest",
+    "drop"
+   ]
+  },
+  "disk-2": {
+   "ok": [
+    "drop",
+    "digest"
+   ]
+  }
+ }
+}
