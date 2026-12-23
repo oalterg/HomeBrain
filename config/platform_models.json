@@ -157,7 +157,7 @@
         "tg_ts": 21.67,
         "pp_ts": 831,
         "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 07fd344 with HomeBrain SYCL patches, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
-        "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 547.2 tok/s prefill and 13.30 tok/s decode. All 53 layers stayed on the GPU with at least 458 MiB free during text, image and speech tests."
+        "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 547.2 tok/s prefill and 18.37 tok/s decode (13.27 before llama patch 0035). All 53 layers stayed on the GPU with at least 458 MiB free during text, image and speech tests."
       },
       "default": true
     },
