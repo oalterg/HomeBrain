@@ -13,7 +13,8 @@
             "name": "Muse-Glimmer-30B-UD-Q4_K_XL",
             "reasoning": true,
             "compat": {
-              "thinkingFormat": "deepseek"
+              "thinkingFormat": "deepseek",
+              "toolSchemaProfile": "llamacpp"
             },
             "input": [
               "text"
@@ -104,9 +105,7 @@
         }
       ]
     },
-    "deny": [
-      "cron"
-    ]
+    "deny": []
   },
   "approvals": {
     "exec": {

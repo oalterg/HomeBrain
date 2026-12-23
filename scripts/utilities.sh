@@ -2291,6 +2291,18 @@ patch_openclaw_config() {
         # thinking-capable so the Control UI and /reasoning actually render it.
         .models.providers.llamacpp.models[0].reasoning = true |
         .models.providers.llamacpp.models[0].compat.thinkingFormat = "deepseek" |
+        # llama-server compiles every tool schema into a GBNF grammar, and one
+        # schema it cannot compile fails the whole request with 400 "JSON
+        # schema conversion failed" -- every turn, not just the turn that
+        # would use that tool. OpenClaw cleans the schemas for that when the
+        # model declares the llamacpp profile: it drops `pattern` and any
+        # maxLength of 2000 or more. Its built-in llama-cpp provider does this
+        # by itself; a custom provider id like ours has to ask. A guard, not a
+        # fix for a schema that fails today: on .69 (2026-12-21, OpenClaw
+        # 2026.10.35, llama.cpp 07fd344) the scheduler schema compiled with and
+        # without it. It costs nothing, and the next tool or MCP server that
+        # ships an unanchored regex no longer takes every turn down with it.
+        .models.providers.llamacpp.models[0].compat.toolSchemaProfile = "llamacpp" |
         # OpenClaw 2026.10 offers a custom model the levels off..high only. A
         # thinkingDefault above that is lowered on every turn, and the owner
         # gets a "Thinking level clamped to high" message after each reply.
@@ -2604,27 +2616,27 @@ patch_openclaw_config() {
         .tools.elevated = {"enabled": true}
             + (if ($elevated_telegram | length) > 0
                then {"allowFrom": {"telegram": $elevated_telegram}} else {} end) |
-        # The cron tool ships a schema llama.cpp cannot compile. Its
-        # job.declarationKey carries an unanchored regex, and llama.cpp turns
-        # tool schemas into GBNF where a pattern must be anchored at BOTH ends,
-        # so it answers 400 "JSON schema conversion failed". One bad schema
-        # fails the WHOLE request, so every agent turn dies -- not just turns
-        # that would use cron.
-        #
-        # It only bites once the sender is a recognised owner (see
-        # commands.ownerAllowFrom), because that is what stops the owner-only
-        # policy from stripping cron. Proven on .58 against a captured live
-        # payload: the same 66 tools with cron removed answer 200, cron alone
-        # answers 400.
-        .tools.deny = ((.tools.deny // []) + ["cron"] | unique) |
+        # The scheduler tool, `automations` (OpenClaw keeps `cron` as an alias
+        # of the name), is how the agent sets a reminder or a recurring job.
+        # It used to be denied because llama.cpp could not compile its schema:
+        # job.declarationKey carried an unanchored regex, which failed every
+        # owner turn. OpenClaw 2026.10 dropped that regex, and the profile
+        # above covers what is left (trigger.script has maxLength 65536). With
+        # the tool denied, models fell back to `openclaw automations add`
+        # through exec: on .69 Glimmer 1.5 took 9 calls and 132 s to set a
+        # reminder that way, against 4 calls and 55 s with the tool. A model
+        # that did not think of the CLI told the owner it could not remind
+        # them. Earlier patches added the deny, so it is removed here, not just
+        # no longer added. The tool schema is ~4.6K prompt tokens.
+        .tools.deny = ((.tools.deny // []) - ["cron", "automations"]) |
         # Tools a HomeBrain box can never use: they drive a paired desktop or
         # phone node (computer, nodes, mobile_ui, file_*/dir_*, node_inference)
         # or the look and widgets of the OpenClaw web UI (theme, dashboard),
         # plus meeting capture (transcripts). Every schema rides along on every
         # request: these 11 are ~8.5k of the 43k-token prompt on .69 (Glimmer
         # template, 2026-11-19), none was ever called in its audit log, and a
-        # 30B model picks better from fewer tools. Additive like cron, so a
-        # hand-added deny survives updates.
+        # 30B model picks better from fewer tools. Additive, so a hand-added
+        # deny survives updates.
         .tools.deny = ((.tools.deny // []) + ["computer", "nodes", "mobile_ui",
             "file_write", "file_fetch", "dir_list", "dir_fetch", "node_inference",
             "theme", "dashboard", "transcripts"] | unique) |
