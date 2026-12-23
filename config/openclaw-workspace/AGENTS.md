@@ -54,6 +54,11 @@
 - One time: a job with an "at" schedule. To watch something, a recurring
   job with pacing (at least 30m), so each run can pick its next check
   with next_check. Remove the job when it is done.
+- Write the fields of "job" in this order: name, schedule, pacing,
+  payload, sessionTarget, delivery, description, deleteAfterRun. Leave out
+  what you do not need. A field written too late is lost, and add then
+  fails with "must have required property".
+- For a single job, leave out position, planId and slotId.
 - Say what you scheduled and when it runs. Do not schedule work the owner
   did not ask for or agree to.
 - Home Assistant device events: use an HA watcher, not a polling job.
