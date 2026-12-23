@@ -3806,6 +3806,9 @@ case "${1:-}" in
         promote_install_creds
         rm -f "$INSTALL_DIR/.restoring"
         ;;
+    ha_stick)
+        write_stick_override "${2:-}"
+        ;;
     ha_admin)
         create_ha_admin "${2:-}"
         ;;

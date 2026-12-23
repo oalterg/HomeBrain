@@ -3130,6 +3130,12 @@ async function loadSerialDevices() {
                 sel.appendChild(opt);
             });
         }
+        if (activeDev !== 'none' && !devices.includes(activeDev)) {
+            const opt = document.createElement('option');
+            opt.value = activeDev;
+            opt.innerText = `${activeDev} (not plugged in)`;
+            sel.appendChild(opt);
+        }
         sel.value = activeDev;
     } catch (e) { /* silent */ }
 }

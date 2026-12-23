@@ -3248,16 +3248,7 @@ def manage_zigbee():
                 os.remove(OVERRIDE_FILE)
             message = "Zigbee device removed."
         else:
-            # Generate the override YAML. 
-            # This ensures HA gets the device even if the main compose doesn't have it.
-            yaml_content = f"""
-services:
-  homeassistant:
-    devices:
-      - {device}:{device}
-"""
-            with open(OVERRIDE_FILE, "w") as f:
-                f.write(yaml_content.strip())
+            subprocess.run(["bash", SCRIPT_UTILITIES, "ha_stick", device], check=True)
             message = f"Zigbee device set to {device}."
 
         # Robust Restart Logic:
