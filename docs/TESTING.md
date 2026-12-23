@@ -270,6 +270,9 @@ default Vault bootstrap.
 - [ ] Device setup: `sudo -u homebrain python3 scripts/e2e/ha_device_setup.py
       <entity of a device> --write --zigbee` prints `PASS` (without flags it
       changes nothing).
+- [ ] Unplug the Zigbee stick and reboot: Home Assistant starts, its automations are on, and ZHA shows
+      "retrying setup". The dashboard lists the stick as "not plugged in". An update finishes. Plug the
+      stick in again: ZHA loads by itself, without a restart
 - [ ] From Telegram, "pair a new Zigbee device": the agent opens joining,
       you reset the device, the agent names the new device and asks for its
       name and room, and HA shows both. Say "now" only after the window has

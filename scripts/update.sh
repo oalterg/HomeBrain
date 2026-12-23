@@ -544,6 +544,7 @@ retire_tunnel
 # on. Re-derive before `up`, which then recreates caddy with the right SAN.
 refresh_vault_lan_ip
 strip_vault_config_overrides
+migrate_stick_override
 cd "${INSTALL_DIR}" || die "Failed to cd to ${INSTALL_DIR}"
 # Runtime profiles so a running proton-bridge is rebuilt when its tag moves and
 # is not treated as an orphan by `up --remove-orphans`.

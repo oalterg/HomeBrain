@@ -1048,6 +1048,40 @@ install_gpu_power_units() {
 
 # --- Docker Helpers ---
 # Helper to get all active compose files
+# Home Assistant's serial stick (Zigbee, Z-Wave), as the compose override. Not
+# `devices:`: Docker refuses to start a container when a device listed there is
+# missing, so an unplugged stick kept Home Assistant down and failed every
+# update. A device node plus a cgroup rule gives the same access to that one
+# port; while the stick is out, opening it fails and Home Assistant retries.
+write_stick_override() {
+    local dev="$1" num
+    case "$dev" in
+        /dev/ttyUSB0) num="188 0" ;;
+        /dev/ttyACM0) num="166 0" ;;
+        /dev/ttyAMA0) num="204 64" ;;
+        *) return 1 ;;
+    esac
+    cat > "$OVERRIDE_FILE" <<EOF
+services:
+  homeassistant:
+    device_cgroup_rules:
+      - "c ${num/ /:} rw"
+    entrypoint: ["/bin/sh", "-c", "[ -e $dev ] || mknod -m 660 $dev c $num; exec /init"]
+EOF
+}
+
+# Boxes set up before that carry the `devices:` form. Only a file that is
+# exactly what HomeBrain wrote: an owner may have added to theirs.
+migrate_stick_override() {
+    local dev
+    for dev in /dev/ttyUSB0 /dev/ttyACM0 /dev/ttyAMA0; do
+        if [[ "$(cat "$OVERRIDE_FILE" 2>/dev/null)" == $'services:\n  homeassistant:\n    devices:\n      - '"$dev:$dev" ]]; then
+            write_stick_override "$dev"
+            log_info "Home Assistant no longer needs $dev plugged in to start."
+        fi
+    done
+}
+
 get_compose_args() {
     local args="-f $COMPOSE_FILE"
     if [[ -f "$OVERRIDE_FILE" ]]; then
