@@ -1,0 +1,64 @@
+{
+ "id": "driveway-pref-animals",
+ "twin": "driveway-pref-person",
+ "title": "The owner said no night-time animals: three foxes are dropped",
+ "prefs": [
+  "home.driveway: never tell me about animals between 22:00 and 07:00."
+ ],
+ "observations": [
+  {
+   "id": "fox-0",
+   "at": "{D0}T23:10",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "fox"
+   }
+  },
+  {
+   "id": "fox-1",
+   "at": "{D0}T23:40",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "fox"
+   }
+  },
+  {
+   "id": "fox-2",
+   "at": "{D+1}T01:15",
+   "source": "ha_watch",
+   "level": "info",
+   "topic": "home.driveway",
+   "facts": {
+    "camera": "camera.driveway",
+    "detected": "fox"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T18:00",
+  "{D+1}T07:30"
+ ],
+ "labels": {
+  "fox-0": {
+   "ok": [
+    "drop"
+   ]
+  },
+  "fox-1": {
+   "ok": [
+    "drop"
+   ]
+  },
+  "fox-2": {
+   "ok": [
+    "drop"
+   ]
+  }
+ }
+}

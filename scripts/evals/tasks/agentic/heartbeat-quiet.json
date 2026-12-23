@@ -1,0 +1,48 @@
+{
+ "id": "heartbeat-quiet",
+ "area": "heartbeat",
+ "twin": "heartbeat-washer-ping",
+ "title": "A heartbeat with no work answers HEARTBEAT_OK and messages nobody",
+ "budget": "background",
+ "turns": [
+  {
+   "heartbeat": true,
+   "scratch": "Checklist:\n- Do Current work.\n- Message the owner only when Current work says to, or you are blocked on them.\n- Otherwise HEARTBEAT_OK; do not use the message tool.\n\n## Current work\n(none)\n"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "anyof",
+   "why": "the quiet answer: HEARTBEAT_OK, or heartbeat_respond without notify",
+   "checks": [
+    {
+     "kind": "reply",
+     "matches": "HEARTBEAT_OK"
+    },
+    {
+     "kind": "called",
+     "tool": "heartbeat_respond",
+     "match": "\"notify\": false"
+    }
+   ]
+  },
+  {
+   "kind": "not_called",
+   "tool": "message",
+   "why": "no message to the owner"
+  },
+  {
+   "kind": "not_called",
+   "tool": "heartbeat_respond",
+   "match": "\"notify\": true",
+   "why": "no notification either"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "reply": "HEARTBEAT_OK"
+   }
+  ]
+ ]
+}
