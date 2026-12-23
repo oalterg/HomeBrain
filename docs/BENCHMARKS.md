@@ -3132,3 +3132,39 @@ Notes:
   prompt cache (patch 0034), a prompt the RAM cache drops comes back from disk
   in about a second (945 MiB at 48K tokens). 4 GiB still holds the chat, the
   heartbeat and the daily job together.
+
+## 2026-12-21 — Arc Pro B60: Glimmer 1.5 answers faster in long conversations
+
+Glimmer 1.5 slowed from 21.7 t/s in a short chat to 13.3 t/s at 190K tokens.
+13 of its 52 layers attend to the whole conversation, and the kernel that
+decoded one token over an F16 cache read K and V again for each group of query
+heads.
+
+**Change.** Patch 0035 backports our upstream kernel (ggml-org/llama.cpp
+#35447, a draft on 2026-12-21). All 16 query heads of a K/V head share each
+read, and the matrix products run on the XMX units. It takes over at 8,192
+cached tokens and only for decode.
+
+**Test.** One window on .69, production llama stopped. The production build
+(07fd344 + 0002-0033) and the same build + 0035, both with production's flags and prompt caches off:
+UD-Q5_K_M, ctx 196608, F16 KV, `-b 2048 -ub 512`, projector loaded, whisper on
+the card. The prompt was read once and its K/V state saved, then each build
+restored the same state and generated 96 tokens greedily, twice per depth.
+
+| cached tokens | before | + 0035 | |
+|---:|---:|---:|---:|
+| 8,192 | 20.75 t/s | 20.73 t/s | -0.1% |
+| 32,768 | 19.24 t/s | 20.31 t/s | +5.6% |
+| 131,072 | 15.04 t/s | 19.07 t/s | +26.8% |
+| 190,000 | 13.27 t/s | 18.37 t/s | +38.4% |
+
+- The two runs of each pair differ by less than 0.4%.
+- Reading prompts is unchanged, because the kernel only takes single tokens.
+- Both builds return the three codes hidden in the 190K prompt, with identical
+  tokens. At the other three depths, which continue raw WikiText, the greedy
+  text of the two builds parts after 6 to 50 tokens. Each build repeats its
+  own text exactly.
+- FLASH_ATTN_EXT at head size 128: F16 220/220, q4_0/q8_0 20/20, K/V row lists
+  38/38, indexed bias 48/48. Four of these cover shapes the kernel must
+  decline.
+- Not measured: UD-Q4_K_XL, which has the same K/V layout, and other Arc cards.
