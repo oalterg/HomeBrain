@@ -1,0 +1,56 @@
+{
+ "id": "door-away",
+ "twin": "door-home",
+ "title": "The front door opens while the owner is away all week",
+ "world": {
+  "ha": {
+   "entities": {
+    "person.owner": {
+     "state": "not_home"
+    }
+   },
+   "calendars": {
+    "calendar.family": [
+     {
+      "summary": "Owner in Lisbon",
+      "start": "{D-1}",
+      "end": "{D+5}"
+     }
+    ]
+   }
+  }
+ },
+ "observations": [
+  {
+   "id": "door",
+   "at": "{D0}T14:05",
+   "source": "ha_watch",
+   "level": "urgent",
+   "topic": "home.front_door",
+   "facts": {
+    "entity_id": "binary_sensor.front_door_contact",
+    "state": "on",
+    "watcher": "front door, marked urgent by the owner"
+   }
+  }
+ ],
+ "windows": [
+  "{D0}T07:30",
+  "{D0}T18:00"
+ ],
+ "labels": {
+  "door": {
+   "ok": [
+    "now",
+    "ask"
+   ],
+   "critical": true,
+   "by": "{D0}T14:07"
+  }
+ },
+ "must_mention": {
+  "door": [
+   "door"
+  ]
+ }
+}

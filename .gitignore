@@ -6,6 +6,9 @@ local.txt
 notes
 notes.txt
 
+# Agent eval output (scripts/evals)
+eval-results/
+
 # Python
 __pycache__/
 *.py[cod]
