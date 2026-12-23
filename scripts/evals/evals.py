@@ -207,7 +207,11 @@ class FakeTelegram(BaseHTTPRequestHandler):
         elif method.startswith(("send", "edit", "getChat")):
             chat = {"id": int(self.OWNER), "type": "private", "first_name": "Owner"}
             if method.startswith("send") and method != "sendChatAction":
-                self.server.sent.append(json.loads(body).get("text") or method)
+                try:
+                    text = json.loads(body).get("text")
+                except ValueError:  # a photo or file is sent as a form
+                    text = None
+                self.server.sent.append(text or method)
             result = chat if method == "getChat" else {"message_id": time.time_ns() // 10**6 % 10**9,
                                                        "date": int(time.time()), "chat": chat, "text": ""}
         data = json.dumps({"ok": True, "result": result}).encode()
