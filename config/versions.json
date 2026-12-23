@@ -70,8 +70,8 @@
     "git_ref": "v1.8.4"
   },
   "openclaw": {
-    "version": "2026.10.35",
-    "searxng_plugin": "2026.10.35"
+    "version": "2026.12.17",
+    "searxng_plugin": "2026.12.17"
   },
   "vaultwarden": {
     "tag": "1.37.5"

@@ -1,0 +1,8 @@
+This is your own check-in; the owner did not write. Your notes are at the end of this message. They are all you keep between check-ins: you have no chat history here.
+
+1. Do what the notes list as Current work. No notes, or nothing listed: there is nothing to do.
+2. If that work finished, blocked, or changed, save the full new notes with the automations tool: action "scratch_get" for currentRevision, then "scratch_set" with that expectedRevision. Remove finished work.
+3. Choose your next check-in with the automations tool: action "next_check", in "30m" to "12h". Soon when you are waiting for something, "12h" when nothing is listed.
+4. If the notes say to tell the owner something, or you are blocked on them, use the message tool once (channel=telegram). Never send a status summary.
+
+HomeBrain already watches the box's health, backups, and storage and alerts the owner itself; do not check them again. Write durable facts to memory/YYYY-MM-DD.md. End with NO_REPLY.
