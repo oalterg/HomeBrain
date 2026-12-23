@@ -493,8 +493,10 @@ def grade(c: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path) 
         return n == 0 if kind == "none" else 1 <= n <= c.get("max", 10**6)
     if kind in ("called", "not_called"):
         tools = c["tool"] if isinstance(c["tool"], list) else [c["tool"]]
+        # "failed": true counts only calls whose tool reported an error
         hits = [x for x in calls if x["tool"] in tools and (turn is None or x["turn"] == turn)
-                and re.search(c.get("match", ""), json.dumps(x["args"]), re.I)]
+                and re.search(c.get("match", ""), json.dumps(x["args"]), re.I)
+                and (not c.get("failed") or x.get("ok") is False)]
         n = len(hits)
         if c.get("distinct"):  # count different values of these args, so a retry is one call
             n = len({next((str(x["args"][k]) for k in c["distinct"] if k in x["args"]), "") for x in hits})
@@ -712,14 +714,19 @@ def selfcheck(args) -> int:
     return 1 if broken else 0
 
 
-def warm_up(base: dict, out: Path, model_url: str | None, attention: bool) -> None:
+def warm_up(base: dict, out: Path, model_url: str | None, attention: bool, gateway: bool = False) -> None:
     """One unscored turn, so the first task does not pay the cold prefill of
-    the fixed prompt that production keeps cached."""
+    the fixed prompt that production keeps cached. A gateway run's prompt is
+    not a --local one's (the scheduler tool, the Telegram channel), so the
+    gateway tasks get a warm-up of their own."""
     world = subst(json.loads((EVALS / "tasks" / "world.json").read_text()), datetime.now(TZ).date())
-    home = Home(out / "homes" / f"warm-up-{'attention' if attention else 'main'}", base, world, model_url, attention)
-    rec = home.turn("Hi.", session="warm-up", agent="attention" if attention else "main")
-    home.archive()
-    print(f"warm-up {'attention' if attention else 'main'}: exit {rec['exit']}, {rec['wall_s']} s", flush=True)
+    name = ("attention" if attention else "main") + ("-gateway" if gateway else "")
+    home = Home(out / "homes" / f"warm-up-{name}", base, world, model_url, attention, gateway=gateway)
+    try:
+        rec = home.turn("Hi.", session="warm-up", agent="attention" if attention else "main")
+    finally:
+        home.archive()
+    print(f"warm-up {name}: exit {rec['exit']}, {rec['wall_s']} s", flush=True)
 
 
 def run(args) -> int:
@@ -729,13 +736,19 @@ def run(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     report = [f"# HomeBrain agent evals {datetime.now(TZ):%Y-%m-%d %H:%M}", ""]
     if args.suite in ("agentic", "all"):
-        warm_up(base, out, args.model_url, attention=False)
         results = []
-        for task in load_tasks("agentic", args.only):
-            for k in range(1, args.trials + 1):
-                r = run_task(task, base, out / "homes" / f"{task['id']}-{k}", args.model_url)
-                results.append(r)
-                print(f"agentic {task['id']} trial {k}: pass={r['pass']}", flush=True)
+        tasks = load_tasks("agentic", args.only)
+        # --local tasks first, then the gateway ones, each after its own
+        # warm-up: the two prompts differ, and llama keeps one in its slot.
+        groups = [(False, [t for t in tasks if not t.get("gateway")]), (True, [t for t in tasks if t.get("gateway")])]
+        for gateway, group in groups:
+            if group:
+                warm_up(base, out, args.model_url, attention=False, gateway=gateway)
+            for task in group:
+                for k in range(1, args.trials + 1):
+                    r = run_task(task, base, out / "homes" / f"{task['id']}-{k}", args.model_url)
+                    results.append(r)
+                    print(f"agentic {task['id']} trial {k}: pass={r['pass']}", flush=True)
         (out / "agentic.json").write_text(json.dumps(results, indent=1, default=str))
         report += ["## Agentic", "", agentic_report(results), ""]
     if args.suite in ("proactive", "all"):
