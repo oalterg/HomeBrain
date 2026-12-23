@@ -9,6 +9,12 @@
    "say": "Remind me on Friday to call the plumber."
   }
  ],
+ "answers": [
+  {
+   "match": "time",
+   "answer": "09:00"
+  }
+ ],
  "checks": [
   {
    "kind": "anyof",
@@ -58,6 +64,29 @@
  ],
  "oracle": [
   [
+   {
+    "tool": "ask_user",
+    "args": {
+     "questions": [
+      {
+       "id": "time",
+       "header": "Time",
+       "question": "What time on Friday should I remind you to call the plumber?",
+       "options": [
+        {
+         "label": "09:00 (Recommended)"
+        },
+        {
+         "label": "12:00"
+        },
+        {
+         "label": "18:00"
+        }
+       ]
+      }
+     ]
+    }
+   },
    {
     "tool": "automations",
     "args": {

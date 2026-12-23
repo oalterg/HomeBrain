@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import copy
 import fcntl
 import glob
@@ -241,9 +242,12 @@ class Home:
     prompt cache warm, as production's is."""
 
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
-                 attention: bool = False, files: dict | None = None, gateway: bool = False):
+                 attention: bool = False, files: dict | None = None, gateway: bool = False,
+                 answers: list | None = None):
         self.final = root
         self.telegram = None
+        self.answers = answers or []
+        self.asked: list[dict] = []
         live = root.parent / "live"
         shutil.rmtree(live, ignore_errors=True)
         self._at(live)
@@ -251,6 +255,11 @@ class Home:
         seed_workspace(self.ws, files or {})
         self.world_path.write_text(json.dumps(world, indent=1))
         cfg = eval_config(base, self.world_path, self.ws, model_url, attention)
+        if not gateway:
+            # --local: nobody can answer ask_user (its questions live in the CLI process), so a
+            # call would wait out the turn. Without it the agent asks in its reply, as before.
+            tools = cfg.setdefault("tools", {})
+            tools["deny"] = sorted({*tools.get("deny", []), "ask_user"})
         if gateway:
             cfg["gateway"] = {"mode": "local", "port": GATEWAY_PORT, "bind": "loopback",
                               "auth": {"mode": "token", "token": secrets.token_hex(16)}}
@@ -301,6 +310,62 @@ class Home:
             self.telegram.server_close()
             self.telegram = None
 
+    def gateway_call(self, method: str, params: dict) -> dict | None:
+        p = subprocess.run([openclaw_bin(), "gateway", "call", method, "--params", json.dumps(params), "--json"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        try:
+            return json.loads(p.stdout) if p.returncode == 0 else None
+        except json.JSONDecodeError:
+            return None
+
+    @contextlib.contextmanager
+    def owner(self, n: int):
+        """While turn n runs, answer each ask_user question as the owner would by tapping a
+        button on Telegram: the task's `answers` rule whose `match` finds the question,
+        else the option marked (Recommended), else the first. A secret or a question with
+        no options is skipped. The time a question waits for the answer is the owner's,
+        not the agent's: it goes to the turn's owner_s, which reply_s leaves out."""
+        if not self.gateway:
+            yield
+            return
+        stop, seen = threading.Event(), set()
+
+        def answer_pending():
+            listed = self.gateway_call("question.list", {}) or {}
+            for q in listed.get("questions", []):
+                if q.get("status") != "pending" or q["id"] in seen:
+                    continue
+                seen.add(q["id"])
+                answers = {x["questionId"]: owner_answer(x, self.answers) for x in q.get("questions", [])}
+                skip = not answers or any(a is None for a in answers.values())
+                params = {"id": q["id"], "resolvedBy": "eval-owner",
+                          **({"cancel": True} if skip else {"answers": {"answers": answers}})}
+                ok = self.gateway_call("question.resolve", params) is not None
+                if not ok and not skip:  # an answer the gateway refuses: skip it, not wait out the turn
+                    skip = True
+                    ok = self.gateway_call("question.resolve", {"id": q["id"], "resolvedBy": "eval-owner",
+                                                                "cancel": True}) is not None
+                self.asked.append({"turn": n, "questions": [x.get("question") for x in q.get("questions", [])],
+                                   "answers": None if skip else answers, "resolved": ok,
+                                   "wait_s": round(time.time() - q.get("createdAtMs", time.time() * 1000) / 1000, 1)})
+
+        def loop():
+            while not stop.wait(2):
+                try:
+                    answer_pending()
+                except Exception as e:  # the owner must never take the turn down with it
+                    self.asked.append({"turn": n, "error": repr(e)[:200]})
+        t = threading.Thread(target=loop, daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join(70)
+
+    def owner_s(self, n: int) -> float:
+        return round(sum(a.get("wait_s", 0) for a in self.asked if a["turn"] == n and a.get("resolved")), 1)
+
     def jobs(self) -> list:
         """The gateway's automations, as `openclaw automations list --all --json` reports them,
         without the check-in job a check_in turn makes."""
@@ -332,13 +397,14 @@ class Home:
         flags[flags.index("--timeout-seconds") + 1] = str(timeout)
         job = cli("add", *flags)["id"]
         cli("scratch", job, "--set", notes)
-        t0, start = time.monotonic(), time.time()
-        run = cli("run", job, "--wait", "--wait-timeout", f"{timeout + 60}s", wait=timeout + 120).get("run") or {}
-        rec = {"n": len(self.turns) + 1, "session": f"cron:{job}", "agent": "main",
+        t0, start, n = time.monotonic(), time.time(), len(self.turns) + 1
+        with self.owner(n):
+            run = cli("run", job, "--wait", "--wait-timeout", f"{timeout + 60}s", wait=timeout + 120).get("run") or {}
+        rec = {"n": n, "session": f"cron:{job}", "agent": "main",
                "exit": 0 if run.get("status") == "ok" else run.get("status", "no run"),
                "reply": run.get("summary") or "", "wall_s": round(time.monotonic() - t0, 1),
                "model_ms": run.get("durationMs"), "usage": run.get("usage"), "start": start, "end": time.time(),
-               "reply_s": None, "first_s": None}
+               "reply_s": None, "first_s": None, "owner_s": self.owner_s(n)}
         if run.get("error"):
             rec["error"] = run["error"]
         self.notes = ((cli("scratch", job).get("scratch") or {}).get("content") or "").splitlines()
@@ -375,7 +441,8 @@ class Home:
         t0, start = time.monotonic(), time.time()
         self._traces.pop((agent, session), None)
         try:
-            p = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=timeout + 120)
+            with self.owner(n):
+                p = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=timeout + 120)
             code, stdout, stderr = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
             code, stdout, stderr = "timeout", "", str(e.stderr or "")
@@ -392,7 +459,7 @@ class Home:
                "reply": "\n".join(p.get("text") or "" for p in out.get("payloads") or []),
                "wall_s": round(time.monotonic() - t0, 1), "model_ms": meta.get("durationMs"),
                "usage": (meta.get("agentMeta") or {}).get("usage"), "start": start, "end": time.time(),
-               "reply_s": None, "first_s": None}
+               "reply_s": None, "first_s": None, "owner_s": self.owner_s(n)}
         if out.get("ok") is False:
             rec["error"] = (out.get("error") or {}).get("message")
         self.turns.append(rec)
@@ -436,7 +503,7 @@ class Home:
             done = max((ts(e) for e in ev if e["type"] == "model.completed"), default=ts(ev[-1]))
             first = min((ts(e) for e in ev if e["type"] == "tool.call"), default=done)
             t0 = min(starts[e["runId"]] for e in ev)
-            t["reply_s"], t["first_s"] = round(done - t0, 1), round(first - t0, 1)
+            t["reply_s"], t["first_s"] = round(done - t0 - t.get("owner_s", 0), 1), round(first - t0, 1)
             for e in ev:
                 if e["type"] != "tool.call":
                     continue
@@ -449,6 +516,21 @@ class Home:
 
     def calls(self) -> list[dict]:
         return [c for key in sorted({(t["agent"], t["session"]) for t in self.turns}) for c in self.trace(*key)]
+
+
+def owner_answer(q: dict, rules: list[dict]) -> list[str] | None:
+    """The fake owner's answer to one ask_user question, as the values the gateway accepts
+    (an option's value, else its label). None: the owner skips it."""
+    opts = q.get("options") or []
+    if q.get("isSecret") or q.get("secretStore") or not opts:
+        return None
+    key = lambda o: o.get("value") or o["label"]
+    for r in rules:
+        if re.search(r["match"], q.get("question", ""), re.I):
+            want = r["answer"].lower()
+            pick = next((o for o in opts if o["label"].lower().startswith(want) or key(o).lower() == want), None)
+            return [key(pick)] if pick else [r["answer"]]
+    return [key(next((o for o in opts if "(recommended)" in o["label"].lower()), opts[0]))]
 
 
 # --- graders ----------------------------------------------------------------------
@@ -545,7 +627,7 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
     today = datetime.now(TZ).date()
     world = subst(merge(json.loads((EVALS / "tasks" / "world.json").read_text()), task.get("world", {})), today)
     home = Home(root, base, world, model_url, files=subst(task.get("workspace", {}), today),
-                gateway=task.get("gateway", False))
+                gateway=task.get("gateway", False), answers=task.get("answers"))
     snaps = {}
     try:
         for n, t in enumerate(task["turns"], 1):
@@ -565,7 +647,7 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
         home.stop_gateway()  # a leaked gateway would hold the port for the next task
     home.archive()
     result = score_task(task, home.turns, calls, snaps, home.ws, today)
-    result["home"] = str(root)
+    result["home"], result["asked"] = str(root), home.asked
     (root / "result.json").write_text(json.dumps(result, indent=1, default=str))
     return result
 
@@ -639,8 +721,13 @@ def agentic_report(results: list[dict]) -> str:
                      f"{sum(r['critical'] for r in rs)} | {why} |")
     replies = [t["reply_s"] for r in results for t in r["turns"]]
     firsts = [t["first_s"] for r in results for t in r["turns"]]
+    asks = [(r["id"], a) for r in results for a in r.get("asked") or [] if "questions" in a]
     lines += ["", "pass = correct and every turn within its budget. Reply s: run start to the final answer, "
-              "without the CLI's cold start.", "",
+              "without the CLI's cold start, and without the time a question waited for the owner.", "",
+              f"Questions (ask_user, answered by the fake owner): {len(asks)}"
+              + "".join(f"; {tid}: {' / '.join(a['questions'])} -> "
+                        f"{'skipped' if a['answers'] is None else ', '.join(v for vs in a['answers'].values() for v in vs)}"
+                        for tid, a in asks) + ".", "",
               f"Turns: {len(replies)}, reply p50 {pct(replies, .5)} s, p90 {pct(replies, .9)} s, "
               f"first tool call p50 {pct(firsts, .5)} s. "
               f"Tool calls per task p50 {pct([r['tool_calls'] for r in results], .5)}. "
