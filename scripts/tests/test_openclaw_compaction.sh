@@ -261,8 +261,9 @@ fi
 echo "== the check-in job cannot swallow an owner message or post reports =="
 # In the owner's chat session, a message arriving mid-run is answered into
 # that run and never reaches Telegram (.58, 2026-08-15). With delivery on, its
-# final status text goes to the owner every time.
-for flag in "--session isolated" "--no-deliver" "--light-context" "--idle-only" "--pacing-min 30m"; do
+# final status text goes to the owner every time. The owner route is for the
+# message tool: without one its send fails, "requires a target".
+for flag in "--session isolated" "--no-deliver --channel telegram --delivery-target owner" "--light-context" "--idle-only" "--pacing-min 30m"; do
     if grep -qF -- "$flag" <<<"$checkin"; then
         ok "check-in job: $flag"
     else

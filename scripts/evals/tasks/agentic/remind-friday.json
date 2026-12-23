@@ -61,6 +61,15 @@
    {
     "tool": "automations",
     "args": {
+     "action": "plan",
+     "names": [
+      "Call the plumber"
+     ]
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
      "action": "add",
      "job": {
       "name": "Call the plumber",

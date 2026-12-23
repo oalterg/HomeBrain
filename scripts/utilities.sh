@@ -2668,7 +2668,8 @@ configure_proactive_check() {
             --message "$(cat "$prompt_file")" \
             --every 1h --pacing-min 30m --pacing-max 12h \
             --session isolated --light-context --idle-only \
-            --timeout-seconds 3000 --no-deliver >/dev/null 2>&1; then
+            --timeout-seconds 3000 \
+            --no-deliver --channel telegram --delivery-target owner >/dev/null 2>&1; then
             log_info "OpenClaw check-in job configured."
             return 0
         fi

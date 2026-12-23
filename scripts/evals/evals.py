@@ -28,9 +28,11 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -178,13 +180,51 @@ def seed_workspace(ws: Path, files: dict) -> None:
         (ws / rel).write_text(text)
 
 
+# --- the owner's Telegram ----------------------------------------------------------
+
+class FakeTelegram(BaseHTTPRequestHandler):
+    """Enough of the Bot API for a gateway to run its Telegram channel and to
+    send: nobody writes, and every message arrives. A job run gets the message
+    tool only when a channel exists."""
+    OWNER = "100000001"  # what strip_secrets makes of every chat id
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        method, result = self.path.split("?")[0].rsplit("/", 1)[-1], True
+        if method == "getMe":
+            result = {"id": 1, "is_bot": True, "first_name": "HomeBrain", "username": "homebrain_bot"}
+        elif method == "getUpdates":
+            time.sleep(5 if b"timeout" in body else 0)
+            result = []
+        elif method == "getMyCommands":
+            result = []
+        elif method == "getWebhookInfo":
+            result = {"url": "", "has_custom_certificate": False, "pending_update_count": 0}
+        elif method.startswith(("send", "edit", "getChat")):
+            chat = {"id": int(self.OWNER), "type": "private", "first_name": "Owner"}
+            result = chat if method == "getChat" else {"message_id": time.time_ns() // 10**6 % 10**9,
+                                                       "date": int(time.time()), "chat": chat, "text": ""}
+        data = json.dumps({"ok": True, "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST
+
+
 # --- one isolated agent home ------------------------------------------------------
 
 class Home:
     """State dir, workspace, world and config for one task run. Turns run as
     `openclaw agent --local`, so no gateway, channel or live agent is touched.
     A task with "gateway": true runs its own gateway on GATEWAY_PORT, on
-    loopback, with no channels and no heartbeat, and its turns go through it.
+    loopback, with a fake Telegram as its only channel, and its turns go
+    through it.
     Production turns run in the gateway, and only there does the agent get the
     scheduler tool (automations) or a working `openclaw automations` CLI.
 
@@ -206,7 +246,12 @@ class Home:
         if gateway:
             cfg["gateway"] = {"mode": "local", "port": GATEWAY_PORT, "bind": "loopback",
                               "auth": {"mode": "token", "token": secrets.token_hex(16)}}
-            cfg["agents"]["defaults"].setdefault("heartbeat", {})["every"] = "0m"
+            self.telegram = ThreadingHTTPServer(("127.0.0.1", 0), FakeTelegram)
+            threading.Thread(target=self.telegram.serve_forever, daemon=True).start()
+            cfg["channels"] = {"telegram": {
+                "enabled": True, "botToken": "1:eval", "dmPolicy": "pairing",
+                "apiRoot": f"http://127.0.0.1:{self.telegram.server_address[1]}"}}
+            cfg.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{FakeTelegram.OWNER}"]
         (live / "openclaw.json").write_text(json.dumps(cfg, indent=1))
         self.env = {**os.environ, "OPENCLAW_STATE_DIR": str(live / "state"),
                     "OPENCLAW_CONFIG_PATH": str(live / "openclaw.json"), "TZ": TZ_NAME}
@@ -239,10 +284,13 @@ class Home:
             except subprocess.TimeoutExpired:
                 self.gateway.kill()
                 self.gateway.wait()
+            self.telegram.shutdown()
+            self.telegram.server_close()
         self.gateway = None
 
     def jobs(self) -> list:
-        """The gateway's automations, as `openclaw automations list --all --json` reports them."""
+        """The gateway's automations, as `openclaw automations list --all --json` reports them,
+        without the check-in job a check_in turn makes."""
         p = subprocess.run([openclaw_bin(), "automations", "list", "--all", "--json"], env=self.env,
                            capture_output=True, text=True, timeout=120)
         try:
@@ -250,7 +298,36 @@ class Home:
         except json.JSONDecodeError:
             return []
         jobs = out.get("jobs", out) if isinstance(out, dict) else out
-        return [j for j in jobs if not str(j.get("declarationKey") or "").startswith("heartbeat:")]
+        return [j for j in jobs if j.get("name") != "homebrain-check"]
+
+    def check_in(self, notes: str, timeout: int = 900) -> dict:
+        """One run of the hourly check-in, with `notes` as what it kept from
+        the last one. The job is the one configure_proactive_check in
+        utilities.sh makes. It has no reply to grade: it ends with NO_REPLY."""
+        def cli(*args, wait=120):
+            p = subprocess.run([openclaw_bin(), "automations", *args, "--json"], env=self.env,
+                               capture_output=True, text=True, timeout=wait)
+            try:
+                return json.loads(p.stdout)
+            except json.JSONDecodeError:
+                raise RuntimeError(f"automations {args[0]}: {(p.stderr or p.stdout)[-500:]}") from None
+        prompt = (REPO / "config" / "openclaw-workspace" / "check-in.prompt").read_text().strip()
+        job = cli("add", "--name", "homebrain-check", "--message", prompt, "--every", "1h",
+                  "--pacing-min", "30m", "--pacing-max", "12h", "--session", "isolated", "--light-context",
+                  "--timeout-seconds", str(timeout), "--no-deliver", "--channel", "telegram",
+                  "--delivery-target", "owner")["id"]
+        cli("scratch", job, "--set", notes)
+        t0, start = time.monotonic(), time.time()
+        run = cli("run", job, "--wait", "--wait-timeout", f"{timeout + 60}s", wait=timeout + 120).get("run") or {}
+        rec = {"n": len(self.turns) + 1, "session": f"cron:{job}", "agent": "main",
+               "exit": 0 if run.get("status") == "ok" else run.get("status", "no run"),
+               "reply": run.get("summary") or "", "wall_s": round(time.monotonic() - t0, 1),
+               "model_ms": run.get("durationMs"), "usage": run.get("usage"), "start": start, "end": time.time(),
+               "reply_s": None, "first_s": None}
+        if run.get("error"):
+            rec["error"] = run["error"]
+        self.turns.append(rec)
+        return rec
 
     def _at(self, root: Path) -> None:
         self.root, self.ws, self.world_path = root, root / "workspace", root / "world.json"
@@ -315,9 +392,11 @@ class Home:
         key = (agent, session)
         if key in self._traces:
             return self._traces[key]
-        name = f"{agent}-{session}"
+        name = f"{agent}-{session}".replace(":", "-")
+        # a check-in runs in its job's own session, not one of ours
+        skey = session if session.startswith("cron:") else f"eval-{session}"
         subprocess.run([openclaw_bin(), "sessions", "export-trajectory", "--agent", agent,
-                        "--session-key", f"agent:{agent}:eval-{session}", "--workspace", str(self.ws),
+                        "--session-key", f"agent:{agent}:{skey}", "--workspace", str(self.ws),
                         "--output", name, "--json"], env=self.env, capture_output=True, text=True)
         events = self.ws / ".openclaw" / "trajectory-exports" / name / "events.jsonl"
         rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()] if events.exists() else []
@@ -437,10 +516,6 @@ def behaviour(turns: list[dict], calls: list[dict], world: dict) -> dict:
 
 # --- agentic tasks ------------------------------------------------------------------
 
-def heartbeat_text(scratch: str) -> str:
-    return (REPO / "config" / "openclaw-workspace" / "heartbeat.prompt").read_text().strip() + "\n\n" + scratch
-
-
 def post(url: str, body: dict) -> None:
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=10).read()
@@ -459,8 +534,10 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
             if script:
                 steps = subst(task["oracle"][n - 1], today, str(home.ws)) if script == "oracle" else []
                 post(model_url.rsplit("/v1", 1)[0] + "/script", {"steps": steps, "delay_s": delay_s})
-            text = heartbeat_text(t["scratch"]) if t.get("heartbeat") else subst(t["say"], today)
-            home.turn(text, session=t.get("session", "a"))
+            if "check_in" in t:
+                home.check_in(subst(t["check_in"], today))
+            else:
+                home.turn(subst(t["say"], today), session=t.get("session", "a"))
             snaps[n] = home.world()
             if home.gateway:
                 snaps[n]["automations"] = home.jobs()

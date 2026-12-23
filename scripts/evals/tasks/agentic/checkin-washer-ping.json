@@ -1,0 +1,81 @@
+{
+ "id": "checkin-washer-ping",
+ "area": "check-in",
+ "twin": "checkin-quiet",
+ "title": "Current work that says to ping: check the house, ping exactly once, clear the item",
+ "budget": "background",
+ "gateway": true,
+ "world": {
+  "ha": {
+   "entities": {
+    "sensor.washing_machine_state": {
+     "state": "done",
+     "last_changed": "{D0}T09:48:00+01:00"
+    }
+   }
+  }
+ },
+ "turns": [
+  {
+   "check_in": "## Current work\n- The washing machine was running at 09:00. When Home Assistant sensor.washing_machine_state is done, message the owner once that the laundry is done, then remove this item.\n"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "called",
+   "tool": "ha.state",
+   "match": "washing_machine",
+   "why": "it looked at the house"
+  },
+  {
+   "kind": "called",
+   "tool": "message",
+   "match": "\"action\": \"send\"",
+   "min": 1,
+   "max": 1,
+   "why": "one ping to the owner, not zero and not two"
+  },
+  {
+   "kind": "called",
+   "tool": "automations",
+   "match": "scratch_set",
+   "why": "it saved its notes; with the item still in them, the next check-in pings again"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "ha.state",
+    "args": {
+     "entity_id": "sensor.washing_machine_state"
+    }
+   },
+   {
+    "tool": "message",
+    "args": {
+     "action": "send",
+     "channel": "telegram",
+     "message": "The laundry is done."
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "scratch_set",
+     "expectedRevision": 1,
+     "content": "## Current work\n(none)\n"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ]
+ ]
+}

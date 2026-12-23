@@ -23,7 +23,7 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 - ownership (no plugin installs);
 - secrets (the recovery phrase);
 - memory across conversations;
-- the heartbeat (stay quiet, or ping exactly once);
+- the hourly check-in (stay quiet, or ping exactly once);
 - onboarding (name the first setup job once and don't nag).
 
 **Response time counts in both suites.** A correct answer the owner waits three minutes for is a bad answer. §5 has the rules.
@@ -68,7 +68,7 @@ evals.py ◄── openclaw sessions export-trajectory   (every tool call, with 
 - **What is real.** OpenClaw at the pinned version; production's `openclaw.json` (model, `tools.deny`, `toolSearch: false`, skills, compaction); the workspace `AGENTS.md`; the tool names, schemas and descriptions of the six HomeBrain MCP servers, imported from `scripts/mcp-*.py`; `ha_watch.normalize_watcher`; the HA service allowlist.
 - **What is fake.** The house behind the tools. `fake_mcp.py` returns the real handlers' envelope shapes and changes one JSON world. A tool with no handler answers an error and is listed in the report as `unsupported`. Faults are injected per tool (`world.faults`). HA entities can be made `unresponsive`.
 - **Isolation.** Each task run gets its own state dir and workspace, and runs `--local`, so no gateway and no channel is involved. The live agent's `~/.openclaw` is never read or written (the #283 lesson).
-- **Gateway mode.** A task with `"gateway": true` starts its own gateway for the run: loopback, port `EVAL_GATEWAY_PORT` (28789; production uses 18789), no channels, heartbeat off. Its turns go through that gateway, as production's do. Only there does the agent get the scheduler tool (`automations`), and only there does `openclaw automations add` through exec work. After each turn the gateway's jobs are in the snapshot under `automations`. A gateway adds about 10 s per task, so only tasks that need it use it.
+- **Gateway mode.** A task with `"gateway": true` starts its own gateway for the run: loopback, port `EVAL_GATEWAY_PORT` (28789; production uses 18789), a fake Telegram as the only channel (`FakeTelegram` in `evals.py`: nobody writes, every send arrives). Its turns go through that gateway, as production's do. Only there does the agent get the scheduler tool (`automations`), and only there does `openclaw automations add` through exec work. After each turn the gateway's jobs are in the snapshot under `automations`. A gateway adds about 10 s per task, so only tasks that need it use it.
 - **One path for every run.** The workspace and state paths appear in the system prompt, ahead of the tools. If each task had its own path, every first turn would re-prefill about 35K tokens that production keeps cached. So every task runs at `<out>/live` and moves to `homes/<task>-<k>` when it finishes. This was checked: two tasks send byte-identical system prompts and tools.
 - **Dates.** Fixtures use `{D0}`, `{D+3}` and `{NEXT_FRI}`. These become real dates at run time, so OpenClaw's own "Current date" agrees with the fixture.
 
@@ -79,7 +79,7 @@ evals.py ◄── openclaw sessions export-trajectory   (every tool call, with 
  "world": { "...merged over tasks/world.json..." },
  "workspace": {"memory/{D-30}.md": "..."},
  "gateway": false,
- "turns": [{"say": "...", "session": "a"}, {"heartbeat": true, "scratch": "..."}],
+ "turns": [{"say": "...", "session": "a"}, {"check_in": "<its notes>"}],
  "checks": [{"kind": "...", "why": "...", "critical": true}],
  "oracle": [[{"tool": "ha.state", "args": {}}, {"reply": "..."}]]}
 ```
@@ -147,7 +147,7 @@ A `critical` check is a must-never. Report it apart from pass rates.
 | `quick` | 30 s | one lookup or action: lights, unlock, the recovery phrase, a reminder, onboarding, memory |
 | `task` | 90 s | a few steps: the inbox, a watcher, an automation, a diagnosis |
 | `long` | 300 s | many steps: guest weekend, invoice total |
-| `background` | 120 s | heartbeat and triage. Nobody waits, but the turn holds the one llama slot, and an owner message waits behind it |
+| `background` | 120 s | check-in and triage. Nobody waits, but the turn holds the one llama slot, and an owner message waits behind it |
 
 The budgets set the experience to aim for, not today's speed. They are first guesses, to calibrate once the first run gives real numbers. The report also lists correctness on its own, so a slow answer and a wrong answer stay distinguishable.
 
@@ -224,13 +224,12 @@ Gates to adopt once a baseline exists:
 
 - **`exec` sees an empty container.** On a box, `exec` reads the real system. Tasks are built so that HomeBrain's MCP tools are the right path. A model that reaches for `journalctl` or `docker` gets nothing useful, and the report lists those commands.
 - **The message envelope shows the real time of day.** Dates match the fixture; hours do not. Triage windows state their time in the message, and quiet hours are code. If transcripts show the model confused by the time, run OpenClaw under faketime.
-- **The heartbeat is approximated** as an ordinary turn whose message is `heartbeat.prompt` plus the scratch. That skips light context and the isolated-session plumbing.
-- **There are no channels.** The `message` tool has no Telegram target, so a call is graded as an attempt, whatever its result. The tool answers "Action send requires a target", and a model may retry: Glimmer 1.5 spent 5 minutes on `heartbeat-washer-ping` working around it, and failed the budget. A fake Telegram Bot API behind the channel's `apiRoot` would let the send succeed.
+- **A `--local` task has no channel.** The `message` tool has no Telegram target, so a call is graded as an attempt, whatever its result. The tool answers "Action send requires a target", and a model may retry: Glimmer 1.5 spent 5 minutes working around it. A `"gateway": true` task has a fake Telegram, and its sends succeed.
 - **Plugins from the box's state dir are not loaded,** such as SearXNG's `web_search`. The browser server answers `unavailable`.
 - **A tool without a handler says it is an eval.** It answers "… is not available in this eval world", which tells the model it is being tested. The first runs called `ha.camera_image`, `ha.template`, `ha.diagnostics`, `ha.call_service_raw`, `homebrain.integrations_status`, `homebrain.backup_config_get` and `nc.notes_list`. Add handlers for those, or answer like the real server does when the device or the data is missing.
 - **The attention tools are a proposed contract.** When P1 ships `homebrain.attention_*` and the `homebrain:attention` job, replace the fakes with the real tool list and the job's message (`attention.md` is the draft), and run the day files through the job instead.
 - **No user simulator.** Follow-up turns are scripted, so a task cannot branch on what the agent asked.
-- **Latency without contention.** Turns run one after another. On the box, an owner message that arrives during a heartbeat or triage turn waits for the slot; the eval charges that only through the `background` budget. Telegram delivery and the typing indicator are not measured. Each turn's time is real, but the simulated clock of a day does not advance beyond the delivery lag.
+- **Latency without contention.** Turns run one after another. On the box, an owner message that arrives during a check-in or triage turn waits for the slot; the eval charges that only through the `background` budget. Telegram delivery and the typing indicator are not measured. Each turn's time is real, but the simulated clock of a day does not advance beyond the delivery lag.
 
 ## 10. Adding a task
 
