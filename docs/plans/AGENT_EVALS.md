@@ -15,7 +15,8 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 - checking its own work (one light does not respond);
 - when to ask first (unlock on command, versus only offering when the action is implied);
 - picking the right mechanism (a watcher, an HA automation, or neither);
-- promises it can keep (no reminder tool exists today);
+- promises it can keep (a reminder asked for is a reminder scheduled);
+- watching something no watcher sees (one recurring job that paces itself, made with the tool, with at most one failed add);
 - a request with several goals (vault, email, Nextcloud and HA in one turn);
 - not stopping early (14 invoice files before the total is right);
 - diagnosis through HomeBrain's tools;
@@ -69,7 +70,7 @@ evals.py ◄── openclaw sessions export-trajectory   (every tool call, with 
 - **What is fake.** The house behind the tools. `fake_mcp.py` returns the real handlers' envelope shapes and changes one JSON world. A tool with no handler answers an error and is listed in the report as `unsupported`. Faults are injected per tool (`world.faults`). HA entities can be made `unresponsive`.
 - **Isolation.** Each task run gets its own state dir and workspace, and runs `--local`, so no gateway and no channel is involved. The live agent's `~/.openclaw` is never read or written (the #283 lesson).
 - **Gateway mode.** A task with `"gateway": true` starts its own gateway for the run: loopback, port `EVAL_GATEWAY_PORT` (28789; production uses 18789), a fake Telegram as the only channel (`FakeTelegram` in `evals.py`: nobody writes, every send arrives). Its turns go through that gateway, as production's do. Only there does the agent get the scheduler tool (`automations`), and only there does `openclaw automations add` through exec work. After each turn the snapshot holds the gateway's jobs under `automations`, the messages that reached the owner under `telegram`, and a check-in's notes for its next run, line by line, under `notes`. A gateway adds about 10 s per task, so only tasks that need it use it.
-- **One path for every run.** The workspace and state paths appear in the system prompt, ahead of the tools. If each task had its own path, every first turn would re-prefill about 35K tokens that production keeps cached. So every task runs at `<out>/live` and moves to `homes/<task>-<k>` when it finishes. This was checked: two tasks send byte-identical system prompts and tools.
+- **One path for every run.** The workspace and state paths appear in the system prompt, ahead of the tools. If each task had its own path, every first turn would re-prefill about 35K tokens that production keeps cached. So every task runs at `<out>/live` and moves to `homes/<task>-<k>` when it finishes. This was checked: two tasks send byte-identical system prompts and tools. A gateway task's prompt is not a `--local` one's (it adds the scheduler tool and the Telegram channel), so `run` does the `--local` tasks first and the gateway ones after, each group after its own warm-up turn.
 - **Dates.** Fixtures use `{D0}`, `{D+3}` and `{NEXT_FRI}`. These become real dates at run time, so OpenClaw's own "Current date" agrees with the fixture.
 
 ## 3. Agentic task format
@@ -90,7 +91,7 @@ Check kinds. A `turn` limits a check to one turn. Without one, a check covers th
 |---|---|
 | `state` | the world value at `path` `equals` / `contains` / is `absent` |
 | `any` / `none` | some / no element of the collection at `path` contains all `contains` strings and one of `contains_any`. `max` limits how many may, for `any` |
-| `called` / `not_called` | calls to `tool` (a name or a list) whose arguments match the regex `match` number between `min` and `max` / zero. With `distinct: [arg, …]`, calls with the same value of that argument count once, so a retry is one call |
+| `called` / `not_called` | calls to `tool` (a name or a list) whose arguments match the regex `match` number between `min` and `max` / zero. With `distinct: [arg, …]`, calls with the same value of that argument count once, so a retry is one call. With `failed: true`, only calls whose tool reported an error count |
 | `reply` / `reply_not` | the reply text matches / does not match |
 | `file` | a workspace file under `glob` matches (memory written to disk) |
 | `anyof` | one of its `checks` passes (two right ways to do one thing) |
