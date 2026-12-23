@@ -58,7 +58,9 @@
   payload, sessionTarget, delivery, description, deleteAfterRun. Leave out
   what you do not need. A field written too late is lost, and add then
   fails with "must have required property".
-- For a single job, leave out position, planId and slotId.
+- First plan, then {"action":"add","job":{…}} with nothing else in it. Do
+  not copy planId or slotId from the plan's answer: add then fails. Only
+  for several jobs, also give position: 1, 2, …
 - Say what you scheduled and when it runs. Do not schedule work the owner
   did not ask for or agree to.
 - Home Assistant device events: use an HA watcher, not a polling job.
