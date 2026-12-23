@@ -1570,14 +1570,16 @@ print(next((c['data']['username'] for c in d['credentials']
 }
 
 # The owner's time zone, as set in Home Assistant (Settings > System >
-# General), or "" when HA is not running. The box itself runs on UTC.
+# General), or "" when HA is not running. The box itself runs on UTC. Never
+# an error: with HA stopped, `docker exec` failing here ended setup_openclaw
+# (set -e) right after the new OpenClaw was installed, before its config.
 ha_time_zone() {
     local cid
     cid=$(get_ha_cid)
     [[ -n "$cid" ]] || return 0
     docker exec "$cid" python3 -c "
 import json
-print(json.load(open('/config/.storage/core.config'))['data'].get('time_zone') or '')" 2>/dev/null | tr -d '\r\n'
+print(json.load(open('/config/.storage/core.config'))['data'].get('time_zone') or '')" 2>/dev/null | tr -d '\r\n' || true
 }
 
 ha_login_works() {
