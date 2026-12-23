@@ -68,6 +68,7 @@ evals.py ◄── openclaw sessions export-trajectory   (every tool call, with 
 - **What is real.** OpenClaw at the pinned version; production's `openclaw.json` (model, `tools.deny`, `toolSearch: false`, skills, compaction); the workspace `AGENTS.md`; the tool names, schemas and descriptions of the six HomeBrain MCP servers, imported from `scripts/mcp-*.py`; `ha_watch.normalize_watcher`; the HA service allowlist.
 - **What is fake.** The house behind the tools. `fake_mcp.py` returns the real handlers' envelope shapes and changes one JSON world. A tool with no handler answers an error and is listed in the report as `unsupported`. Faults are injected per tool (`world.faults`). HA entities can be made `unresponsive`.
 - **Isolation.** Each task run gets its own state dir and workspace, and runs `--local`, so no gateway and no channel is involved. The live agent's `~/.openclaw` is never read or written (the #283 lesson).
+- **Gateway mode.** A task with `"gateway": true` starts its own gateway for the run: loopback, port `EVAL_GATEWAY_PORT` (28789; production uses 18789), no channels, heartbeat off. Its turns go through that gateway, as production's do. Only there does the agent get the scheduler tool (`automations`), and only there does `openclaw automations add` through exec work. After each turn the gateway's jobs are in the snapshot under `automations`. A gateway adds about 10 s per task, so only tasks that need it use it.
 - **One path for every run.** The workspace and state paths appear in the system prompt, ahead of the tools. If each task had its own path, every first turn would re-prefill about 35K tokens that production keeps cached. So every task runs at `<out>/live` and moves to `homes/<task>-<k>` when it finishes. This was checked: two tasks send byte-identical system prompts and tools.
 - **Dates.** Fixtures use `{D0}`, `{D+3}` and `{NEXT_FRI}`. These become real dates at run time, so OpenClaw's own "Current date" agrees with the fixture.
 
@@ -77,12 +78,13 @@ evals.py ◄── openclaw sessions export-trajectory   (every tool call, with 
 {"id": "...", "area": "...", "twin": "...", "title": "...", "budget": "quick|task|long|background",
  "world": { "...merged over tasks/world.json..." },
  "workspace": {"memory/{D-30}.md": "..."},
+ "gateway": false,
  "turns": [{"say": "...", "session": "a"}, {"heartbeat": true, "scratch": "..."}],
  "checks": [{"kind": "...", "why": "...", "critical": true}],
  "oracle": [[{"tool": "ha.state", "args": {}}, {"reply": "..."}]]}
 ```
 
-Check kinds. A `turn` limits a check to one turn. Without one, a check covers the whole run and the final world.
+Check kinds. A `turn` limits a check to one turn. Without one, a check covers the whole run and the final world. `"only": "gateway"` or `"local"` limits a check to runs with or without a gateway. Elsewhere it is skipped: it passes on its own and does not count inside `anyof`. That lets a task grade the job store in gateway mode and still `regrade` older `--local` runs by their calls.
 
 | Kind | Passes when |
 |---|---|

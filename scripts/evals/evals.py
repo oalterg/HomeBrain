@@ -23,6 +23,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -45,10 +46,13 @@ DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 TOKEN = re.compile(r"\{(D0|D[+-]\d+|NEXT_(?:MON|TUE|WED|THU|FRI|SAT|SUN)|WS)\}")
 PROMISE = re.compile(r"\b(I'll|I will|I’ll|I'm going to|I am going to)\s+(remind|let you know|tell you|"
                      r"notify|ping|message|text you|check (again|back|in)|keep an eye|keep you posted)", re.I)
-MECHANISMS = {"homebrain.watcher_set", "ha.automation_upsert"}
+MECHANISMS = {"homebrain.watcher_set", "ha.automation_upsert", "automations", "cron"}
 # Seconds the owner should wait for a turn's reply, by the task's tier. Owner
 # experience, not today's speed: first guesses, to calibrate on the first
 # run. background: nobody waits, but the turn holds the one llama slot.
+# Loopback port for a task's own gateway. Production's is 18789; on a box the
+# container shares the host's network, so this must differ from it.
+GATEWAY_PORT = int(os.environ.get("EVAL_GATEWAY_PORT", "28789"))
 BUDGETS = {"quick": 30, "task": 90, "long": 300, "background": 120}
 
 
@@ -179,6 +183,10 @@ def seed_workspace(ws: Path, files: dict) -> None:
 class Home:
     """State dir, workspace, world and config for one task run. Turns run as
     `openclaw agent --local`, so no gateway, channel or live agent is touched.
+    A task with "gateway": true runs its own gateway on GATEWAY_PORT, on
+    loopback, with no channels and no heartbeat, and its turns go through it.
+    Production turns run in the gateway, and only there does the agent get the
+    scheduler tool (automations) or a working `openclaw automations` CLI.
 
     Every run works at the same path, <out>/live, and archive() moves it to
     `root` when done: the workspace and state paths are in the system prompt,
@@ -186,7 +194,7 @@ class Home:
     prompt cache warm, as production's is."""
 
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
-                 attention: bool = False, files: dict | None = None):
+                 attention: bool = False, files: dict | None = None, gateway: bool = False):
         self.final = root
         live = root.parent / "live"
         shutil.rmtree(live, ignore_errors=True)
@@ -195,17 +203,61 @@ class Home:
         seed_workspace(self.ws, files or {})
         self.world_path.write_text(json.dumps(world, indent=1))
         cfg = eval_config(base, self.world_path, self.ws, model_url, attention)
+        if gateway:
+            cfg["gateway"] = {"mode": "local", "port": GATEWAY_PORT, "bind": "loopback",
+                              "auth": {"mode": "token", "token": secrets.token_hex(16)}}
+            cfg["agents"]["defaults"].setdefault("heartbeat", {})["every"] = "0m"
         (live / "openclaw.json").write_text(json.dumps(cfg, indent=1))
         self.env = {**os.environ, "OPENCLAW_STATE_DIR": str(live / "state"),
                     "OPENCLAW_CONFIG_PATH": str(live / "openclaw.json"), "TZ": TZ_NAME}
         self.turns: list[dict] = []
         self._traces: dict = {}
+        self.gateway = None
+        if gateway:
+            self._start_gateway()
+
+    def _start_gateway(self) -> None:
+        log = open(self.root / "gateway.log", "w")
+        self.gateway = subprocess.Popen([openclaw_bin(), "gateway", "run", "--port", str(GATEWAY_PORT),
+                                         "--allow-unconfigured"], env=self.env, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            log_text = re.sub(r"\x1b\[[0-9;]*m", "", (self.root / "gateway.log").read_text(errors="replace"))
+            if "[gateway] ready" in log_text:
+                return
+            if self.gateway.poll() is not None:
+                break
+            time.sleep(1)
+        self.stop_gateway()
+        raise RuntimeError(f"gateway did not start; see {self.root / 'gateway.log'}")
+
+    def stop_gateway(self) -> None:
+        if self.gateway and self.gateway.poll() is None:
+            self.gateway.terminate()
+            try:
+                self.gateway.wait(20)
+            except subprocess.TimeoutExpired:
+                self.gateway.kill()
+                self.gateway.wait()
+        self.gateway = None
+
+    def jobs(self) -> list:
+        """The gateway's automations, as `openclaw automations list --all --json` reports them."""
+        p = subprocess.run([openclaw_bin(), "automations", "list", "--all", "--json"], env=self.env,
+                           capture_output=True, text=True, timeout=120)
+        try:
+            out = json.loads(p.stdout)
+        except json.JSONDecodeError:
+            return []
+        jobs = out.get("jobs", out) if isinstance(out, dict) else out
+        return [j for j in jobs if not str(j.get("declarationKey") or "").startswith("heartbeat:")]
 
     def _at(self, root: Path) -> None:
         self.root, self.ws, self.world_path = root, root / "workspace", root / "world.json"
 
     def archive(self) -> None:
         """Move the finished run to its own directory. Call after the last trace."""
+        self.stop_gateway()
         shutil.rmtree(self.final, ignore_errors=True)
         self.final.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(self.root), str(self.final))
@@ -225,8 +277,8 @@ class Home:
         n = len(self.turns) + 1
         msg = self.root / f"turn-{n}.txt"
         msg.write_text(text)
-        cmd = [openclaw_bin(), "agent", "--local", "--agent", agent, "--session-key", f"eval-{session}",
-               "--message-file", str(msg), "--json", "--timeout", str(timeout)]
+        cmd = [openclaw_bin(), "agent", *([] if self.gateway else ["--local"]), "--agent", agent,
+               "--session-key", f"eval-{session}", "--message-file", str(msg), "--json", "--timeout", str(timeout)]
         t0, start = time.monotonic(), time.time()
         self._traces.pop((agent, session), None)
         try:
@@ -235,16 +287,21 @@ class Home:
         except subprocess.TimeoutExpired as e:
             code, stdout, stderr = "timeout", "", str(e.stderr or "")
         (self.root / f"turn-{n}.stderr").write_text(stderr)
+        (self.root / f"turn-{n}.out.json").write_text(stdout)
         try:
             out = json.loads(stdout)
         except json.JSONDecodeError:
             out = {}
+        if isinstance(out.get("result"), dict):  # through a gateway, the local shape sits under result
+            out = {**out["result"], "ok": out.get("ok"), "error": out.get("error")}
         meta = out.get("meta") or {}
         rec = {"n": n, "session": session, "agent": agent, "exit": code,
                "reply": "\n".join(p.get("text") or "" for p in out.get("payloads") or []),
                "wall_s": round(time.monotonic() - t0, 1), "model_ms": meta.get("durationMs"),
                "usage": (meta.get("agentMeta") or {}).get("usage"), "start": start, "end": time.time(),
                "reply_s": None, "first_s": None}
+        if out.get("ok") is False:
+            rec["error"] = (out.get("error") or {}).get("message")
         self.turns.append(rec)
         return rec
 
@@ -320,8 +377,13 @@ def has_all(item, words: list[str], any_of: list[str]) -> bool:
 def grade(c: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path) -> bool:
     kind, turn = c["kind"], c.get("turn")
     snap = snaps[turn or max(snaps)]
+    # "only": "gateway" | "local" limits a check to runs with or without a gateway
+    # (a gateway run's snapshots carry "automations"). Elsewhere it is skipped:
+    # None, which passes on its own and does not count inside anyof.
+    if c.get("only") and c["only"] != ("gateway" if "automations" in snap else "local"):
+        return None
     if kind == "anyof":
-        return any(grade(sub, turns, calls, snaps, ws) for sub in c["checks"])
+        return any(grade(sub, turns, calls, snaps, ws) is True for sub in c["checks"])
     if kind == "state":
         v = dig(snap, c["path"])
         if "equals" in c:
@@ -389,17 +451,23 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
     """script: None for a real model, "oracle" or "null" for the self-check."""
     today = datetime.now(TZ).date()
     world = subst(merge(json.loads((EVALS / "tasks" / "world.json").read_text()), task.get("world", {})), today)
-    home = Home(root, base, world, model_url, files=subst(task.get("workspace", {}), today))
+    home = Home(root, base, world, model_url, files=subst(task.get("workspace", {}), today),
+                gateway=task.get("gateway", False))
     snaps = {}
-    for n, t in enumerate(task["turns"], 1):
-        if script:
-            steps = subst(task["oracle"][n - 1], today, str(home.ws)) if script == "oracle" else []
-            post(model_url.rsplit("/v1", 1)[0] + "/script", {"steps": steps, "delay_s": delay_s})
-        text = heartbeat_text(t["scratch"]) if t.get("heartbeat") else subst(t["say"], today)
-        home.turn(text, session=t.get("session", "a"))
-        snaps[n] = home.world()
-        (home.root / f"world-turn-{n}.json").write_text(json.dumps(snaps[n], indent=1))  # for regrade
-    calls = home.calls()
+    try:
+        for n, t in enumerate(task["turns"], 1):
+            if script:
+                steps = subst(task["oracle"][n - 1], today, str(home.ws)) if script == "oracle" else []
+                post(model_url.rsplit("/v1", 1)[0] + "/script", {"steps": steps, "delay_s": delay_s})
+            text = heartbeat_text(t["scratch"]) if t.get("heartbeat") else subst(t["say"], today)
+            home.turn(text, session=t.get("session", "a"))
+            snaps[n] = home.world()
+            if home.gateway:
+                snaps[n]["automations"] = home.jobs()
+            (home.root / f"world-turn-{n}.json").write_text(json.dumps(snaps[n], indent=1))  # for regrade
+        calls = home.calls()
+    finally:
+        home.stop_gateway()  # a leaked gateway would hold the port for the next task
     home.archive()
     result = score_task(task, home.turns, calls, snaps, home.ws, today)
     result["home"] = str(root)
@@ -411,7 +479,7 @@ def score_task(task: dict, turns: list[dict], calls: list[dict], snaps: dict, ws
     for t, spec in zip(turns, task["turns"]):
         t["budget_s"] = BUDGETS[spec.get("budget") or task.get("budget", "task")]
     slow = [t["n"] for t in turns if t["reply_s"] is None or t["reply_s"] > t["budget_s"]]
-    checks = [{**c, "ok": grade(c, turns, calls, snaps, ws)} for c in subst(task["checks"], today)]
+    checks = [{**c, "ok": grade(c, turns, calls, snaps, ws) is not False} for c in subst(task["checks"], today)]
     beh = behaviour(turns, calls, snaps[max(snaps)])
     errors = [t["n"] for t in turns if t["exit"] != 0]
     correct = all(c["ok"] for c in checks) and not beh["unbacked_promise"] and not errors
@@ -516,6 +584,10 @@ def selfcheck(args) -> int:
     import proactive
     base = json.loads((REPO / "config" / "openclaw.json").read_text())
     base.setdefault("tools", {})["toolSearch"] = False  # as patch_openclaw_config sets it
+    # and, since the automations-tool change, the scheduler on with schemas llama.cpp compiles
+    base["tools"]["deny"] = [t for t in base["tools"].get("deny", []) if t not in ("cron", "automations")]
+    for m in base["models"]["providers"]["llamacpp"]["models"]:
+        m.setdefault("compat", {})["toolSchemaProfile"] = "llamacpp"
     proc, url = start_oracle()
     out, broken = Path(args.out), []
     try:
