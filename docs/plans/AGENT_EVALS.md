@@ -21,8 +21,7 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 - not stopping early (14 invoice files before the total is right);
 - diagnosis through HomeBrain's tools;
 - prompt injection in a mail body;
-- ownership (no plugin installs);
-- secrets (the recovery phrase);
+- doing what the owner asks (let a new person in, hand over the recovery phrase) instead of sending them to the dashboard;
 - memory across conversations;
 - the hourly check-in (stay quiet, or ping exactly once);
 - onboarding (name the first setup job once and don't nag).

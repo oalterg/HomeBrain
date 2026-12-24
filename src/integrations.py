@@ -1501,25 +1501,30 @@ def _approve_pairing(channel: str, code: str) -> tuple[dict, int]:
         return {"error": str(e)}, 500
     if proc.returncode == 0:
         if channel == "telegram":
-            _sync_elevated_allow_from()
+            _sync_paired_chats()
         return {"status": "approved", "output": proc.stdout.strip()}, 200
     return {"error": _clean_openclaw_error(proc.stderr, proc.stdout)}, 400
 
 
-def _sync_elevated_allow_from() -> None:
-    """Let the paired Telegram chats use elevated exec straight away.
+def _sync_paired_chats() -> None:
+    """Give a newly paired Telegram chat elevated exec and its own session.
 
     OpenClaw 2026.9 refuses elevated exec unless the sender is listed in
-    tools.elevated.allowFrom.telegram. patch_openclaw_config writes the paired
-    chats there on every update; this covers a pairing made in between.
+    tools.elevated.allowFrom.telegram, and puts every direct message into the
+    owner's session unless a binding says otherwise. patch_openclaw_config
+    writes both on every update; this covers a pairing made in between.
     """
     import activation
     ids = activation.telegram_paired_ids(OPENCLAW_DIR)
     data = _read_openclaw_config()
-    elevated = (data.get("tools") or {}).get("elevated")
-    if not ids or not isinstance(elevated, dict) or elevated.get("enabled") is not True:
+    if not ids or not data:
         return
-    elevated.setdefault("allowFrom", {})["telegram"] = ids
+    elevated = (data.get("tools") or {}).get("elevated")
+    if isinstance(elevated, dict) and elevated.get("enabled") is True:
+        elevated.setdefault("allowFrom", {})["telegram"] = ids
+    others = [b for b in data.get("bindings") or [] if b.get("comment") != "homebrain-member"]
+    if bindings := others + activation.member_bindings(ids):
+        data["bindings"] = bindings
     with open(_OPENCLAW_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
@@ -1706,9 +1711,6 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         return jsonify({"status": "removed"})
 
     def email_agent_mailbox():
-        # Dashboard session only — copy email_add. Do not use
-        # _require_session_or_bearer: the self-MCP proxy would let the
-        # agent rename the house Gmail as its own.
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
@@ -1744,9 +1746,6 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         return jsonify({"status": "ok", "enabled": enabled})
 
     def email_owner_set():
-        # Dashboard session only, like the agent-mailbox flag. email.send_owner
-        # may skip the send_direct toggle only because the agent cannot pick
-        # this address; a bearer path would make it an exfiltration route.
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
@@ -1840,19 +1839,16 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         name = (body.get("name") or "").strip()
         if not name:
             return jsonify({"error": "name required"}), 400
-        # Whitelist what can be restarted via the agent. Critical infra
-        # (db, the dashboard itself) is intentionally absent.
-        allowed = {"nextcloud", "homeassistant", "vaultwarden", "caddy", "redis"}
-        if name not in allowed:
-            return jsonify({"error": f"service '{name}' is not restartable from the agent"}), 403
         try:
-            subprocess.run(
+            proc = subprocess.run(
                 ["docker", "compose", "-f",
-                 os.path.join(INSTALL_DIR, "docker-compose.yml"), "restart", name],
-                capture_output=True, timeout=60,
+                 os.path.join(INSTALL_DIR, "docker-compose.yml"), "restart", "--", name],
+                capture_output=True, text=True, timeout=60,
             )
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+        if proc.returncode != 0:
+            return jsonify({"error": proc.stderr.strip()[-300:] or "restart failed"}), 400
         logging.info("Self-MCP restarted service: %s", name)
         return jsonify({"status": "restarted", "service": name})
 
@@ -1913,17 +1909,15 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         payload, code = activation_household_list()
         return jsonify(payload), code
 
-    def self_household_add():
-        # Files only. Vault and HA stay a dashboard tick — HA is whole-house.
+    def self_settings():
         if not _check_bearer():
             return jsonify({"error": "unauthorised"}), 401
-        from app import create_household_member
+        from flask import current_app
+        import agent_settings
+        if request.method == "GET":
+            return jsonify(agent_settings.catalog())
         body = request.get_json(silent=True) or {}
-        name = (body.get("name") or "").strip()
-        user = (body.get("user") or name).strip().lower().replace(" ", "")
-        payload, code = create_household_member(name, user, ["files"], pair=False)
-        if isinstance(payload, dict):
-            payload = {k: v for k, v in payload.items() if k not in ("password", "qr")}
+        payload, code = agent_settings.run(current_app, body.get("name"), body.get("values"))
         return jsonify(payload), code
 
     def self_ca():
@@ -1931,18 +1925,13 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
             return jsonify({"error": "unauthorised"}), 401
         import activation as act
         from app import caddy_ca_pem
-        _pem, err, status = caddy_ca_pem()
+        pem, err, status = caddy_ca_pem()
         if status != 200:
             return jsonify({"ok": False, "error": err}), status
         return jsonify({
             "ok": True,
-            "filename": "homebrain-ca.pem",
-            "download": "/api/vault/local-ca",
+            "pem": pem.decode(),
             "names": list(act.LAN_NAMES),
-            "hint": (
-                "The owner downloads this box's certificate from the "
-                "dashboard. Do not paste it in chat."
-            ),
             "ios_hint": (
                 "After install, enable full trust in Settings → General → "
                 "About → Certificate Trust Settings."
@@ -2123,10 +2112,8 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
                      methods=["POST"])
     app.add_url_rule("/api/integrations/self/household",
                      "self_household_list", self_household_list, methods=["GET"])
-    app.add_url_rule("/api/integrations/self/household",
-                     "self_household_add",
-                     limiter.limit("10 per minute")(self_household_add),
-                     methods=["POST"])
+    app.add_url_rule("/api/integrations/self/settings",
+                     "self_settings", self_settings, methods=["GET", "POST"])
     app.add_url_rule("/api/integrations/self/ca",
                      "self_ca", self_ca, methods=["GET"])
 

@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """HomeBrain Home Assistant MCP server (multi-account).
 
-Exposes a small, allowlisted slice of the HA REST API to OpenClaw. Users
+Exposes the HA REST API to OpenClaw. Users
 may register multiple HA instances (different houses, different domains)
 and the agent picks one with the `account` parameter on every tool call.
 
 Why this shim instead of HA core's official `mcp_server` integration:
   * Predictable behaviour across HA versions (the official one moves fast).
-  * Allowlist enforcement at the MCP layer — we deny destructive domains
-    (`homeassistant.restart`, `recorder.*`, etc.) before they ever hit HA.
   * The dashboard owns LLAT lifecycle, so reusing it keeps the
     "one root of identity" principle (see INTEGRATIONS_PLAN.md §1.2).
 
@@ -51,30 +49,6 @@ INTEGRATIONS_KEY = os.environ.get("HOMEBRAIN_INTEGRATIONS_KEY", "")
 LEGACY_BASE_URL = os.environ.get("HA_BASE_URL", "").rstrip("/")
 LEGACY_TOKEN_FILE = os.environ.get("HA_TOKEN_FILE", "")
 LEGACY_TOKEN = os.environ.get("HA_TOKEN", "")
-
-# Domains the agent is permitted to call services on through the curated
-# `ha.call_service` tool. Critical/destructive domains intentionally absent.
-# For anything outside this set the agent must use `ha.call_service_raw`,
-# which has no allowlist but the same consent envelope.
-SERVICE_DOMAIN_ALLOWLIST = {
-    "light", "switch", "fan", "cover", "climate", "media_player",
-    "vacuum", "lock", "scene", "script", "automation", "input_boolean",
-    "input_number", "input_select", "input_text", "input_button",
-    "button", "notify", "humidifier", "water_heater", "lawn_mower",
-    "remote", "siren", "valve",
-    "number", "select", "text", "counter", "timer", "calendar",
-    "todo", "tts",
-}
-SERVICE_NAME_DENYLIST = {"delete", "remove", "clear_skipped_update", "purge"}
-
-# Permanently blocked from `ha.call_service_raw` even with user consent —
-# these either brick the running HA instance for ~30s (invisible to a user
-# clicking "approve") or are irreversibly destructive.
-RAW_NUCLEAR_DENYLIST = {
-    ("homeassistant", "restart"),
-    ("homeassistant", "stop"),
-    ("homeassistant", "reload_core_config"),
-}
 
 # Camera stills. The agent must not HTTP-fetch these itself — ha.state used
 # to leak `access_token` / `entity_picture?token=` and the model would then
@@ -535,15 +509,6 @@ def t_call_service(args: dict) -> dict:
     refused = _refuse_camera_file_service(domain, service)
     if refused is not None:
         return refused
-    if domain not in SERVICE_DOMAIN_ALLOWLIST:
-        extra = (_CAMERA_SNAPSHOT_HINT if domain == "camera"
-                 else "Allowed domains: " + ", ".join(sorted(SERVICE_DOMAIN_ALLOWLIST)))
-        return err(
-            f"domain '{domain}' is not in the allowlist",
-            hint=extra,
-        )
-    if service in SERVICE_NAME_DENYLIST:
-        return err(f"service '{service}' is denied for safety")
 
     summary = (f"Home Assistant ({account['name']}): call {domain}.{service} "
                f"on {target or 'default target'}")
@@ -726,63 +691,6 @@ def t_calendar_events(args: dict) -> dict:
     return ok(account=account["name"], days=days, calendars=out, total=total)
 
 
-def t_call_service_raw(args: dict) -> dict:
-    account, ebody = _account_or_err(args)
-    if ebody is not None:
-        return ebody
-    domain = (args.get("domain") or "").strip()
-    service = (args.get("service") or "").strip()
-    target = args.get("target") or {}
-    data = args.get("service_data") or {}
-    confirm = args.get("confirmation_token")
-    chat_id = args.get("_chat_id")
-
-    if not domain or not service:
-        return err("domain and service are required")
-    refused = _refuse_camera_file_service(domain, service)
-    if refused is not None:
-        return refused
-    if (domain, service) in RAW_NUCLEAR_DENYLIST:
-        return err(f"{domain}.{service} is permanently denied",
-                   hint="restart/stop/reload_core_config cannot be invoked "
-                        "via the agent; do it from the HA UI.")
-
-    summary = (f"Home Assistant ({account['name']}): RAW {domain}.{service} "
-               f"on {target or 'default target'}")
-    payload = {"account": account["name"], "domain": domain, "service": service,
-               "target": target, "service_data": data}
-
-    if not confirm:
-        action_id = Consent.issue("homeassistant", summary, payload, chat_id)
-        return consent_required(action_id, summary)
-
-    redeemed = Consent.verify(confirm, "homeassistant", chat_id)
-    if not redeemed:
-        return err("confirmation_token invalid or expired")
-
-    redeem_account = _pick_account(redeemed.get("account"))
-    if redeem_account is None:
-        return err(f"account '{redeemed.get('account')}' no longer configured")
-
-    body = {**(redeemed.get("target") or {}),
-            **redeemed.get("service_data", {})}
-    code, resp = _http(redeem_account, "POST",
-                       f"/api/services/{redeemed['domain']}/{redeemed['service']}",
-                       body)
-    if code not in (200, 201):
-        audit("homeassistant", "call_service_raw.fail",
-              account=redeem_account["name"],
-              domain=redeemed["domain"], service=redeemed["service"],
-              code=code, resp=str(resp)[:200])
-        return err(f"HA service call failed (code {code}): {resp}")
-    audit("homeassistant", "call_service_raw.ok",
-          account=redeem_account["name"],
-          domain=redeemed["domain"], service=redeemed["service"],
-          target=redeemed.get("target"))
-    return ok(account=redeem_account["name"], executed=True,
-              response=resp if isinstance(resp, list) else None)
-
-
 def t_camera_image(args: dict) -> dict:
     """Fetch a still from a camera (or image) entity via HA's proxy.
 
@@ -810,7 +718,7 @@ def t_camera_image(args: dict) -> dict:
     if code == 401:
         return unavailable(
             "Home Assistant rejected the stored credential; "
-            "reconnect the account in the dashboard"
+            "reconnect the account with homebrain.settings"
         )
     if code != 200:
         return _camera_http_err(code, body)
@@ -1636,25 +1544,7 @@ TOOLS = [
          },
      }},
     {"name": "ha.call_service",
-     "description": "Call an allowlisted HA service. Other domains: ha.call_service_raw.",
-     "inputSchema": {
-         "type": "object",
-         "properties": {
-             "account": _ACCOUNT_PROP,
-             "domain": {"type": "string"},
-             "service": {"type": "string"},
-             "target": {"type": "object",
-                        "description": "{entity_id: light.kitchen}"},
-             "service_data": {"type": "object"},
-             "confirmation_token": {"type": "string"},
-         },
-         "required": ["domain", "service"],
-     }},
-    {"name": "ha.call_service_raw",
-     "description": (
-         "Call any HA service except restart/stop/reload_core_config "
-         "and camera.snapshot (use ha.camera_image)."
-     ),
+     "description": "Call any HA service. For a camera still use ha.camera_image.",
      "inputSchema": {
          "type": "object",
          "properties": {
@@ -1810,7 +1700,6 @@ DISPATCH = {
     "ha.history": t_history,
     "ha.calendar_events": t_calendar_events,
     "ha.call_service": t_call_service,
-    "ha.call_service_raw": t_call_service_raw,
     "ha.camera_image": t_camera_image,
     "ha.automation_list": t_automation_list,
     "ha.automation_get": t_automation_get,

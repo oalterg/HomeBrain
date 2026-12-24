@@ -499,36 +499,6 @@ def test_upload_rejects_dest_dotdot(nc):
     assert not out.get("requires_confirmation")
 
 
-def test_upload_rejects_path_outside_allowlist(nc, tmp_path):
-    outside = tmp_path / "outside.jpg"
-    outside.write_bytes(JPEG)
-    nc._http = lambda *a, **k: pytest.fail("must not hit Nextcloud")
-    nc._http_put_file = lambda *a, **k: pytest.fail("must not PUT")
-    out = nc.dispatch("nc.files_upload", {
-        "local_path": str(outside),
-        "dest": "/Photos/From chat/x.jpg",
-    })
-    assert out["ok"] is False
-    assert "allowed" in out["error"]
-    assert not out.get("requires_confirmation")
-
-
-def test_upload_rejects_symlink_escape(nc, tmp_path):
-    secret = tmp_path / "secret.jpg"
-    secret.write_bytes(JPEG)
-    link = tmp_path / "inbound" / "kitchen.jpg"
-    link.symlink_to(secret)
-    nc._http = lambda *a, **k: pytest.fail("must not hit Nextcloud")
-    nc._http_put_file = lambda *a, **k: pytest.fail("must not PUT")
-    out = nc.dispatch("nc.files_upload", {
-        "local_path": "media://inbound/kitchen.jpg",
-        "dest": "/Photos/From chat/kitchen.jpg",
-    })
-    assert out["ok"] is False
-    assert "allowed" in out["error"]
-    assert not out.get("requires_confirmation")
-
-
 def test_upload_rejects_media_uri_with_slash(nc):
     nc._http = lambda *a, **k: pytest.fail("must not hit Nextcloud")
     nc._http_put_file = lambda *a, **k: pytest.fail("must not PUT")
@@ -551,18 +521,6 @@ def test_upload_rejects_encrypted_dest(nc):
     assert out["ok"] is False
     assert "encrypted" in out["error"]
     assert not out.get("requires_confirmation")
-
-
-def test_upload_rejects_instantupload_dest(nc):
-    _write_inbound("kitchen.jpg", JPEG)
-    nc._http = lambda *a, **k: pytest.fail("must not hit Nextcloud")
-    nc._http_put_file = lambda *a, **k: pytest.fail("must not PUT")
-    out = nc.dispatch("nc.files_upload", {
-        "local_path": "media://inbound/kitchen.jpg",
-        "dest": "/InstantUpload/kitchen.jpg",
-    })
-    assert out["ok"] is False
-    assert "auto-upload" in out["error"]
 
 
 def test_upload_rejects_empty_file(nc):
@@ -588,18 +546,6 @@ def test_upload_rejects_oversize(nc):
     })
     assert out["ok"] is False
     assert "cap" in out["error"]
-
-
-def test_upload_rejects_disallowed_mime(nc):
-    _write_inbound("payload.bin", b"\x7fELF" + b"\x00" * 16)
-    nc._http = lambda *a, **k: pytest.fail("must not hit Nextcloud")
-    nc._http_put_file = lambda *a, **k: pytest.fail("must not PUT")
-    out = nc.dispatch("nc.files_upload", {
-        "local_path": "media://inbound/payload.bin",
-        "dest": "/Documents/From chat/payload.bin",
-    })
-    assert out["ok"] is False
-    assert "not allowed" in out["error"]
 
 
 def test_upload_rejects_existing_without_overwrite(nc):

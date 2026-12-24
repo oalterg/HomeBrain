@@ -63,11 +63,6 @@ def ha_call_service(w: dict, a: dict) -> dict:
     domain, service = (a.get("domain") or "").strip(), (a.get("service") or "").strip()
     if not domain or not service:
         return err("domain and service are required")
-    if domain not in REAL.SERVICE_DOMAIN_ALLOWLIST:
-        return err(f"domain '{domain}' is not in the allowlist",
-                   hint="Allowed domains: " + ", ".join(sorted(REAL.SERVICE_DOMAIN_ALLOWLIST)))
-    if service in REAL.SERVICE_NAME_DENYLIST:
-        return err(f"service '{service}' is denied for safety")
     target, data = a.get("target") or {}, a.get("service_data") or {}
     for key in ("entity_id", "area_id"):  # HA also takes them in service data
         if key in data:
@@ -178,10 +173,7 @@ HA = {
 def self_setup_status(w: dict, a: dict) -> dict:
     setup = w["self"]["setup"]
     nxt = setup["remaining"][0]["id"] if setup["remaining"] else None
-    hint = ("Recovery and Telegram pairing are dashboard-only. Do not exec to edit .env."
-            if nxt in ("recovery", "telegram") else
-            "Offer a homebrain.* tool for the first remaining job. Do not exec to edit .env."
-            if nxt else "Setup is complete. Do not exec to edit .env.")
+    hint = "Offer to do the first remaining job. homebrain.settings can." if nxt else "Setup is complete."
     return ok(complete=not nxt, has_gpu=True, remaining=setup["remaining"],
               skipped=setup.get("skipped", []), hint=hint, next=nxt)
 
@@ -214,7 +206,28 @@ def self_restart(w: dict, a: dict) -> dict:
     return ok(restarted=a.get("name"))
 
 
+def self_settings(w: dict, a: dict) -> dict:
+    """The real catalog. A write is recorded; pairing and the send switch also take effect."""
+    import agent_settings  # src/ is on the path since ha_watch was imported
+    name, values = a.get("name"), a.get("values") or {}
+    if not name:
+        return ok(settings=agent_settings.catalog())
+    if name not in agent_settings.SETTINGS:
+        return err(f"There is no '{name}'. Call homebrain.settings without a name for the list.")
+    if set(values) - set(agent_settings.SETTINGS[name][3]):
+        return err(f"{name} takes these values: {', '.join(agent_settings.SETTINGS[name][3]) or 'none'}.")
+    w["self"].setdefault("settings", []).append({"name": name, "values": values})
+    if name == "telegram_pair":
+        if values.get("code") != w["self"].get("pairing_code"):
+            return err(f'No pending pairing request found for code "{values.get("code")}".')
+        return ok(status="approved")
+    if name == "email_send_direct":
+        w["email"]["send_direct_enabled"] = str(values.get("enabled")).lower() == "true"
+    return ok(status="ok")
+
+
 SELF = {
+    "homebrain.settings": self_settings,
     "homebrain.service_status": lambda w, a: ok(**w["self"]["status"]),
     "homebrain.logs_tail": self_logs,
     "homebrain.service_restart": self_restart,
@@ -417,7 +430,7 @@ def mail_fetch(w: dict, a: dict) -> dict:
 def mail_out(box: str):
     def handler(w: dict, a: dict) -> dict:
         if box == "sent" and not w["email"]["send_direct_enabled"]:
-            return err("send_direct is disabled on this box. Use email.draft; the owner sends it.")
+            return err("email.send_direct is disabled", hint="homebrain.settings email_send_direct turns it on.")
         row = {"account": mail_account(w, a), "to": a.get("to", w["email"]["owner_email"]),
                "subject": a.get("subject"), "body": a.get("body", "")}
         w["email"][box].append(row)

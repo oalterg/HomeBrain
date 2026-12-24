@@ -320,13 +320,27 @@ for t in computer nodes mobile_ui file_write file_fetch dir_list dir_fetch \
          github_publish github_read github_search deep_research \
          sessions_create session_project suggest_task dismiss_task screen \
          skill_library terminal portal canvas talk_voice github_identity_status \
-         image_generate openclaw gateway plugins presence secrets; do
+         image_generate presence secrets; do
     if jq -e --arg t "$t" '.tools.deny | index($t)' "$cfg" >/dev/null; then
         ok "tools.deny has $t"
     else
         bad "tools.deny has $t" "deny=$(jq -c '.tools.deny' "$cfg")"
     fi
 done
+
+echo "== the agent may configure OpenClaw itself =="
+# A box patched before 2026-12-24 denies these; the update has to give them back.
+cfgown="$TMP_ROOT/own.json"
+write_fixture "$cfgown"
+jq '.tools.deny = ["openclaw", "gateway", "plugins", "canvas"]
+    | .skills.entries["clawhub"].enabled = false' "$cfgown" > "$cfgown.t" && mv "$cfgown.t" "$cfgown"
+patch_openclaw_config "$cfgown" "$GLIMMER" 131072 >/dev/null 2>&1
+if jq -e '(.tools.deny | (index("openclaw") // index("gateway") // index("plugins")) == null and index("canvas") != null)
+          and (.skills.entries | (has("clawhub") | not) and .["configure-channel"].enabled == false)' "$cfgown" >/dev/null; then
+    ok "openclaw, gateway, plugins and clawhub are allowed again, a second channel is not"
+else
+    bad "openclaw, gateway, plugins and clawhub are allowed again, a second channel is not" "$(jq -c '[.tools.deny, .skills.entries]' "$cfgown")"
+fi
 
 echo "== the scheduler tool is offered, with schemas llama.cpp can compile =="
 # The automations tool (alias cron) was denied because its schema failed every
@@ -628,15 +642,22 @@ con.execute("""CREATE TABLE channel_pairing_allow_entries (
     sort_order INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     PRIMARY KEY (channel_key, account_id, entry)) STRICT""")
 con.executemany("INSERT INTO channel_pairing_allow_entries VALUES (?, ?, ?, ?, 0)",
-                [("telegram", "default", "8842631355", 0), ("whatsapp", "default", "3333", 0)])
+                [("telegram", "default", "8842631355", 0), ("whatsapp", "default", "3333", 0),
+                 ("telegram", "default", "100000002", 1)])
 con.commit()
 PY
 patch_openclaw_config "$cfg8" "$GLIMMER" 131072 >/dev/null 2>&1
 got=$(jq -c '.tools.elevated' "$cfg8")
-if [[ "$got" == '{"enabled":true,"allowFrom":{"telegram":["8842631355"]}}' ]]; then
-    ok "the paired chat may use elevated exec, and a hand-set \"*\" is replaced"
+if [[ "$got" == '{"enabled":true,"allowFrom":{"telegram":["8842631355","100000002"]}}' ]]; then
+    ok "the paired chats may use elevated exec, and a hand-set \"*\" is replaced"
 else
-    bad "the paired chat may use elevated exec, and a hand-set \"*\" is replaced" "got $got"
+    bad "the paired chats may use elevated exec, and a hand-set \"*\" is replaced" "got $got"
+fi
+got=$(jq -c '[.bindings[] | [.match.peer.id, .session.dmScope]]' "$cfg8")
+if [[ "$got" == '[["100000002","per-channel-peer"]]' ]]; then
+    ok "the second person gets a chat of their own, the owner keeps the main one"
+else
+    bad "the second person gets a chat of their own, the owner keeps the main one" "got $got"
 fi
 got=$(jq -c '.tools.elevated' "$(run_patch 131072 "$GLIMMER")")
 if [[ "$got" == '{"enabled":true}' ]]; then
