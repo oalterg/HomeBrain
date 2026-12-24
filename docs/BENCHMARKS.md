@@ -3198,3 +3198,94 @@ WikiText one at a time, so every token is a single-token decode:
   single token was not checked against a third path.
 - The real token was outside the 2,000 scored candidates in 31 of 2,400
   lookups; it then counts as the last candidate.
+
+## 2026-12-24 — RX 9060 XT 16 GB: Glimmer 1.5 UD-Q4_K_XL is the AMD default
+
+Fresh Ubuntu 26.04.1 (kernel 7.0, Mesa 26.2.4), Ryzen 5 5600, 30 GiB RAM,
+`amdgpu.pg_mask=0`, the HomeBrain containers running and no other GPU user.
+Decode is 128 greedy tokens, prefill about 2K tokens, median of 3. "Free" is
+the lowest free VRAM of the run out of 16,304 MiB. All cells `-ngl 99 -fa on
+-b 2048 --threads 6`, one slot.
+
+**The pin moves from b12359 to b13689 for the Vulkan builds.** b12359 cannot
+load Glimmer 1.5 at all (`unknown pre-tokenizer type: 'inkling2'`). The stable
+v1.2.0 has neither its vision support nor a Vulkan release file. b13689 also
+has the disk prompt cache, which HomeBrain switches on when the binary has it.
+
+### Context, KV type and micro-batch (UD-Q4_K_XL, b13689)
+
+| ctx | KV | `-ub` | decode | prefill | free |
+|---:|---|---:|---:|---:|---:|
+| 81,920 | q8_0 | 512 / 1024 | 19.5 / 19.5 | 652 / 660 | 1,111 / 878 |
+| 102,400 | q8_0 | 512 / 1024 / 2048 | 19.5 / 19.0 / 19.5 | 653 / 659 / 664 | 953 / 757 / 198 |
+| 102,400 | q4_0 | 512 / 1024 / 2048 | 19.5 / 19.5 / 19.5 | 657 / 665 / 665 | 1,303 / 1,054 / 551 |
+| 102,400 | f16 | 512 / 1024 / 2048 | 19.7 / 19.7 / 18.6 | 643 / 653 / **327** | 335 / 90 / spilled |
+| **131,072** | **q8_0** | **512** / 1024 | **19.5** / 19.5 | **652** / 660 | **732** / 450 |
+| 196,608 | q8_0 | 512 / 1024 | 19.5 / 18.4 | 650 / **315** | 226 / spilled |
+
+- `-ub` does not change speed until the compute buffer no longer fits. Then
+  prefill halves. 512 is the cheapest setting.
+- Context costs little: 102,400 to 131,072 takes about 220 MiB.
+- `RADV_PERFTEST=rm_kq=1` no longer changes anything here (660 t/s with and
+  without). It stays, because older builds needed it.
+
+### Near-full context
+
+One prompt with three codes hidden at 8%, 50% and 92%, then decode again.
+
+| ctx, `-ub` | prompt | prefill | decode at depth | codes | decode after | free |
+|---|---:|---:|---:|---:|---:|---:|
+| 102,400, 512 | 96,825 | 506 | 18.3 | 3/3 | 19.45 | 866 |
+| **131,072, 512** (3 runs) | 124,974 | 471 | 18.0 | 3/3 | 19.45 | **611-612** |
+| 131,072, 1024 | 124,974 | 474 | 18.0 | 3/3 | 19.45 | 329 |
+
+Shipped: 131,072 with `-ub 512`. It has the window Glimmer 1.0 had on this
+card and 2.4 times the free VRAM below which this card has collapsed before
+(~250 MiB). 102,400 would free 254 MiB more and is no faster.
+
+### Pictures
+
+The projector (Q4_K_M) takes 1,877 MiB on the card, which is not there next to
+Q4. With `--no-mmproj-offload` it runs on the CPU and the lowest free VRAM of
+the 125K run stays at 612 MiB.
+
+| picture | cap | tokens in | whole reply | result |
+|---|---:|---:|---:|---|
+| 640 x 480, large text | none | 557 | 28 s | all correct |
+| 1280 x 960, large text | none | 1,004 | 62 s | all correct |
+| 1280 x 960, large text | 512 | 526 | 31 s | all correct |
+| 1242 x 1632 invoice, 18 lines, tilted and blurred | none | 1,163 | 68 s | 9 of 9 fields |
+| same | 768 | 959 | 55 s | 9 of 9 fields |
+| **same** | **512** | 666 | **39 s** | 9 of 9 fields |
+
+Shipped: `--image-max-tokens 512`. One invoice is a small sample. If small
+print is misread, raise the cap first. 12 threads instead of 6 save 3 of the
+62 seconds.
+
+### Rejected
+
+| config | decode | prefill | free | |
+|---|---:|---:|---:|---|
+| UD-Q3_K_XL, ctx 102,400, `-ub 1024` | 21.3 | 656 | 2,197 | 9% faster for a lower quant |
+| + projector on the card | 21.4 | 657 | 322 | a picture takes 9-11 s, but 2 of 3 prefill runs were at full speed and one at 310 t/s |
+| + DFlash drafter, `-ub 512`, temperature 1.0 | 25.4 | 629 | **46** | 29% of drafts accepted; 34.1 t/s greedy at 51% |
+
+The drafter is worth another look on a card with more memory. Next to Q4 it
+does not fit.
+
+### Glimmer 1.0 on the new pin
+
+Its shipped settings (ctx 131,072, q8_0, `-ub 1024`) on both builds, with a
+106,235-token prompt:
+
+| build | decode | prefill | deep prefill | codes | free |
+|---|---:|---:|---:|---:|---:|
+| b12359 | 19.1 | 655 | 522 | 3/3 | 79 |
+| b13689 | 19.3 | 658 | 500 | 3/3 | 163 |
+
+- The old build reads prompts at 655 t/s too, against 480 in August. That gain
+  comes with the newer Mesa and kernel, not with the model or the pin.
+- A box that stays on Glimmer 1.0 keeps its speed and gets 84 MiB back, but
+  still has little free VRAM. The deep prefill was 4% lower in the one run.
+- Not measured on b13689: the other models a Vulkan box offers, ARM Vulkan and
+  CUDA. Every flag their catalog entries use still exists.

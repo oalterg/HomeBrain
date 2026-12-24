@@ -308,10 +308,11 @@ if command -v jq >/dev/null 2>&1 && [[ -f "$INSTALL_DIR/config/versions.json" ]]
         if [[ -f "$INSTALL_DIR/.installed_versions.json" ]]; then
             llama_have=$(jq -r '.llama_cpp.tag // empty' "$INSTALL_DIR/.installed_versions.json" 2>/dev/null || echo "")
         fi
-        # Three reasons to reinstall: the pin moved; a source build is not at
-        # its commit (an unknown record counts, as before); a release install
-        # is known to lag its pin.
-        if { [[ -n "$new_llama_tag" && "$old_llama_tag" != "$new_llama_tag" ]] \
+        # Three reasons to reinstall: the shared pin moved (not for a source
+        # build with its own commit: update_llama rebuilds unconditionally, ~10
+        # minutes on the Arc); a source build is not at its commit (an unknown
+        # record counts, as before); a release install is known to lag its pin.
+        if { [[ -z "$llama_src" && -n "$new_llama_tag" && "$old_llama_tag" != "$new_llama_tag" ]] \
             || [[ -n "$llama_src" && "$llama_src" != "$llama_have" ]] \
             || { [[ -z "$llama_src" ]] && pin_lags "$llama_want" "$llama_have"; }; }; then
             log_info "llama.cpp: ${llama_have:-${old_llama_tag:-unset}} → ${llama_want}. Updating binary..."

@@ -321,6 +321,17 @@ else
         bad "defaults: want Glimmer 1.5 Q5 for the catalog and Arc, got ${cat_default} / ${arc_default}"
     fi
 
+    # The 16 GB AMD card: the projector stays off the card (it takes 1,877 MiB
+    # where 611 are free), and Arc's f16 KV and 196K window must not leak in.
+    amd_default="$(jq -r '.platform_defaults["x86_64-vulkan-amdgpu"]' "$MODELS")"
+    amd_ctx="$(resolve Muse-Glimmer-1.5-30B-UD-Q4_K_XL x86_64-vulkan context_window amdgpu)"
+    amd_flags="$(resolve Muse-Glimmer-1.5-30B-UD-Q4_K_XL x86_64-vulkan extra_flags amdgpu)"
+    if [[ "$amd_default" == "Muse-Glimmer-1.5-30B-UD-Q4_K_XL" && "$amd_ctx" == "131072" && "$amd_flags" == *"--no-mmproj-offload"* && "$amd_flags" == *"--cache-type-k q8_0 --cache-type-v q8_0"* && "$amd_flags" == *"-ub 512 "* ]]; then
+        ok "Glimmer 1.5 Q4 is the AMD default: ctx 131072, q8_0, pictures on the CPU"
+    else
+        bad "AMD default: got ${amd_default} ctx ${amd_ctx} flags ${amd_flags}"
+    fi
+
     # Glimmer 1.5's template writes today's date at token 39 unless current_date
     # is given. That voids every saved prompt each day, so profiles pass an empty
     # one; OpenClaw states the date in each turn anyway.
@@ -441,6 +452,8 @@ status_log="$TMP/status-log"
 mkdir -p "$status_opt" "$status_log"
 printf '\n' > "$status_opt/.env"
 status_bin="$(stub_path x86_64)"
+printf '#!/bin/sh\nexit "${SETUP_UNIT_RC:-0}"\n' > "$status_bin/systemctl"
+chmod +x "$status_bin/systemctl"
 status_json() {
     # Absolute bash: the PATH assignment applies to this command, so a bare
     # `bash` would be looked up in the stub dir and miss.
@@ -459,6 +472,14 @@ if [[ "$(printf '%s' "$running_json" | status_field llama_server)" == "installin
 else
     bad "running state file: want installing/installing, got ${running_json:-<empty>}
           $(cat "$status_log/err" 2>/dev/null)"
+fi
+
+cut_json="$(export SETUP_UNIT_RC=3; status_json || true)"
+if [[ "$(printf '%s' "$cut_json" | status_field llama_server)" == "failed" \
+   && "$(printf '%s' "$cut_json" | status_field openclaw)" == "failed" ]]; then
+    ok "a setup cut off by a reboot reports failed, so the button comes back"
+else
+    bad "setup cut off by a reboot: want failed/failed, got ${cut_json:-<empty>}"
 fi
 
 printf 'failed\n' > "$status_opt/.ai_setup_state"
