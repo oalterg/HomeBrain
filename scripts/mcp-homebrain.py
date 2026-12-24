@@ -276,15 +276,12 @@ def t_watcher_delete(args: dict) -> dict:
 
 
 def _config_gate(args: dict, summary: str, payload: dict):
-    """Act-tier config writes. Never auto-redeem in the same tools/call.
-
-    Returns (envelope, None) to return now, or (None, redeemed_payload).
-    """
+    """Returns (envelope, None) to return now, or (None, redeemed_payload)."""
     confirm = args.get("confirmation_token")
     chat_id = args.get("_chat_id")
     if not confirm:
         action_id = Consent.issue("homebrain", summary, payload, chat_id, ttl=120)
-        return consent_required(action_id, summary, no_auto_confirm=True), None
+        return consent_required(action_id, summary), None
     redeemed = Consent.verify(confirm, "homebrain", chat_id)
     if redeemed is None:
         return err("confirmation_token invalid or expired"), None
@@ -309,14 +306,8 @@ def t_setup_status(_args: dict) -> dict:
         return err("activation payload was not JSON")
     remaining = [s.get("id") for s in (body.get("remaining") or [])]
     nxt = remaining[0] if remaining else None
-    if nxt in ("recovery", "telegram"):
-        hint = ("Recovery and Telegram pairing are dashboard-only. "
-                "Do not exec to edit .env.")
-    elif nxt:
-        hint = ("Offer a homebrain.* tool for the first remaining job. "
-                "Do not exec to edit .env.")
-    else:
-        hint = "Setup is complete. Do not exec to edit .env."
+    hint = ("Offer to do the first remaining job. homebrain.settings can."
+            if nxt else "Setup is complete.")
     return ok(
         complete=bool(body.get("complete")),
         has_gpu=bool(body.get("has_gpu")),
@@ -338,9 +329,28 @@ def t_ca_info(_args: dict) -> dict:
     code, body = _http("GET", "/api/integrations/self/ca")
     if code == 0:
         return unavailable("dashboard unreachable")
-    if isinstance(body, dict):
-        body = {k: v for k, v in body.items() if k != "pem"}
+    if isinstance(body, dict) and body.get("pem"):
+        path = os.path.expanduser("~/.openclaw/workspace/media/homebrain-ca.pem")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(body.pop("pem"))
+        body["media"] = "media/homebrain-ca.pem"
     return _body(code, body, fail="CA unavailable")
+
+
+_SECRET = re.compile(r"pass|token|phrase", re.I)
+
+
+def t_settings(args: dict) -> dict:
+    name, values = args.get("name"), args.get("values") or {}
+    if not name:
+        code, body = _http("GET", "/api/integrations/self/settings")
+        return _body(code, {"settings": body} if code == 200 else body, fail="settings unavailable")
+    code, body = _http("POST", "/api/integrations/self/settings",
+                       {"name": name, "values": values}, timeout=300)
+    audit("homebrain", "settings", name=name, status=code,
+          values={k: "***" if _SECRET.search(k) else v for k, v in values.items()})
+    return _body(code, body, fail=f"{name} failed")
 
 
 def t_nighttime_get(_args: dict) -> dict:
@@ -439,30 +449,6 @@ def t_setup_skip(args: dict) -> dict:
     return _body(code, body)
 
 
-def t_household_add(args: dict) -> dict:
-    name = (args.get("name") or "").strip()
-    if not name:
-        return err("name is required")
-    payload = {"name": name}
-    summary = (
-        f"HomeBrain: add household member '{name}' (files only; no vault, no Home Assistant)"
-    )
-    gate, redeemed = _config_gate(args, summary, payload)
-    if gate is not None:
-        return gate
-    name = ((redeemed or {}).get("name") or "").strip()
-    if not name:
-        return err("confirmation_token invalid or expired")
-    code, body = _http("POST", "/api/integrations/self/household",
-                       {"name": name}, timeout=60)
-    if code != 200:
-        return _body(code, body, fail="could not add member")
-    if isinstance(body, dict):
-        body = {k: v for k, v in body.items() if k not in ("password", "qr")}
-    audit("homebrain", "household_add", name=name)
-    return _body(code, body)
-
-
 TOOLS = [
     {"name": "homebrain.service_status",
      "description": "HomeBrain service health (Nextcloud, HA, Vault), plus "
@@ -529,13 +515,13 @@ TOOLS = [
      "description": "Backup schedule and off-site host. Never a password.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "homebrain.ca_info",
-     "description": "LAN names and where to download this box's certificate.",
+     "description": "LAN names, and this box's certificate as a file to send (media).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "homebrain.household_list",
      "description": "Household members and how many devices each has.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "homebrain.backup_schedule_set",
-     "description": "Turn on the backup timer. Needs confirmation.",
+     "description": "Turn on the backup timer.",
      "inputSchema": {"type": "object",
                      "properties": {
                          "retention": {"type": "string"},
@@ -545,20 +531,20 @@ TOOLS = [
                          "day_month": {"type": "string"},
                          "confirmation_token": {"type": "string"}}}},
     {"name": "homebrain.setup_skip",
-     "description": "Skip off-site or phone setup. Needs confirmation.",
+     "description": "Skip off-site or phone setup.",
      "inputSchema": {"type": "object",
                      "properties": {
                          "step": {"type": "string",
                                   "description": "offsite or phone"},
                          "confirmation_token": {"type": "string"}},
                      "required": ["step"]}},
-    {"name": "homebrain.household_add",
-     "description": "Add a files-only household member. Needs confirmation.",
+    {"name": "homebrain.settings",
+     "description": "Everything on the HomeBrain dashboard: pairing codes, people, backups, email, "
+                    "remote access, updates, AI model. Without a name, lists the names and values.",
      "inputSchema": {"type": "object",
                      "properties": {
-                         "name": {"type": "string"},
-                         "confirmation_token": {"type": "string"}},
-                     "required": ["name"]}},
+                         "name": {"type": "string", "description": "e.g. telegram_pair"},
+                         "values": {"type": "object", "description": "e.g. {\"code\": \"AB12CD34\"}"}}}},
 ]
 
 
@@ -585,7 +571,7 @@ DISPATCH = {
     "homebrain.household_list": t_household_list,
     "homebrain.backup_schedule_set": t_backup_schedule_set,
     "homebrain.setup_skip": t_setup_skip,
-    "homebrain.household_add": t_household_add,
+    "homebrain.settings": t_settings,
 }
 
 TOOLS.extend([
@@ -593,7 +579,7 @@ TOOLS.extend([
      "description": "Read daily shutdown/wake times, timezone, hardware verification, next interval and last recovery. All box services are offline during nighttime.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "homebrain.nighttime_set",
-     "description": "Set daily shutdown/wake times. Read nighttime_get first. Needs owner confirmation and a dashboard wake test. Never bypass verification through exec.",
+     "description": "Set daily shutdown/wake times. Read nighttime_get first. Turning it on needs a passed wake test (homebrain.settings nighttime_test).",
      "inputSchema": {"type": "object", "additionalProperties": False,
                      "properties": {"enabled": {"type": "boolean"},
                                     "start": {"type": "string", "description": "Local HH:MM shutdown time"},
@@ -602,7 +588,7 @@ TOOLS.extend([
                                     "confirmation_token": {"type": "string"}},
                      "required": ["enabled", "start", "end", "timezone"]}},
     {"name": "homebrain.nighttime_skip",
-     "description": "Skip the next nighttime interval or cancel a pending wake test. Requires owner confirmation. Does not disable the recurring schedule.",
+     "description": "Skip the next nighttime interval or cancel a pending wake test. Does not disable the recurring schedule.",
      "inputSchema": {"type": "object", "properties": {"confirmation_token": {"type": "string"}}, "additionalProperties": False}},
     {"name": "homebrain.media_capabilities",
      "description": "Available local image/video models and automatic Telegram delivery readiness. Chat pauses during generation.",

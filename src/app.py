@@ -47,7 +47,9 @@ app = Flask(__name__)
 
 @app.before_request
 def protect_power_transition():
-    if request.method in ("GET", "HEAD", "OPTIONS") or "/nighttime" in request.path:
+    # self/settings calls another route, which takes the guard itself.
+    if (request.method in ("GET", "HEAD", "OPTIONS") or "/nighttime" in request.path
+            or request.path == "/api/integrations/self/settings"):
         return
     guard = nighttime.operation()
     try:
@@ -6188,15 +6190,10 @@ def _taken_in_home_assistant(user, env):
 
 
 @account_mutation
-def create_household_member(name, user, services, pair=True):
+def create_household_member(name, user, services):
     """Create a person. Files always; vault and home only if in services.
 
-    Returns (payload_dict, http_status). The dashboard and the self-MCP
-    share this so the agent cannot mint a different shape of account.
-
-    pair=False skips the one-time QR and password. The agent path uses
-    that so a household password never reaches Telegram; the owner
-    issues the sheet from Household → New password.
+    Returns (payload_dict, http_status).
     """
     if not MEMBER_ID.match(user) or user in RESERVED_MEMBERS:
         return {"error": "Use 2-32 letters or digits — no spaces"}, 400
@@ -6249,7 +6246,7 @@ def create_household_member(name, user, services, pair=True):
             return {"error": (proc.stderr.strip() or proc.stdout.strip()
                               or "Could not add the user")[:200]}, 400
         ensure_photo_settings()
-        payload = pairing_payload(user, password, env) if pair else {"user": user}
+        payload = pairing_payload(user, password, env)
         results["files"] = "ok"
     except NextcloudError as e:
         if sealed_here:
@@ -6274,13 +6271,7 @@ def create_household_member(name, user, services, pair=True):
     payload["services"] = results
     payload["vault_email"] = vault_account.vault_email(user)
     payload.update(member_app_urls(env))
-    if pair:
-        payload["password"] = password
-    else:
-        payload["hint"] = (
-            "Password is on the dashboard Household tab — New password. "
-            "It is not sent in chat."
-        )
+    payload["password"] = password
     return payload, 200
 
 

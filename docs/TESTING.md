@@ -266,8 +266,7 @@ default Vault bootstrap.
 - [ ] Generate LLAT in HA → Profile → Security; paste into the dashboard;
       Connect → row flips to `wired`.
 - [ ] `connTest('homeassistant')` lists 5 tools.
-- [ ] `ha.call_service` with `homeassistant.restart` returns the allowlist
-      denial without any HTTP call to HA.
+- [ ] `ha.call_service` with `homeassistant.restart` restarts HA.
 - [ ] Device setup: `sudo -u homebrain python3 scripts/e2e/ha_device_setup.py
       <entity of a device> --write --zigbee` prints `PASS` (without flags it
       changes nothing).
@@ -308,7 +307,8 @@ default Vault bootstrap.
       `wired`.
 - [ ] `email.list_unread` returns inbox metadata, no bodies.
 - [ ] `email.draft` creates a Gmail draft; `email.send_direct` is denied
-      (`disabled`) until the Settings toggle flips it on.
+      (`disabled`) until the toggle, or `homebrain.settings
+      email_send_direct`, flips it on.
 - [ ] Proton account: `docker compose --profile proton-bridge up -d`
       starts Bridge; `imap_host=127.0.0.1`, `imap_port=12143` works.
 - [ ] Flagged account chip shows **Agent mailbox**. `email.list_accounts`
@@ -325,6 +325,10 @@ prompts are a HomeBrain daemon (`email_channel.json`), not
 - [ ] Paste a bot token → row flips to configured; daemon restarts.
 - [ ] Send `/pair` from the bot, approve the code in the dashboard
       (`openclaw pairing approve telegram <code> --notify`) → DM works.
+- [ ] A second person writes to the bot; the owner pastes their pairing
+      message to the agent → it approves with `homebrain.settings
+      telegram_pair`, and the new person's messages land in a session of
+      their own. Automated: `python3 scripts/e2e/agent_settings.py`.
 - [ ] On an upgraded box that previously had WhatsApp: `openclaw plugins list`
       shows neither `homebrain-whatsapp-login` nor `@openclaw/whatsapp`, and
       `~/.openclaw/openclaw.json` has no `.channels.whatsapp` /

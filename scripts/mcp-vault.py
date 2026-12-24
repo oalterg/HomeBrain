@@ -90,14 +90,14 @@ def _session_or_unavail() -> tuple[str | None, dict | None]:
     session = _read_session()
     if not session:
         return None, unavailable(
-            "vault is locked — unlock it from the HomeBrain dashboard")
+            "vault is locked — homebrain.settings vault_unlock opens it")
     rc, out, _ = _bw("status", session=session)
     if rc != 0:
         return None, unavailable("vault status check failed")
     try:
         if json.loads(out).get("status") != "unlocked":
             return None, unavailable(
-                "vault is locked — unlock it from the HomeBrain dashboard")
+                "vault is locked — homebrain.settings vault_unlock opens it")
     except json.JSONDecodeError:
         return None, unavailable("could not parse vault status")
     return session, None

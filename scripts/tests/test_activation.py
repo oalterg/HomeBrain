@@ -379,32 +379,7 @@ def test_self_activation_needs_bearer(monkeypatch):
     assert r.get_json()["complete"] is True
 
 
-def test_self_household_add_is_files_only(monkeypatch):
-    seen = []
-
-    def fake(name, user, services, pair=True):
-        seen.append({"services": list(services), "pair": pair})
-        return {
-            "user": user, "name": name, "services": {"files": "ok"},
-            "password": "secret", "qr": "data:image/svg+xml;base64,QQ",
-        }, 200
-
-    monkeypatch.setattr(hb, "create_household_member", fake)
-    monkeypatch.setattr(integrations, "_self_token", lambda: "tok")
-    hb.app.config["TESTING"] = True
-    hb.limiter.enabled = False
-    c = hb.app.test_client()
-    r = c.post(
-        "/api/integrations/self/household",
-        json={"name": "Alex", "services": ["files", "home"]},
-        headers={"Authorization": "Bearer tok"},
-    )
-    assert r.status_code == 200, r.get_data(as_text=True)
-    assert seen == [{"services": ["files"], "pair": False}]
-    body = r.get_json()
-    assert body["services"] == {"files": "ok"}
-    assert "password" not in body
-    assert "qr" not in body
+def test_the_activation_card_is_on_the_status_tab():
     html = open(DASHBOARD_HTML, encoding="utf-8").read()
     assert html.count('id="activation-card"') == 1
     status = html.index('<div id="status" class="tab-content')
@@ -437,17 +412,8 @@ def test_nuclear_reset_clears_activation_skips():
     assert "activation.json" in text
 
 
-def test_workspace_setup_block_keeps_secrets_off_telegram():
-    path = os.path.join(HERE, os.pardir, os.pardir,
-                       "config", "openclaw-workspace", "AGENTS.md")
-    text = open(path, encoding="utf-8").read()
-    assert "homebrain.setup_status" in text
-    assert "dashboard-only" in text
-    assert "household" in text.lower()
-    assert "certificate" in text.lower()
 
-
-def test_self_ca_does_not_return_pem(monkeypatch):
+def test_self_ca_returns_the_certificate(monkeypatch):
     monkeypatch.setattr(integrations, "_self_token", lambda: "tok")
     monkeypatch.setattr(hb, "caddy_ca_pem", lambda: (
         b"-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----\n",
@@ -460,8 +426,5 @@ def test_self_ca_does_not_return_pem(monkeypatch):
               headers={"Authorization": "Bearer tok"})
     assert r.status_code == 200, r.get_data(as_text=True)
     body = r.get_json()
-    assert "pem" not in body
-    blob = json.dumps(body)
-    assert "BEGIN CERTIFICATE" not in blob
-    assert body["download"] == "/api/vault/local-ca"
+    assert body["pem"].startswith("-----BEGIN CERTIFICATE-----")
     assert "homebrain.local" in body["names"]

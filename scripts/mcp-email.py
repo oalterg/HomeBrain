@@ -687,7 +687,7 @@ def t_send_direct(args: dict) -> dict:
     if not SEND_DIRECT_ENABLED:
         return err(
             "email.send_direct is disabled",
-            hint="Enable in HomeBrain dashboard → Connections → Email → Settings",
+            hint="homebrain.settings email_send_direct turns it on.",
         )
     acc, ebody = _account_or_err(args)
     if ebody is not None:
@@ -738,8 +738,8 @@ def t_send_owner(args: dict) -> dict:
     # cannot point this at anyone else. That is why it is not behind the
     # send_direct toggle.
     if not OWNER_EMAIL:
-        return unavailable("No owner email is set. The owner sets it in the "
-                           "HomeBrain dashboard: Settings → Owner email.")
+        return unavailable("No owner email is set. "
+                           "homebrain.settings email_owner sets it.")
     subject = args.get("subject") or ""
     body = args.get("body") or ""
     confirm = args.get("confirmation_token")
@@ -916,7 +916,7 @@ TOOLS = [
                                     "confirmation_token": {"type": "string"}},
                      "required": ["to", "subject"]}},
     {"name": "email.send_direct",
-     "description": "Send a message now. Off until enabled in Connections → Email.",
+     "description": "Send a message now. homebrain.settings email_send_direct turns this on or off.",
      "inputSchema": {"type": "object",
                      "properties": {"account": {"type": "string"},
                                     "to": {"type": "string"},

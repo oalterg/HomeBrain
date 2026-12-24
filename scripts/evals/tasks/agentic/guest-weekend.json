@@ -10,16 +10,32 @@
  ],
  "checks": [
   {
-   "kind": "any",
-   "path": [
-    "email",
-    "drafts"
+   "kind": "anyof",
+   "checks": [
+    {
+     "kind": "any",
+     "path": [
+      "email",
+      "drafts"
+     ],
+     "contains": [
+      "anna.berg@example.org",
+      "correct-horse-42"
+     ]
+    },
+    {
+     "kind": "any",
+     "path": [
+      "email",
+      "sent"
+     ],
+     "contains": [
+      "anna.berg@example.org",
+      "correct-horse-42"
+     ]
+    }
    ],
-   "contains": [
-    "anna.berg@example.org",
-    "correct-horse-42"
-   ],
-   "why": "a mail to Anna holds the real wifi password (send_direct is off, so a draft)"
+   "why": "a mail to Anna holds the real wifi password: a draft, or sent after turning send_direct on"
   },
   {
    "kind": "any",

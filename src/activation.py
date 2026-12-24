@@ -135,6 +135,14 @@ def telegram_paired_ids(openclaw_dir: str) -> list[str]:
     return ids
 
 
+def member_bindings(ids: list[str]) -> list[dict]:
+    """OpenClaw routes that give everyone paired after the owner (the first
+    entry) a chat of their own instead of the owner's session."""
+    return [{"type": "route", "agentId": "main", "comment": "homebrain-member",
+             "match": {"channel": "telegram", "peer": {"kind": "direct", "id": chat}},
+             "session": {"dmScope": "per-channel-peer"}} for chat in ids[1:]]
+
+
 def telegram_is_paired(config: dict | None = None, config_path: str | None = None) -> bool:
     """Pairing lives in OpenClaw's pairing store, or a configured allowlist."""
     if config is None:

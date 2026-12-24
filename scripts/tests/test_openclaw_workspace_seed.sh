@@ -142,44 +142,25 @@ else
         "AGENTS.md changed on the second pass"
 fi
 
-echo "== AGENTS.md identity block on upgrade =="
-printf '# Agent\n\n## HomeBrain memory\n\n- Durable facts.\n' > "$ws/AGENTS.md"
+echo "== AGENTS.md on upgrade =="
+# HomeBrain's own sections are replaced: before 2026-12-24 they told the agent
+# that pairing is dashboard-only and OpenClaw's config off limits.
+printf '# Agent\n\nBe brief.\n\n## HomeBrain memory\n\n- Durable facts.\n\n## HomeBrain ownership\n\n- Do not change them.\n\n## Pets\n\n- The cat is Mia.\n' > "$ws/AGENTS.md"
 seed_openclaw_workspace 1
-if grep -q '## HomeBrain identity' "$ws/AGENTS.md" \
-        && grep -q 'Durable facts' "$ws/AGENTS.md" \
-        && grep -q '## HomeBrain memory' "$ws/AGENTS.md"; then
-    ok "appends the identity block without dropping the memory block"
+if grep -q 'Be brief' "$ws/AGENTS.md" && grep -q 'The cat is Mia' "$ws/AGENTS.md" \
+        && ! grep -qE 'HomeBrain ownership|Do not change them' "$ws/AGENTS.md" \
+        && [[ "$(grep -c '^## HomeBrain memory' "$ws/AGENTS.md")" == 1 ]] \
+        && grep -q '^## HomeBrain$' "$ws/AGENTS.md"; then
+    ok "replaces HomeBrain's sections and keeps everybody else's"
 else
-    bad "appends the identity block without dropping the memory block" \
-        "$(cat "$ws/AGENTS.md")"
+    bad "replaces HomeBrain's sections and keeps everybody else's" "$(cat "$ws/AGENTS.md")"
 fi
-cp "$ws/AGENTS.md" "$TMP_ROOT/agents.identity"
+cp "$ws/AGENTS.md" "$TMP_ROOT/agents.upgraded"
 seed_openclaw_workspace 1
-if cmp -s "$TMP_ROOT/agents.identity" "$ws/AGENTS.md"; then
-    ok "a second seed does not duplicate the identity block"
+if cmp -s "$TMP_ROOT/agents.upgraded" "$ws/AGENTS.md"; then
+    ok "a second seed changes nothing"
 else
-    bad "a second seed does not duplicate the identity block" \
-        "AGENTS.md changed on the second pass"
-fi
-
-echo "== AGENTS.md setup block on upgrade =="
-printf '# Agent\n\n## HomeBrain memory\n\n- Durable facts.\n\n## HomeBrain identity\n\n- You are the clerk.\n' > "$ws/AGENTS.md"
-seed_openclaw_workspace 1
-if grep -q '## HomeBrain setup' "$ws/AGENTS.md" \
-        && grep -q 'You are the clerk' "$ws/AGENTS.md" \
-        && grep -q 'Durable facts' "$ws/AGENTS.md"; then
-    ok "appends the setup block without dropping identity"
-else
-    bad "appends the setup block without dropping identity" \
-        "$(cat "$ws/AGENTS.md")"
-fi
-cp "$ws/AGENTS.md" "$TMP_ROOT/agents.setup"
-seed_openclaw_workspace 1
-if cmp -s "$TMP_ROOT/agents.setup" "$ws/AGENTS.md"; then
-    ok "a second seed does not duplicate the setup block"
-else
-    bad "a second seed does not duplicate the setup block" \
-        "AGENTS.md changed on the second pass"
+    bad "a second seed changes nothing" "AGENTS.md changed on the second pass"
 fi
 
 echo "== missing templates are a skip, not an abort =="

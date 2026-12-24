@@ -235,22 +235,15 @@ def main():
             print("PASS: cancel, RTC arm, simulated cold boot, recovery and explicit test confirmation")
 
             config = {"enabled": True, "start": "23:00", "end": "07:00", "timezone": "Europe/Berlin"}
-            gate = mcp("nighttime_set", config)
-            assert gate["requires_confirmation"] and gate["no_auto_confirm"]
-            assert not api()["config"]["enabled"]
-            assert mcp("nighttime_skip", {"confirmation_token": gate["action_id"]})["ok"] is False
-            gate = mcp("nighttime_set", config)
-            assert mcp("nighttime_set", config | {"confirmation_token": gate["action_id"]})["ok"]
-            assert not mcp("nighttime_set", config | {"confirmation_token": gate["action_id"]})["ok"]
+            assert mcp("nighttime_set", config)["ok"]
             assert api()["config"]["enabled"]
-            gate = mcp("nighttime_skip")
-            assert mcp("nighttime_skip", {"confirmation_token": gate["action_id"]})["ok"]
+            assert mcp("nighttime_skip")["ok"]
             assert api()["skip_start"]
             advance(now=api()["next"]["start"] + 1)
             tick()
             assert api()["last_result"]["result"] == "skipped"
             assert api()["skip_start"] is None
-            print("PASS: MCP explicit consent with auto-consent disabled, action binding, replay rejection, skip")
+            print("PASS: MCP set and skip")
 
             old = api()["config"]
             advance(timer_fail=True)
@@ -337,8 +330,7 @@ def main():
             assert state["last_result"]["result"] == "missed", state["last_result"]
             assert "due to start at 07:00 but started at 09:14" in state["last_result"]["message"]
             assert state["verified"] and not state["config"]["enabled"] and health() == "warn"
-            gate = mcp("nighttime_set", config)
-            assert mcp("nighttime_set", config | {"confirmation_token": gate["action_id"]})["ok"]
+            assert mcp("nighttime_set", config)["ok"]
             assert api()["config"]["enabled"] and health() == "ok"
             assert night(0)["last_result"]["result"] == "recovered"
             assert night(-1800)["last_result"]["result"] == "missed"

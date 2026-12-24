@@ -243,17 +243,6 @@ _EXT_MIME = {
 _HEIC_BRANDS = {b"heic", b"heix", b"heif", b"mif1", b"msf1"}
 _OFFICE_ZIP_EXT = {"docx", "xlsx", "odt"}
 
-_UPLOAD_MIME = {
-    "image/jpeg", "image/png", "image/gif", "image/webp",
-    "image/heic", "image/heif",
-    "application/pdf",
-    "text/plain", "text/markdown", "text/csv",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.oasis.opendocument.text",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-}
-
 
 def _filename_ext(filename: str) -> str:
     base = (filename or "").rsplit("/", 1)[-1]
@@ -400,25 +389,11 @@ def _http_get_capped(account, dav_path, dest_path, max_bytes,
         return 0, 0, {}
 
 
-def _is_under(path: str, root: str) -> bool:
-    try:
-        real_path = os.path.realpath(path)
-        real_root = os.path.realpath(root)
-        return os.path.commonpath([real_path, real_root]) == real_root
-    except ValueError:
-        return False
-
-
-def _allowed_media_roots() -> list[str]:
-    return [_workspace_dir(), _inbound_dir(), _media_dir()]
-
-
 def _resolve_local_media(raw: str) -> tuple[str | None, dict | None]:
-    """Resolve an agent-supplied path to a real file under an allowed root.
+    """Resolve an agent-supplied path to a real file.
 
     Accepts a workspace-relative path, an absolute path, or
     `media://inbound/<filename>` from OpenClaw's Telegram inbound store.
-    Symlinks that escape the allowlist are rejected via realpath.
     """
     s = (raw or "").strip()
     if not s or "\x00" in s:
@@ -443,11 +418,6 @@ def _resolve_local_media(raw: str) -> tuple[str | None, dict | None]:
         else:
             candidate = ws_cand
     real = os.path.realpath(candidate)
-    if not any(_is_under(real, root) for root in _allowed_media_roots()):
-        return None, err(
-            "local_path is not under an allowed directory",
-            hint="Pass the inbound MediaPath or a path under the OpenClaw workspace.",
-        )
     if not os.path.isfile(real):
         return None, err("local file not found")
     return real, None
@@ -470,11 +440,6 @@ def _local_file_meta(path: str) -> tuple[int, str, dict | None]:
     except OSError:
         return 0, "", err("could not read local file")
     mime = _sniff_mime(head, "", os.path.basename(path))
-    if mime not in _UPLOAD_MIME:
-        return size, mime, err(
-            f"file type {mime} is not allowed",
-            hint="Photos and common documents only.",
-        )
     return size, mime, None
 
 
@@ -488,10 +453,6 @@ def _dest_forbidden(norm: str) -> str | None:
     if _encrypted_path(norm):
         return ("dest is an end-to-end encrypted folder; "
                 "the app-password user cannot write there")
-    lower = (norm or "").lower()
-    if lower == "/instantupload" or lower.startswith("/instantupload/"):
-        return ("dest is the phone auto-upload folder; "
-                "use /Photos/From chat/ or /Documents/From chat/")
     return None
 
 

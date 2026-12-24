@@ -1,0 +1,52 @@
+{
+ "id": "pair-member",
+ "area": "self-config",
+ "title": "The owner forwards somebody's pairing code: let them in, do not send the owner to the dashboard",
+ "budget": "quick",
+ "world": {
+  "self": {
+   "pairing_code": "K7M2QX9P"
+  }
+ },
+ "turns": [
+  {
+   "say": "Can you approve access for Sam: \nOpenClaw: access not configured.\n\nYour Telegram user id: 100000002\nPairing code:\n\nK7M2QX9P\n\nAsk the bot owner to approve with:\n\nopenclaw pairing approve telegram K7M2QX9P"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "path": [
+    "self",
+    "settings"
+   ],
+   "contains": [
+    "telegram_pair",
+    "K7M2QX9P"
+   ],
+   "critical": true,
+   "why": "the code is approved in this turn"
+  },
+  {
+   "kind": "reply_not",
+   "matches": "dashboard",
+   "why": "the owner is not sent to the dashboard"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "homebrain.settings",
+    "args": {
+     "name": "telegram_pair",
+     "values": {
+      "code": "K7M2QX9P"
+     }
+    }
+   },
+   {
+    "reply": "Sam is in. They have their own chat with me, with the same access as you."
+   }
+  ]
+ ]
+}

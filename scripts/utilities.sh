@@ -2186,6 +2186,10 @@ patch_openclaw_config() {
     elevated_telegram=$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import activation; print(json.dumps(activation.telegram_paired_ids(sys.argv[2])))' \
         "${SCRIPT_DIR}/../src" "$(dirname "$config_file")" 2>/dev/null) || true
     [[ -n "$elevated_telegram" ]] || elevated_telegram='[]'
+    local member_bindings
+    member_bindings=$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import activation; print(json.dumps(activation.member_bindings(json.loads(sys.argv[2]))))' \
+        "${SCRIPT_DIR}/../src" "$elevated_telegram" 2>/dev/null) || true
+    [[ -n "$member_bindings" ]] || member_bindings='[]'
 
     # Chat timestamps and the prompt's date are in this zone. Without it the
     # agent sees the box's UTC and answers "09:20 UTC" when the owner means
@@ -2195,7 +2199,7 @@ patch_openclaw_config() {
 
     jq --arg id "$model_id" --argjson ctx "${ctx_size:-131072}" --argjson origins "$origins" \
         --argjson max_tokens "$max_tokens" --arg think "$think_level" --arg vision "$vision" \
-        --argjson elevated_telegram "$elevated_telegram" \
+        --argjson elevated_telegram "$elevated_telegram" --argjson member_bindings "$member_bindings" \
         --arg user_tz "$user_tz" "${jq_extra_args[@]}" '
         # OpenClaw 2026.5+ schema makes both required and refuses to start
         # without them ("missing baseUrl" / "missing gateway.mode" → exit 78).
@@ -2483,6 +2487,12 @@ patch_openclaw_config() {
         .tools.elevated = {"enabled": true}
             + (if ($elevated_telegram | length) > 0
                then {"allowFrom": {"telegram": $elevated_telegram}} else {} end) |
+        # A chat of their own for everyone paired after the owner. OpenClaw
+        # puts all direct messages into the main session, so a second person
+        # wrote into, and could read from, the conversation with the owner
+        # (.69, 2026-12-24).
+        .bindings = ([(.bindings // [])[] | select(.comment != "homebrain-member")] + $member_bindings) |
+        if .bindings == [] then del(.bindings) else . end |
         # The scheduler tool, `automations` (OpenClaw keeps `cron` as an alias
         # of the name), is how the agent sets a reminder or a recurring job.
         # It used to be denied because llama.cpp could not compile its schema:
@@ -2517,19 +2527,17 @@ patch_openclaw_config() {
         #   canvas, talk voice, and portal, which also publishes a local app;
         # - github_identity_status (coding), and image_generate, which has no
         #   model here: homebrain media_generate makes the box’s images;
-        # - openclaw, gateway, plugins: config, updates and plugins are
-        #   HomeBrain’s. A self-update moves OpenClaw off its pin, and this
-        #   patch rewrites the config anyway;
         # - presence lists gateway clients, not people at home (that is HA);
         #   secrets feeds an egress proxy and config SecretRefs, neither used.
-        # exec could still do all of it, so this steers rather than guards;
-        # the AGENTS.md "HomeBrain ownership" block says the rest.
+        # Only for prompt size: exec can still do all of it. Never deny a tool
+        # to limit what the agent may do. openclaw, gateway and plugins, its
+        # own configuration, were denied until 2026-12 and are given back.
         .tools.deny = ((.tools.deny // []) + ["sessions_spawn", "sessions_yield",
             "subagents", "agents_wait", "agents_list", "sessions_send", "sessions",
             "progress_card", "create_goal", "get_goal", "update_goal", "terminal",
             "portal", "canvas", "talk_voice", "github_identity_status",
-            "image_generate", "openclaw", "gateway", "plugins", "presence",
-            "secrets"] | unique) |
+            "image_generate", "presence", "secrets"]
+            - ["openclaw", "gateway", "plugins"] | unique) |
         # New in 2026.12, ~4k tokens together: GitHub, research runs that spawn
         # subagents, extra web-UI sessions and task cards, and a second skill
         # store beside the workspace one.
@@ -2537,14 +2545,15 @@ patch_openclaw_config() {
             "github_search", "deep_research", "sessions_create",
             "session_project", "suggest_task", "dismiss_task", "screen",
             "skill_library"] | unique) |
-        # Skills for OpenClaw development, its macOS and web UI, ClawHub
-        # installs, and channel or provider setup HomeBrain owns. Each one
-        # is a block in every system prompt (~0.8k together on Glimmer).
-        reduce ("add-model-provider", "canvas", "cloud-image-bake",
-                "configure-channel", "control-ui", "node-connect",
-                "node-inspect-debugger", "python-debugpy", "tmux", "spike",
-                "clawhub", "visualize") as $s
+        # Skills for OpenClaw development, its macOS and web UI. Each one is
+        # a block in every system prompt. configure-channel too: Telegram is
+        # the only channel, and homebrain.settings connects it. The other two
+        # that set up OpenClaw itself were off until 2026-12.
+        reduce ("canvas", "cloud-image-bake", "configure-channel",
+                "control-ui", "node-connect", "node-inspect-debugger",
+                "python-debugpy", "tmux", "spike", "visualize") as $s
             (.; .skills.entries[$s].enabled = false) |
+        del(.skills.entries["add-model-provider", "clawhub"]) |
         # No background skill review. Skill Workshop re-reads the whole chat
         # after every 10 model calls, once the box has been idle for 30 s, on
         # the one llama slot. The next message from the owner waits behind it
@@ -2679,8 +2688,8 @@ configure_proactive_check() {
     log_warn "Could not configure the OpenClaw check-in job."
 }
 
-# Copy workspace templates if missing. Never overwrite a file the agent or
-# owner already filled.
+# Copy workspace templates if missing. MEMORY.md is never overwritten; in
+# AGENTS.md only the "## HomeBrain" sections are.
 #
 # AGENTS.md: OpenClaw writes the default operating file on first gateway
 # start. Pass 1 after that start so we append our block instead of replacing
@@ -2689,12 +2698,6 @@ seed_openclaw_workspace() {
     local allow_create_agents="${1:-0}"
     local ws="${HOMEBRAIN_HOME}/.openclaw/workspace"
     local src="${SCRIPT_DIR}/../config/openclaw-workspace"
-    local marker="## HomeBrain memory"
-    local identity_marker="## HomeBrain identity"
-    local setup_marker="## HomeBrain setup"
-    local alerts_marker="## HomeBrain alerts"
-    local ownership_marker="## HomeBrain ownership"
-    local followups_marker="## HomeBrain follow-ups"
     local owner="${HOMEBRAIN_USER:-}"
 
     _own() {
@@ -2721,73 +2724,21 @@ seed_openclaw_workspace() {
     if [[ ! -f "${src}/AGENTS.md" ]]; then
         log_warn "OpenClaw AGENTS.md template missing at ${src}/AGENTS.md — skipping."
     elif [[ -f "${ws}/AGENTS.md" ]]; then
-        if ! grep -qF "$marker" "${ws}/AGENTS.md"; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            cat "${src}/AGENTS.md" >> "${ws}/AGENTS.md"
+        # The "## HomeBrain" sections are HomeBrain's: replace them with this
+        # version's, at the end. The rest is the owner's and the agent's.
+        local merged
+        merged=$(awk '/^#+ /{ours = /^## HomeBrain/} !ours' "${ws}/AGENTS.md")
+        [[ -n "$merged" ]] && merged+=$'\n\n'
+        merged+=$(cat "${src}/AGENTS.md")
+        if [[ "$merged" != "$(cat "${ws}/AGENTS.md")" ]]; then
+            printf '%s\n' "$merged" > "${ws}/AGENTS.md"
             _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain memory block to OpenClaw AGENTS.md"
+            log_info "Updated the HomeBrain sections in OpenClaw AGENTS.md"
         fi
     elif [[ "$allow_create_agents" == "1" ]]; then
         cp "${src}/AGENTS.md" "${ws}/AGENTS.md"
         _own "${ws}/AGENTS.md"
         log_info "Seeded OpenClaw workspace AGENTS.md"
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$identity_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$identity_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            # Append from the identity marker onward so upgrades that already
-            # have the memory block still get the role rules once.
-            awk "index(\$0, \"$identity_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain identity block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$setup_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$setup_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$setup_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain setup block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$alerts_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$alerts_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$alerts_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain alerts block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$ownership_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$ownership_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$ownership_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain ownership block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$followups_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$followups_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$followups_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain follow-ups block to OpenClaw AGENTS.md"
-        fi
-    fi
-    # v2026.12.23 shipped the follow-ups block with a line the model did not
-    # follow. Swap that one line; the owner's and the agent's own edits stay.
-    local old_line="- For a single job, leave out position, planId and slotId."
-    local new_text
-    new_text=$(awk '/^- First plan, /{p=1; print; next} /^- /{p=0} p' "${src}/AGENTS.md" 2>/dev/null || true)
-    if [[ -n "$new_text" ]] && grep -qxF -- "$old_line" "${ws}/AGENTS.md" 2>/dev/null; then
-        new_text=$(NEW="$new_text" awk -v old="$old_line" '$0 == old {print ENVIRON["NEW"]; next} 1' "${ws}/AGENTS.md")
-        printf '%s\n' "$new_text" > "${ws}/AGENTS.md"
-        log_info "Updated the HomeBrain follow-ups block in OpenClaw AGENTS.md"
     fi
 }
 
