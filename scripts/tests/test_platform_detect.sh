@@ -321,6 +321,17 @@ else
         bad "defaults: want Glimmer 1.5 Q5 for the catalog and Arc, got ${cat_default} / ${arc_default}"
     fi
 
+    # The 16 GB AMD card: the projector stays off the card (it takes 1,877 MiB
+    # where 611 are free), and Arc's f16 KV and 196K window must not leak in.
+    amd_default="$(jq -r '.platform_defaults["x86_64-vulkan-amdgpu"]' "$MODELS")"
+    amd_ctx="$(resolve Muse-Glimmer-1.5-30B-UD-Q4_K_XL x86_64-vulkan context_window amdgpu)"
+    amd_flags="$(resolve Muse-Glimmer-1.5-30B-UD-Q4_K_XL x86_64-vulkan extra_flags amdgpu)"
+    if [[ "$amd_default" == "Muse-Glimmer-1.5-30B-UD-Q4_K_XL" && "$amd_ctx" == "131072" && "$amd_flags" == *"--no-mmproj-offload"* && "$amd_flags" == *"--cache-type-k q8_0 --cache-type-v q8_0"* && "$amd_flags" == *"-ub 512 "* ]]; then
+        ok "Glimmer 1.5 Q4 is the AMD default: ctx 131072, q8_0, pictures on the CPU"
+    else
+        bad "AMD default: got ${amd_default} ctx ${amd_ctx} flags ${amd_flags}"
+    fi
+
     # Glimmer 1.5's template writes today's date at token 39 unless current_date
     # is given. That voids every saved prompt each day, so profiles pass an empty
     # one; OpenClaw states the date in each turn anyway.

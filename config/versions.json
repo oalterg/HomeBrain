@@ -1,9 +1,9 @@
 {
   "llama_cpp": {
-    "tag": "b12359",
+    "tag": "b13689",
     "assets": {
-      "x86_64-vulkan": "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-x64.tar.gz",
-      "aarch64-vulkan": "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-arm64.tar.gz"
+      "x86_64-vulkan": "https://github.com/ggml-org/llama.cpp/releases/download/b13689/llama-b13689-bin-ubuntu-vulkan-x64.tar.gz",
+      "aarch64-vulkan": "https://github.com/ggml-org/llama.cpp/releases/download/b13689/llama-b13689-bin-ubuntu-vulkan-arm64.tar.gz"
     },
     "source_build": {
       "aarch64-cuda": {

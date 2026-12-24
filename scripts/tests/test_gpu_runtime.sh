@@ -75,10 +75,12 @@ cp "$ROOT/config/platform_models.json" "$TMP/config/platform_models.json"
 HB_PLATFORM_TAG=x86_64-sycl HB_GPU_DRIVER=xe
 [[ "$(whisper_gpu_wanted Qwen4-35B-A3B-UD-Q4_K_M)" == true ]] || fail "Qwen4 on the Arc wants whisper on the GPU"
 [[ "$(whisper_gpu_wanted Muse-Glimmer-30B-UD-Q5_K_XL)" == false ]] || fail "Glimmer keeps whisper on the CPU"
+[[ "$(whisper_gpu_wanted Muse-Glimmer-1.5-30B-UD-Q4_K_XL)" == true ]] || fail "Glimmer 1.5 Q4 on the Arc wants whisper on the GPU"
 [[ "$(whisper_gpu_wanted no-such-model)" == false ]] || fail "an unknown model keeps whisper on the CPU"
 [[ "$(whisper_gpu_wanted '')" == false ]] || fail "no model keeps whisper on the CPU"
 HB_PLATFORM_TAG=x86_64-vulkan HB_GPU_DRIVER=amdgpu
 [[ "$(whisper_gpu_wanted Qwen4-35B-A3B-UD-Q4_K_M)" == false ]] || fail "the Arc profile must not reach the RX 9060 XT"
+[[ "$(whisper_gpu_wanted Muse-Glimmer-1.5-30B-UD-Q4_K_XL)" == false ]] || fail "Glimmer 1.5 on the RX 9060 XT has no room for whisper"
 echo 'ok: only a profile that measured the room puts whisper on the GPU'
 
 HB_PLATFORM_TAG=x86_64-sycl HB_GPU_DRIVER=xe
