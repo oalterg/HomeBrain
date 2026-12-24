@@ -1231,6 +1231,9 @@ download_model() {
     fi
 
     log_info "Downloading $(( MIN_SIZE / 1073741824 )) GB+ model. This will take a while..."
+    # On a fresh box the projector is the first download, before anything else
+    # has made the folder.
+    sudo -u "${HOMEBRAIN_USER}" mkdir -p "$(dirname "$MODEL_PATH")"
     sudo -u "${HOMEBRAIN_USER}" wget --continue --progress=dot:giga \
         -O "$MODEL_PATH" "$MODEL_URL" \
         || die "Model download failed. Re-run to resume (wget supports resume)."
