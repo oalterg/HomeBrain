@@ -446,7 +446,9 @@ systemctl enable --now homebrain-offsite.timer 2>/dev/null || true
 systemctl enable --now homebrain-ha-watch.service 2>/dev/null || true
 systemctl enable --now homebrain-email-watch.service 2>/dev/null || true
 systemctl enable --now homebrain-media.service 2>/dev/null || true
-systemctl enable --now homebrain-activity-led.service 2>/dev/null || true
+systemctl enable homebrain-activity-led.service 2>/dev/null || true
+# Restart, so a running one picks up a changed script.
+systemctl restart homebrain-activity-led.service || log_warn "Activity light failed to restart."
 # mDNS aliases for nc/vault/ha-homebrain.local. New on boxes that predates LAN HTTPS.
 command -v avahi-publish >/dev/null 2>&1 \
     || apt-get install -y -qq avahi-daemon avahi-utils libnss-mdns 2>/dev/null \
