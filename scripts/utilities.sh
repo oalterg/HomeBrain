@@ -247,6 +247,11 @@ get_system_config_status() {
     if [[ -f "${INSTALL_DIR}/.ai_setup_state" ]]; then
         ai_setup_state=$(tr -d '[:space:]' < "${INSTALL_DIR}/.ai_setup_state" 2>/dev/null || true)
     fi
+    # A reboot ends the setup unit and leaves "running" behind. Reported as
+    # installing, the dashboard keeps its button disabled for good.
+    if [[ "$ai_setup_state" == "running" ]] && ! systemctl is-active -q homebrain-ai-setup 2>/dev/null; then
+        ai_setup_state="failed"
+    fi
     case "$ai_setup_state" in
         running)
             llama_status="installing"

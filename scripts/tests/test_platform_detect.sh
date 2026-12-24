@@ -452,6 +452,8 @@ status_log="$TMP/status-log"
 mkdir -p "$status_opt" "$status_log"
 printf '\n' > "$status_opt/.env"
 status_bin="$(stub_path x86_64)"
+printf '#!/bin/sh\nexit "${SETUP_UNIT_RC:-0}"\n' > "$status_bin/systemctl"
+chmod +x "$status_bin/systemctl"
 status_json() {
     # Absolute bash: the PATH assignment applies to this command, so a bare
     # `bash` would be looked up in the stub dir and miss.
@@ -470,6 +472,14 @@ if [[ "$(printf '%s' "$running_json" | status_field llama_server)" == "installin
 else
     bad "running state file: want installing/installing, got ${running_json:-<empty>}
           $(cat "$status_log/err" 2>/dev/null)"
+fi
+
+cut_json="$(export SETUP_UNIT_RC=3; status_json || true)"
+if [[ "$(printf '%s' "$cut_json" | status_field llama_server)" == "failed" \
+   && "$(printf '%s' "$cut_json" | status_field openclaw)" == "failed" ]]; then
+    ok "a setup cut off by a reboot reports failed, so the button comes back"
+else
+    bad "setup cut off by a reboot: want failed/failed, got ${cut_json:-<empty>}"
 fi
 
 printf 'failed\n' > "$status_opt/.ai_setup_state"
