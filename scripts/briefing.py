@@ -196,7 +196,8 @@ def invoices(box, env, today, proactive):
                 pass
     if not count:
         return None if proactive else "Invoices · no matches in the latest unread subjects."
-    line = f"Invoices · {count} possible matches in the latest {len(ids)} unread emails."
+    # No total here. Any new mail would change it and make old invoices look new.
+    line = f"Invoices · {count} possible {'match' if count == 1 else 'matches'} in recent unread mail."
     if dates:
         labels = ["today" if d == today else f"{d:%a %Y-%m-%d}" for d in sorted(dates)[:5]]
         line += " Due dates in subjects include " + ", ".join(labels) + "."
@@ -266,7 +267,14 @@ def run(instant):
     target = destinations(env).get(config["destination"])
     if not target:
         return
-    fallback = proactive and morning and clock >= "08:30"
+    fallback = False
+    if proactive and morning:
+        # Count from the first chance today. Nighttime or a late start may end after 08:30.
+        due = state.get("due", 0)
+        if dt.datetime.fromtimestamp(due, now.tzinfo).date() != now.date():
+            due = state["due"] = now.timestamp()
+            health.atomic_write_json(STATE, state, mode=0o600)
+        fallback = now.timestamp() - due >= 3600
     if not fallback and now.timestamp() < state.get("retry", 0):
         return
     facts = observe(config, env, state, now, proactive and not fallback)

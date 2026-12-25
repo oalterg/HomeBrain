@@ -250,16 +250,27 @@ with sync_playwright() as pw:
     for i, hours in enumerate([72, 74, 76, 78, 80]):
         instant = start + dt.timedelta(hours=hours)
         ha_watch.append_ping_log(ha_watch.ping_fact(watcher, "open", False, instant.timestamp() - 60))
-        tick(hours, lag=False, backup=True, warning=f"Backup warning {i}")
+        tick(hours, lag=False, backup=True, warning=f"Backup warning {'ABCDE'[i]}")
     updates = [text for _, text in sent if text.startswith("HomeBrain update") and "Backup warning" in text]
-    assert len(updates) == 3 and "Backup warning 4" not in str(sent)
+    assert len(updates) == 3 and "Backup warning E" not in str(sent)
     assert briefing.read(briefing.STATE)["pending"]["backup"]["digest"]
+    # A growing day count is the same problem. A late start still gets a review.
+    sent.clear()
+    night.write_text(json.dumps({"config": {"enabled": True, "timezone": "UTC", "start": "22:00", "end": "08:00"}}))
+    for days in range(5, 9):
+        before = len(Model.calls)
+        tick(24 * days, backup=True, warning=f"No backup for {days} days")
+        assert len(Model.calls) == before
+        tick(24 * days + 1.5, lag=False, backup=True, warning=f"No backup for {days} days")
+    night.unlink()
+    assert sum("No backup for" in text for _, text in sent) == 1, sent
+    assert not any(r.get("fallback") for r in client.get(endpoint).json["recent"][-4:])
     server.shutdown()
     server.server_close()
     before = len(sent)
     assert client.post(endpoint, json={"enabled": False}).status_code == 200
-    tick(96)
+    tick(216)
     assert len(sent) == before and not briefing.STATE.exists()
-    print("PASS: busy slot, preferences, rechecks, digest, dedupe, quiet hours, daily cap and fallback")
+    print("PASS: busy slot, preferences, rechecks, digest, dedupe, quiet hours, daily cap, late start and fallback")
     browser.close()
     print("PASS: opt-in, scheduling, sources, delivery, recipient changes and disable")

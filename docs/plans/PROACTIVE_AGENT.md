@@ -22,15 +22,19 @@ do not measure this implementation.
   HomeBrain validates the whole response and formats messages itself. A later
   decision gets a fresh check after two hours. Resolved warnings fall away.
   Three messages outside the morning digest are allowed per day. Excess items
-  wait for morning. Unchanged facts are suppressed for up to seven days.
-- Morning reviews still outstanding at 08:30 use the fixed briefing, including
-  on late boot before noon. It uses the owner's selected sources and bypasses
+  wait for morning. Unchanged facts are suppressed for up to seven days. A new
+  day count or free-space figure alone is not a change.
+- A morning review still outstanding an hour after its first chance uses the
+  fixed briefing. That is 08:30 on most days, and later when Nighttime or a
+  late start delays the first chance. It uses the owner's selected sources and bypasses
   AI preferences. The date is reserved before delivery because a timeout can
   mean a message arrived. A disconnected destination pauses delivery.
 - `homebrain.settings` exposes `briefing` and `briefing_set` for recent
   messages and owner preferences. The dashboard and worker use mode 0600
   files `briefing.json` and `briefing_state.json` in `/var/lib/homebrain`.
-  Switching off clears both. No live household trial has been run.
+  Switching off clears both. On .69 (Glimmer 1.5, 2026-12-25) a review of nine
+  made-up facts took 35 s and up to 734 output tokens including thinking.
+  No live household trial has been run.
 
 ## Original design proposal, 2026-12-20
 

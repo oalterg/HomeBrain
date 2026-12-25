@@ -399,9 +399,9 @@ delivery channels. On a test box with a consenting recipient:
       `systemctl list-timers homebrain-briefing.timer`. Check the 07:30 and
       18:00 decisions in `briefing_state.json` against the actual health report,
       watcher events and invoice dates. Confirm the reasoning model completes
-      within the 45-second request timeout while owner chat stays usable.
+      within the 60-second request timeout while owner chat stays usable.
 - [ ] With an outstanding warning and the model unavailable, verify the
-      08:30 fallback arrives once. Confirm direct alerts still work, and
+      fallback arrives once, an hour after the first morning check. Confirm direct alerts still work, and
       verify the recipient again after a reboot.
 
 The browser E2E uses a loopback model fixture for the busy slot, notification

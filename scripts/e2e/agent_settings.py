@@ -144,6 +144,8 @@ _, model_port = serve(oracle_model.Handler)
 shutil.copy(REPO / "config" / "openclaw.json", STATE / "openclaw.json")
 model = json.loads((STATE / "openclaw.json").read_text())["agents"]["defaults"]["model"]["primary"].split("/", 1)[1]
 PATCH = r"""
+INSTALL_DIR="$1"
+eval "$(grep '^name_of()' "$1/scripts/common.sh")"
 for fn in openclaw_origins patch_openclaw_config; do
     eval "$(awk -v fn="$fn" '$0 == fn "() {" {p = 1} p {print} p && $0 == "}" {exit}' "$1/scripts/utilities.sh")"
 done
@@ -157,6 +159,7 @@ patch_openclaw_config "$2" "$3" 131072
 def patch():
     subprocess.run(["bash", "-c", PATCH, "_", str(REPO), str(STATE / "openclaw.json"), model], check=True)
     cfg = json.loads((STATE / "openclaw.json").read_text())
+    assert "https://homebrain.local" in cfg["gateway"]["controlUi"]["allowedOrigins"]
     cfg["models"]["providers"]["llamacpp"]["baseUrl"] = f"http://127.0.0.1:{model_port}/v1"
     cfg["agents"]["defaults"]["workspace"] = str(STATE / "workspace")
     cfg["gateway"] = {"mode": "local", "port": evals.GATEWAY_PORT, "bind": "loopback",
@@ -205,8 +208,10 @@ try:
         {"tool": "homebrain.settings", "args": {"name": "briefing_set", "values": config}},
         {"reply": "Enabled."}])
     check(reply and briefing.read(briefing.CONFIG).get("proactive"), "chat opts in via MCP and the dashboard")
-    # Late boot goes straight to the fixed fallback without contacting a model.
-    briefing.run(dt.datetime.now(dt.timezone.utc).replace(hour=9))
+    # An hour without a review goes to the fixed fallback without contacting a model.
+    morning = dt.datetime.now(dt.timezone.utc).replace(hour=9)
+    health.atomic_write_json(briefing.STATE, {"due": morning.timestamp() - 3600}, mode=0o600)
+    briefing.run(morning)
     check(any(to == OWNER and "Good morning" in text for to, text in Telegram.sent),
           "OpenClaw delivers the fallback to the owner's chat", Telegram.sent[-3:])
 
