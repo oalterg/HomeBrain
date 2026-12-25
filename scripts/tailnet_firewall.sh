@@ -11,6 +11,11 @@
 # Caddy. Nothing there ends a packet's path early, so rule order cannot undo
 # the drop.
 #
+# 80 is open for the short addresses (http://homebrain/nc/, src/mesh.py SHORT):
+# Caddy only redirects there. 443 stays closed: no certificate exists for a bare
+# name, and Caddy serves the .local names there, which the dashboard takes for
+# the home network (app.py: _is_lan_request).
+#
 # REMOTE_SSH=true in .env also lets SSH (22) through: the developer option in
 # Settings -> System Configuration. Off by default.
 set -euo pipefail
@@ -34,6 +39,7 @@ apply() {
         # Replies to connections the box opened itself.
         echo "-A $CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"
         echo "-A $CHAIN -p tcp -m multiport --dports $APP_PORTS -j RETURN"
+        echo "-A $CHAIN -p tcp --dport 80 -j RETURN"
         if [[ $ssh == true ]]; then
             echo "-A $CHAIN -p tcp --dport 22 -j RETURN"
         fi

@@ -32,7 +32,18 @@
 }
 
 http:// {
-	redir https://{host}{uri} permanent
+	# http://homebrain/nc/ typed on the owner's private network, where the box
+	# has a bare name (src/mesh.py SHORT). The dashboard answers with a redirect
+	# to the app's real address. The rewrite keeps every other dashboard route
+	# off plain HTTP.
+	@short host * *.*.ts.net
+	handle @short {
+		rewrite * /go/{http.request.uri.path.0}
+		reverse_proxy host.docker.internal:8000
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
 }
 
 # Dashboard + IP catch-all. {$VAULT_LAN_IP} is a SAN so a browser that

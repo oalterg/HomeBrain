@@ -1455,13 +1455,18 @@ async function loadMesh() {
     chip.innerHTML = `<span class="chip chip-local">${st.public ? 'Private network · apps public' : 'Private network'}</span>`;
     const u = st.urls || {};
     const lock = st.lock || {};
-    _meshSheet = { name: st.dns_name, urls: u, isPublic: !!st.public, lockOn: !!lock.enabled };
+    const short = st.short_urls || [];
+    _meshSheet = { name: st.dns_name, urls: u, short, isPublic: !!st.public, lockOn: !!lock.enabled };
     const expiry = st.key_expiry ? new Date(st.key_expiry) : null;
     let html =
         meshRow('Nextcloud', meshLink(u.nextcloud || '')) +
         meshRow('Vault', meshLink(u.vault || '')) +
         meshRow('Home Assistant', meshLink(u.homeassistant || '')) +
         meshRow('Dashboard <span class="muted">— private network only</span>', meshLink(u.dashboard || '')) +
+        meshRow('Short addresses', short.map(s =>
+            `<a href="${escapeHtml(s)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.replace('http://', ''))}</a>`).join(' · ')) +
+        `<p class="hint">Type one in a browser on any of your own devices, with Tailscale on. Keep the last slash, ` +
+        `or the browser may search for it. People you share this box with, and the phone apps, need the full addresses.</p>` +
         meshRow('Lock', lock.enabled
             ? (lock.signed ? '<span class="status-badge status-running">On</span>'
                            : '<span class="status-badge status-stopped">This box is locked out</span>')

@@ -23,7 +23,7 @@ import requests
 import fcntl
 from functools import wraps
 from datetime import datetime, timedelta
-from flask import Flask, render_template, jsonify, request, Response, session, abort, send_file, stream_with_context, g
+from flask import Flask, render_template, jsonify, redirect, request, Response, session, abort, send_file, stream_with_context, g
 import migration
 import selftest
 import integrations
@@ -1087,6 +1087,10 @@ sock = Sock(app)
 def security_middleware():
     # 1. Static Resources
     if request.endpoint == 'static' or request.path == '/favicon.ico':
+        return
+
+    # 1b. The short addresses: a redirect to a page with its own login.
+    if request.endpoint == 'go':
         return
     
     # 2. Universal Authentication Check
@@ -3041,6 +3045,21 @@ def _redeploy_for_mesh(task_name):
     subprocess.run(["chmod", "+x", SCRIPT_REDEPLOY])
     cmd = f"bash {SCRIPT_REDEPLOY} >> {LOG_FILES['setup']} 2>&1"
     return start_background_task(task_name, cmd, "setup")
+
+
+@app.route("/go/", defaults={"word": ""})
+@app.route("/go/<word>")
+def go(word):
+    """http://homebrain/nc/ as Caddy hands it over: on to the app's address.
+
+    An unknown word is the dashboard. In local mode a bare name can still
+    arrive, from a router that hands out device names.
+    """
+    word = word.lower()
+    if is_local_mode():
+        return redirect(f"https://{word}-homebrain.local" if word in mesh.SHORT
+                        else "https://homebrain.local")
+    return redirect(mesh.urls(get_env_config()["MESH_DOMAIN"])[mesh.SHORT.get(word, "dashboard")])
 
 
 @app.route("/api/mesh/status")

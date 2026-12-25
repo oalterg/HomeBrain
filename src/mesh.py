@@ -45,6 +45,11 @@ APPS = {
 }
 DASHBOARD = (4443, "http://127.0.0.1:8000")
 
+# What an owner types: http://homebrain/nc/ redirects to the address above
+# (config/Caddyfile, app.py: go). The words are the ones in the names at home,
+# nc-homebrain.local. No word is the dashboard.
+SHORT = {"nc": "nextcloud", "vault": "vault", "ha": "homeassistant"}
+
 # Where restore.sh stages the identity a backup carried (common.sh:
 # stage_mesh_identity). Present means "this box can resume as the device the
 # backup came from"; the owner decides, because two live boxes on one key
@@ -104,6 +109,17 @@ def urls(dns_name):
         out[app] = f"https://{dns_name}:{port}"
     out["dashboard"] = f"https://{dns_name}:{DASHBOARD[0]}"
     return out
+
+
+def short_urls(dns_name):
+    """The addresses short enough to type, dashboard first.
+
+    Only the owner's own devices know the box by its bare name; someone the
+    box is shared with has to use the full one. The last slash matters: without
+    it Chrome searches for the words instead.
+    """
+    host = dns_name.split(".")[0]
+    return [f"http://{host}/"] + [f"http://{host}/{word}/" for word in SHORT]
 
 
 def host_port(dns_name, app):
@@ -179,6 +195,7 @@ def status():
     out["published"] = {str(p): pub for p, pub in sorted(published.items())}
     out["public"] = any(published.get(port) for port, _ in APPS.values())
     out["urls"] = urls(dns_name)
+    out["short_urls"] = short_urls(dns_name)
     return out
 
 
