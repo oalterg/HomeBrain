@@ -287,15 +287,13 @@ def test_approving_a_telegram_pairing_grants_elevated_exec(monkeypatch, tmp_path
     assert tools["exec"] == {"mode": "full"}
 
 
-def test_telegram_ui_explains_the_two_credentials():
+def test_telegram_ui_explains_the_token_and_the_start():
     root = os.path.join(os.path.dirname(__file__), "..", "..", "src")
     html = open(os.path.join(root, "templates", "dashboard.html")).read()
     js = open(os.path.join(root, "static", "dashboard.js")).read()
-    assert "1. Connect your bot" in html
-    assert "2. Pair your Telegram account" in html
-    assert "not @BotFather" in html
-    assert "different from the BotFather token" in html
-    assert "Pairing required" in js
+    assert "@BotFather" in html
+    assert "tap <strong>Start</strong>" in js
+    assert "Not connected" in js
 
 
 @contextmanager

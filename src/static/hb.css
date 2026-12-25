@@ -1157,3 +1157,6 @@ tbody tr:hover td { background: var(--accent-soft); }
 #member-steps code { display: inline-block; margin-top: 6px; }
 #member-qr { display: block; width: min(200px, 100% - 30px); padding: 10px; background: white; margin-left: 30px; }
 .modal .qr { display: block; width: min(200px, 100%); padding: 10px; background: white; margin: 0 auto 12px; }
+.modal .waiting label { display: flex; align-items: center; gap: 10px; padding: 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.modal .hint[hidden] { display: none; }
+.modal .waiting code { margin-left: auto; font-size: 1.1em; }

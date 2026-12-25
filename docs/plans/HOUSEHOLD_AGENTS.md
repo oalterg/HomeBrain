@@ -22,7 +22,15 @@ Each agent has its own memory, chats and reminders.
 - `src/household_agents.py` writes the agents, the bindings and the workspaces.
 
 **Connect a person.** Household → **assistant +** in their row. They scan the QR code and tap **Start**. The owner
-types the code that the bot sends. The owner can also give the code to their own agent.
+then sees their Telegram name with the code that the bot showed them, and connects them. Nobody types a code. The row in
+Household decides who the person is; the Telegram name is only shown. The owner can also give the code to their own agent.
+
+**The owner is also a person.** A Telegram account can talk to one agent only, and the owner's talks to `main`. So the
+owner chooses **This is me** in their own row. `main` then gets that person's files; `nc_accounts.json` marks the account
+with `owner`. There is no second chat.
+
+**The box's own services connect by themselves.** At the first boot, HomeBrain creates the agent's access to the
+owner's Nextcloud and to Home Assistant. What the owner disconnects later stays off (`AGENT_SERVICES_CONNECTED` in `.env`).
 
 **How the agent knows who writes.** Telegram account → binding → that person's agent → name and sign-in name in its
 `AGENTS.md`. The agent does not ask or guess. Nobody becomes another person by saying so in the chat.
@@ -49,6 +57,7 @@ model must then sort correctly in every turn, and one mistake shows a private fa
 | Approval | It waits until the gateway has the new agent. The gateway loads a binding only when no agent is answering. Otherwise the first message could reach `main`. |
 | Reminders | OpenClaw's scheduler accepts only senders in `commands.ownerAllowFrom`. HomeBrain writes every connected chat there. Without it, the owner's own reminders are refused too. |
 | Pictures and pings | `media_generate` and `watcher_set` take `person`. Without it, the owner gets the result. |
+| Home Assistant | All agents share it, also the agent of a person without a Home Assistant account. |
 | Tool files | Downloads are in `~/.openclaw/media/`. A second agent may not send files from the workspace of `main`. |
 | Disconnect | The chat and the reminders stop. The memory stays, and a new connection finds it again. |
 | Remove member | Everything of the agent is deleted. |

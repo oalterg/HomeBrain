@@ -12,6 +12,8 @@ import os
 import re
 import sqlite3
 import sys
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import activation
@@ -60,6 +62,32 @@ def pending_chat(openclaw_dir, code):
     except sqlite3.Error:
         return None
     return rows[0][0] if rows else None
+
+
+def waiting(openclaw_dir):
+    """Who wrote to the bot and is not let in yet, newest first: the name from
+    Telegram, and the code that the bot showed them. Codes last an hour."""
+    since = datetime.now(timezone.utc) - timedelta(hours=1)
+    try:
+        rows = _db(openclaw_dir, "SELECT code, meta_json FROM channel_pairing_requests WHERE channel_key = 'telegram'"
+                                 " AND account_id = 'default' AND created_at > ? ORDER BY created_at DESC",
+                   (since.strftime("%Y-%m-%dT%H:%M:%S"),))
+    except sqlite3.Error:
+        return []
+    people_ = []
+    for code, meta in rows:
+        meta = json.loads(meta or "{}")
+        name = " ".join(filter(None, (meta.get("firstName"), meta.get("lastName"))))
+        if handle := meta.get("username"):
+            name = f"{name} (@{handle})".strip()
+        people_.append({"name": name or "Somebody", "code": code})
+    return people_
+
+
+def allow(openclaw_dir, chat):
+    """Let a chat in without a pairing code."""
+    _db(openclaw_dir, "INSERT OR IGNORE INTO channel_pairing_allow_entries VALUES ('telegram', 'default', ?, 0, ?)",
+        (chat, int(time.time() * 1000)))
 
 
 def revoke(openclaw_dir, chat):

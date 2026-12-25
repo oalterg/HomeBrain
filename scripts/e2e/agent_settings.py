@@ -41,6 +41,7 @@ case "$*" in
     *"ps -q"*) echo nextcloud;;
     *"user:info sam"*) echo '{{"user_id": "sam", "display_name": "Sam"}}';;
     *"user:add-app-password sam --no-interaction") echo "app password:"; echo {'x' * 72};;
+    *"user:add-app-password admin --password-from-env") echo "app password:"; echo {'y' * 72};;
     *) exit 1;;
 esac
 """)
@@ -50,6 +51,7 @@ if not shutil.which("qrencode"):
     (ROOT / "bin" / "qrencode").chmod(0o755)
 (STATE / "workspace" / "MEMORY.md").write_text("- The owner's bike lock opens with 4711.\n")
 (STATE / "homebrain.token").write_text("tok")
+(ROOT / ".env").write_text("NEXTCLOUD_ADMIN_USER=admin\nNEXTCLOUD_ADMIN_PASSWORD=pw\n")
 os.environ.update(
     PATH=f"{ROOT / 'bin'}:{os.environ['PATH']}", HOMEBRAIN_HOME=str(ROOT / "home"),
     INSTALL_DIR=str(ROOT), HOMEBRAIN_STATE_DIR=str(ROOT), HOMEBRAIN_AUDIT_DIR=str(ROOT / "audit"),
@@ -77,6 +79,7 @@ def serve(handler):
 class Telegram(evals.FakeTelegram):
     """evals' fake Bot API, plus people who write."""
     inbox, sent = [], []
+    seen = 0  # Telegram forgets updates before the last offset
 
     def do_POST(self):
         method = self.path.split("?")[0].rsplit("/", 1)[-1]
@@ -94,7 +97,8 @@ class Telegram(evals.FakeTelegram):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if method == "getUpdates":
             deadline = time.time() + (2 if body.get("timeout") else 0)
-            while not (result := [u for u in self.inbox if u["update_id"] >= int(body.get("offset") or 0)]) \
+            Telegram.seen = max(Telegram.seen, int(body.get("offset") or 0))
+            while not (result := [u for u in self.inbox if u["update_id"] >= Telegram.seen]) \
                     and time.time() < deadline:
                 time.sleep(0.1)
         else:
@@ -111,14 +115,19 @@ class Telegram(evals.FakeTelegram):
     do_GET = do_POST
 
 
-def write(chat, text, expect, steps=(), secs=30):
-    """`chat` sends `text`; returns the first message back that has `expect`."""
-    oracle_model.STATE.update(steps=list(steps), pos=0, last="OK.", delay_s=0)
-    before, n = len(Telegram.sent), len(Telegram.inbox) + 1
+def send(chat, text):
+    n = len(Telegram.inbox) + 1
     Telegram.inbox.append({"update_id": n, "message": {
         "message_id": 1000 + n, "date": int(time.time()), "text": text,
         "chat": {"id": chat, "type": "private", "first_name": f"P{chat}"},
         "from": {"id": chat, "is_bot": False, "first_name": f"P{chat}"}}})
+
+
+def write(chat, text, expect, steps=(), secs=30):
+    """`chat` sends `text`; returns the first message back that has `expect`."""
+    oracle_model.STATE.update(steps=list(steps), pos=0, last="OK.", delay_s=0)
+    before = len(Telegram.sent)
+    send(chat, text)
     deadline = time.time() + secs
     while time.time() < deadline:
         for to, reply in Telegram.sent[before:]:
@@ -149,6 +158,11 @@ def said():
 
 def new_code(chat):
     return re.search(r"\b[A-Z0-9]{8}\b", write(chat, "hello", "airing code").split("airing code", 1)[1]).group()
+
+
+def pending(chat):
+    con = sqlite3.connect(f"file:{STATE}/state/openclaw.sqlite?mode=ro", uri=True)
+    return con.execute("SELECT code FROM channel_pairing_requests WHERE request_id = ?", (str(chat),)).fetchone()[0]
 
 
 def got(chat, text, since, secs=30):
@@ -202,6 +216,7 @@ check(not dead, "every setting has a route", dead)
 print("== start ==")
 hb.integrations._self_token = lambda: "tok"
 hb.integrations._openclaw_isolated = lambda: False  # PATH and OPENCLAW_* lead to this run's own copy
+hb.integrations._openclaw_daemon_restart = lambda: None  # no service here: the gateway takes the new config
 hb.integrations.PYTHON_BIN, hb.integrations.SCRIPTS_DIR = sys.executable, str(REPO / "scripts")
 hb.integrations.LOG_DIR = str(ROOT / "audit")
 hb.limiter.enabled = False
@@ -254,22 +269,51 @@ log = open(ROOT / "gateway.log", "w")
 gateway = subprocess.Popen(["openclaw", "gateway", "run", "--port", str(evals.GATEWAY_PORT)],
                            stdout=log, stderr=subprocess.STDOUT)
 try:
-    print("== the owner pairs on the dashboard ==")
-    code = re.search(r"\b[A-Z0-9]{8}\b", write(OWNER, "hello", "airing code", secs=180)).group()
-    body, status = hb.integrations._approve_pairing("telegram", code)
-    check(status == 200, "the owner's code is accepted", body)
+    print("== HomeBrain connects its own services ==")
+    accounts = hb.integrations._load_nc_accounts
+    for _ in range(50):
+        if hb.integrations._read_env().get("AGENT_SERVICES_CONNECTED"):
+            break
+        time.sleep(0.2)
+    check([a["user"] for a in accounts()] == ["admin"], "the owner's files, at boot", accounts())
+    hb.integrations.remove_nc_account("admin")
+    hb.integrations.connect_own_services()
+    check(accounts() == [], "what the owner disconnects stays off")
+    hb.integrations.connect_own_services(again=True)
+    check([a["user"] for a in accounts()] == ["admin"], "until they ask for it again")
+
+    print("== the owner links the bot and taps Start ==")
+    dashboard = hb.app.test_client()
+    with dashboard.session_transaction() as signed_in:
+        signed_in["authenticated"] = True
+    check(write(MEMBER, "hello", "airing code", secs=180), "the bot listens")
+
+    def link(**values):
+        return dashboard.post("/api/channels/telegram/add", json=values).json
+    bot = link(token="1:e2e")
+    check(bot["url"] == "https://t.me/homebrain_bot?start=" + bot["start"] and len(bot["start"]) >= 32,
+          "the dashboard gives the owner a link with a secret", bot)
+    time.sleep(3)  # OpenClaw stops listening
+    send(MEMBER, "/start")
+    send(MEMBER, "/start " + "x" * 32)
+    check(link(start=bot["start"]) == {"status": "waiting"} and not hb.activation.telegram_paired_ids(str(STATE)),
+          "nobody else gets in, also not with a wrong secret")
+    send(OWNER, "/start " + bot["start"])
+    check(link(start=bot["start"]) == {"status": "linked"}
+          and hb.activation.telegram_paired_ids(str(STATE)) == [str(OWNER)], "Start connects the owner, without a code")
+    check(got(OWNER, "You are connected", 0), "the bot says so")
+    check(link(start=bot["start"]) == {"status": "linked"}, "a second look says the same")
     cfg = json.loads((STATE / "openclaw.json").read_text())
     routes = [(b["match"]["peer"]["id"], b["session"]["dmScope"]) for b in cfg.get("bindings", [])]
     check(routes == [(str(OWNER), "main"), ("*", "per-channel-peer")],
           "new senders are isolated before a second person is approved", routes)
-    check("Hi" in write(OWNER, "hello", "Hi", [{"reply": "Hi, owner."}]), "the owner can chat")
+    check("Hi" in write(OWNER, "hello", "Hi", [{"reply": "Hi, owner."}], secs=60), "the owner can chat")
 
     print("== a briefing configured in chat reaches the owner ==")
     import briefing
     hb.has_gpu = lambda: True
     health = briefing.health
     health.ENV_FILE = ROOT / ".env"
-    health.ENV_FILE.write_text("NEXTCLOUD_ADMIN_USER=admin\n")
     health.HEALTH_FILE = ROOT / "health.json"
     health.OPENCLAW_DIR = str(STATE)
     health.EMAIL_ACCOUNTS_FILE = str(STATE / "email_accounts.json")
@@ -288,14 +332,11 @@ try:
           "OpenClaw delivers the fallback to the owner's chat", Telegram.sent[-3:])
 
     print("== the owner forwards somebody's code to the agent ==")
-    dashboard = hb.app.test_client()
-    with dashboard.session_transaction() as signed_in:
-        signed_in["authenticated"] = True
-    pasted = write(MEMBER, "hello", "airing code")
-    code = re.search(r"\b[A-Z0-9]{8}\b", pasted.split("airing code", 1)[1]).group()
-    refused = dashboard.post("/api/channels/telegram/pair", json={"code": code})
-    check(refused.status_code == 409 and "Household" in refused.json["error"],
-          "the AI tab connects only the owner", refused.json)
+    code = pending(MEMBER)
+    pasted = next(text for to, text in Telegram.sent if to == MEMBER and code in text)
+    waiting = dashboard.get("/api/household/assistant/waiting").json["people"]
+    check(waiting == [{"name": f"P{MEMBER}", "code": code}],
+          "the dashboard shows who waits, by their Telegram name, with the bot's code", waiting)
     bot = dashboard.get("/api/household/assistant").json
     check(bot.get("url") == "https://t.me/homebrain_bot" and "svg" in bot.get("qr", ""), "Household shows the bot", bot)
     reply = write(OWNER, "Can you approve access for Sam:\n" + pasted, "Sam is in", [
@@ -309,7 +350,10 @@ try:
     told = [text for _, text in Telegram.sent]
     check(next(i for i, t in enumerate(told) if "Sam is in" in t) < max(i for i, t in enumerate(told) if "approved" in t),
           "only once the gateway has their agent, after the owner's turn", told[-3:])
-    check([a["user"] for a in hb.integrations._load_nc_accounts()] == ["sam"], "their files are connected")
+    check(dashboard.get("/api/household/assistant/waiting").json["people"] == [], "and nobody waits any more")
+    check([a["user"] for a in accounts()] == ["admin", "sam"], "their files are connected")
+    me = dashboard.post("/api/household/members/sam/assistant", json={"owner": True})
+    check(me.status_code == 409, "a person with their own assistant is not the owner too", me.json)
     valid = cli("config", "validate")
     check(valid.returncode == 0, "OpenClaw accepts the second agent", valid.stdout + valid.stderr)
 
@@ -404,6 +448,23 @@ try:
     left = [str(p) for p in ROOT.rglob("*member-sam*")] + [j["name"] for j in jobs() if j["agentId"] != "main"]
     check(not left, "with their account, everything goes", left)
     check(write(OWNER, "alone again?", "Just us", [{"reply": "Just us."}]) and "4711" in said(), "the owner keeps theirs")
+
+    print("== the owner is also Sam ==")
+    check(write(OWNER, "I am Sam too", "Done", [
+        {"tool": "homebrain.settings", "args": {"name": "household_assistant_add", "values": {"user": "sam", "owner": "true"}}},
+        {"reply": "Done."}]), "they say so in chat", Telegram.sent[-3:])
+    listed = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "mcp-nextcloud.py")], capture_output=True, text=True, timeout=30,
+        env={**os.environ, "NC_ACCOUNTS_FILE": hb.integrations.NC_ACCOUNTS_FILE},
+        input='{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "nc.list_accounts", "arguments": {}}}\n').stdout
+    check([a.get("owner") for a in accounts()] == [None, True] and "owner" in listed,
+          "their agent sees which files are theirs", listed)
+    check([b["agentId"] for b in json.loads((STATE / "openclaw.json").read_text())["bindings"]] == ["main", "main"],
+          "with the same chat and no second agent")
+    body, status = hb.integrations.connect_member("sam", "Sam", "ANYCODE1")
+    check(status == 409, "nobody else becomes Sam", body)
+    dashboard.delete("/api/household/members/sam/assistant")
+    check([a["user"] for a in accounts()] == ["admin"], "Disconnect takes only these files away", accounts())
 finally:
     gateway.terminate()
     gateway.wait(30)

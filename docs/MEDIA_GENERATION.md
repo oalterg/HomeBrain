@@ -33,14 +33,14 @@ output path, callback URL, recipient, or shell command.
 
 ## Telegram setup
 
-1. Link the BotFather token in **Messaging Channels**.
-2. Message your new bot in Telegram. Enter the pairing code it sends in
-   HomeBrain and click **Approve**. A bot token alone does not authorize users.
-3. Select the paired DM in **Media delivery** and save it.
+1. Link the BotFather token in the AI tab, under **Chat**.
+2. Click **Open Telegram** in the window that opens, and tap **Start**. That
+   link holds a secret, so it connects you. A bot token alone does not
+   authorize users.
 
 Only numeric DMs on OpenClaw's default Telegram account are supported for
-automatic delivery. The recipient is fixed in dashboard settings; it is not
-inferred from the last conversation. Dashboard generations stay in the gallery.
+automatic delivery. The recipient is the owner's chat; it is not inferred from
+the last conversation. The setting `media_delivery_set` changes it. Dashboard generations stay in the gallery.
 Agent requests are delivered to that configured recipient even if initiated
 from another agent surface. The agent of a household member passes `person`,
 their sign-in name, and the result goes to the chat that is connected to that
@@ -92,8 +92,8 @@ sudo systemctl enable --now homebrain-media.service
 sudo systemctl restart homebrain-manager.service
 ```
 
-Check job/delivery status in **Media delivery**, or use `media_job_status` when
-the user asks. Do not add agent polling or cron reminders. Logs:
+The AI tab lists what did not reach Telegram under **Not delivered**. Use
+`media_job_status` when the user asks. Do not add agent polling or cron reminders. Logs:
 
 ```sh
 journalctl -u homebrain-media -u homebrain-picture -u homebrain-video
