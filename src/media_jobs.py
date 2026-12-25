@@ -196,6 +196,10 @@ def member_targets():
 
 
 def delivery_target():
+    """The owner's own chat, unless another one was chosen, or none ("")."""
+    if not os.path.exists(os.path.join(state_dir(), "delivery.json")):
+        paired = activation.telegram_paired_ids(os.path.join(picture.home(), ".openclaw"))
+        return paired[0] if paired and paired[0] in telegram_targets() else ""
     try:
         with open(os.path.join(state_dir(), "delivery.json")) as f:
             target = json.load(f)["target"]

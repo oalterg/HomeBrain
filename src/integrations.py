@@ -21,6 +21,7 @@ See INTEGRATIONS_PLAN.md for the full design and rationale.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -39,7 +40,9 @@ from typing import Any
 from flask import jsonify, request, session
 
 import activation
+import household
 import household_agents
+import names
 
 # ---------------------------------------------------------------------------
 # Constants — single source of truth for paths used by the MCP servers too.
@@ -576,12 +579,14 @@ SPEC_BUILDERS = {
 
 def reconcile_all_mcp() -> dict:
     """Idempotent — push every wired integration's MCP spec into OpenClaw.
-    Self is always wired. The rest are wired iff their credentials exist.
+    Self is always wired. The rest are wired iff their credentials exist;
+    those of the box's own services are created here.
 
     Called at provision time (from `provision.sh` via app.py) and whenever
     the user clicks "Apply" on the Connections card."""
     _ensure_dir(OPENCLAW_DIR)
     _ensure_self_token()
+    connect_own_services(again=True)
     results = {}
     for key in [*INTEGRATION_ORDER, "browser"]:
         spec = SPEC_BUILDERS[key]()
@@ -903,6 +908,57 @@ def bootstrap_local_nextcloud(user: str | None = None,
         return False, str(e)
 
 
+def _is_local_ha(account: dict) -> bool:
+    urls = {household.HA_URL, names.HOME_URLS["homeassistant"], _read_env().get("HA_BASE_URL") or household.HA_URL}
+    return account.get("name") == "home" or (account.get("base_url") or "").rstrip("/") in urls
+
+
+def connect_local_homeassistant() -> tuple[bool, str]:
+    """Create access to the box's own Home Assistant and store it as account 'home'."""
+    env = _read_env()
+    if env.get("HA_PASSWORD_MANAGED") != "true":
+        return False, "Home Assistant manages its own login"
+    client = "HomeBrain assistant"  # Home Assistant wants the name to be unique
+    try:
+        token = household.ha_mint_token(env.get("HA_ADMIN_USER") or "admin",
+                                        env.get("HA_ADMIN_PASSWORD") or env.get("MASTER_PASSWORD") or "")
+        old = household.ha_ws_call(token, [{"type": "auth/refresh_tokens"}])[0]
+        *_, access = household.ha_ws_call(token, [
+            *({"type": "auth/delete_refresh_token", "refresh_token_id": t["id"]}
+              for t in old if t.get("client_name") == client),
+            {"type": "auth/long_lived_access_token", "client_name": client, "lifespan": 3650}])
+    except Exception as e:
+        return False, str(e)
+    return add_ha_account("home", household.HA_URL, access)
+
+
+def connect_own_services(again: bool = False) -> bool:
+    """Connect the owner's agent to the files and the Home Assistant of this
+    box. Once only: what the owner disconnects later stays off, unless they
+    ask for it with `again`. True when nothing is left to do."""
+    import fcntl
+    with open("/tmp/homebrain-own-services.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        env = _read_env()
+        if env.get("AGENT_SERVICES_CONNECTED") == "true" and not again:
+            return True
+        _migrate_legacy_nc_token()
+        _migrate_legacy_ha_token()
+        done = True
+        if not _local_nc_accounts(env.get("NEXTCLOUD_ADMIN_USER", "")):
+            ok_, msg = bootstrap_local_nextcloud()
+            done = ok_
+            logging.info("agent: own Nextcloud: %s", msg)
+        if env.get("HA_PASSWORD_MANAGED") == "true" and not any(map(_is_local_ha, _load_ha_accounts())):
+            ok_, msg = connect_local_homeassistant()
+            done = done and ok_
+            logging.info("agent: own Home Assistant: %s", msg)
+        if done:
+            from app import update_env_var
+            update_env_var("AGENT_SERVICES_CONNECTED", "true")
+        return done
+
+
 def disconnect_homeassistant_all() -> None:
     if os.path.exists(HA_ACCOUNTS_FILE):
         os.remove(HA_ACCOUNTS_FILE)
@@ -1103,7 +1159,7 @@ def email_channel_enable_error(enabled: bool, allow_from: list[str],
         return ""
     acc = accounts if accounts is not None else _load_email_accounts()
     if not agent_mailbox_addrs(acc):
-        return "Connect an agent mailbox under Agent Integrations first."
+        return "Connect an agent mailbox in the AI tab first."
     if not allow_from:
         return "Add at least one owner From address."
     if not email_channel_from_to_ok(allow_from, acc):
@@ -1297,15 +1353,14 @@ def integration_status(key: str) -> dict:
         _migrate_legacy_ha_token()
         accounts = _load_ha_accounts()
         info["configured"] = bool(accounts)
-        info["accounts"] = [{"name": a.get("name"), "base_url": a.get("base_url")}
-                            for a in accounts]
+        info["accounts"] = [{"name": a.get("name"), "base_url": a.get("base_url"),
+                             "is_local": _is_local_ha(a)} for a in accounts]
+        info["managed"] = _read_env().get("HA_PASSWORD_MANAGED") == "true"
     elif key == "nextcloud":
         _migrate_legacy_nc_token()
         accounts = _load_nc_accounts()
         info["configured"] = bool(accounts)
-        # is_local lets the dashboard render local-vs-external accounts
-        # differently (e.g. dim the "Add HomeBrain user" picker entries
-        # that are already wired up). Match by base_url against .env.
+        # is_local: a person of this box, whom Household manages.
         env = _read_env()
         nc_port = env.get("NEXTCLOUD_PORT", "8080")
         local_base = (env.get("NC_BASE_URL")
@@ -1466,6 +1521,33 @@ def _validate_telegram_token(token: str) -> dict:
         return {"ok": False, "error": str(e)}
 
 
+def _telegram_call(token: str, method: str, **values):
+    req = urllib.request.Request(f"{TELEGRAM_API_BASE}{token}/{method}", json.dumps(values).encode(),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read())["result"]
+
+
+def _telegram_start(token: str, start: str) -> str:
+    """The chat that opened the bot with this secret, or "" after a few seconds."""
+    try:
+        updates = _telegram_call(token, "getUpdates", timeout=8, allowed_updates=["message"])
+        if not updates:
+            return ""
+        found = next((u for u in updates if (u.get("message") or {}).get("text") == f"/start {start}"), None)
+    except (OSError, ValueError, KeyError):
+        time.sleep(1)  # OpenClaw still listens for a moment after it is switched off
+        return ""
+    chat = str(found["message"]["chat"]["id"]) if found else ""
+    with contextlib.suppress(OSError):
+        # Telegram forgets what is before the offset, so OpenClaw does not get it again.
+        _telegram_call(token, "getUpdates", offset=(found or updates[-1])["update_id"] + 1, limit=1, timeout=0)
+        if chat:
+            _telegram_call(token, "sendMessage", chat_id=chat,
+                           text="You are connected. Your assistant is starting: say hi in about half a minute.")
+    return chat
+
+
 def telegram_bot() -> dict:
     channel = (_read_openclaw_config().get("channels") or {}).get("telegram") or {}
     return _validate_telegram_token(channel.get("botToken", ""))
@@ -1535,7 +1617,7 @@ def connect_member(user: str, name: str, code: str) -> tuple[dict, int]:
     if not paired:
         return {"error": "Pair your own Telegram first, in the AI tab."}, 409
     others = household_agents.chats(OPENCLAW_DIR)
-    if user in others:
+    if user in others or user == owner_person():
         return {"error": f"{name} already has an assistant."}, 409
     if household_agents.agent_id(user) in map(household_agents.agent_id, others):
         return {"error": f"The sign-in name {user} is too close to another person's."}, 409
@@ -1579,6 +1661,32 @@ def _let_in(user: str, code: str) -> None:
             break
         time.sleep(2)
     disconnect_member(user)
+
+
+def owner_person() -> str:
+    """The household member who is also the owner, by sign-in name, or ""."""
+    return next((a["user"] for a in _load_nc_accounts() if a.get("owner")), "")
+
+
+def connect_owner(user: str, name: str) -> tuple[dict, int]:
+    """The owner is also this household member. A Telegram account can talk to
+    one agent only, so the owner's own agent gets the member's files."""
+    if user in household_agents.people(_read_openclaw_config()):
+        return {"error": f"{name} already has an assistant. Disconnect it first."}, 409
+    if owner_person() not in ("", user):
+        return {"error": f"You are {owner_person()} already. Disconnect that first."}, 409
+    if not _local_nc_accounts(user):
+        ok_, msg = bootstrap_local_nextcloud(user)
+        if not ok_:
+            return {"error": f"Could not connect {name}'s files: {msg}"}, 502
+    accounts = _load_nc_accounts()
+    ours = _local_nc_accounts(user)
+    for account in accounts:
+        if account in ours:
+            account["owner"] = True
+    _save_nc_accounts(accounts)
+    reconcile_one("nextcloud")
+    return {"status": "connected", "hint": f"Your files are now those of {user} too."}, 200
 
 
 def disconnect_member(user: str, forget: bool = False) -> None:
@@ -2226,35 +2334,47 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         return jsonify({"status": "ok", **email_channel_status()})
 
     def telegram_add():
+        """Link a bot. With nobody paired, the owner also proves which Telegram
+        account is theirs: the first call returns a link with a secret, and
+        the calls with that `start` wait until somebody has opened it."""
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
-        token = (body.get("token") or "").strip()
+        token, start = (body.get("token") or "").strip(), body.get("start") or ""
+        paired = activation.telegram_paired_ids(OPENCLAW_DIR)
+        linked = (_read_openclaw_config().get("channels") or {}).get("telegram") or {}
+        if start and paired:
+            return jsonify({"status": "linked"})
+        if start:
+            chat = _telegram_start(linked.get("botToken", ""), start)
+            if not chat:
+                return jsonify({"status": "waiting"})
+            household_agents.allow(OPENCLAW_DIR, chat)
+            _write_openclaw_channel("telegram", {**linked, "enabled": True})
+            _sync_paired_chats()
+            _openclaw_daemon_restart()
+            return jsonify({"status": "linked"})
+        token = token or linked.get("botToken", "")
         if not token:
             return jsonify({"error": "Bot token is required"}), 400
-        validation = _validate_telegram_token(token)
-        if not validation["ok"]:
-            return jsonify({"error": validation["error"]}), 400
-        _write_openclaw_channel("telegram", {
-            "enabled": True,
-            "botToken": token,
-            "dmPolicy": "pairing",
-        })
-        _openclaw_daemon_restart()
-        return jsonify({
-            "status": "linked",
-            "bot_name": validation.get("bot_name", ""),
-            "bot_username": validation.get("bot_username", ""),
-        })
-
-    def telegram_pair():
-        if not session.get("authenticated"):
-            return jsonify({"error": "unauthenticated"}), 401
-        body = request.get_json(silent=True) or {}
-        if activation.telegram_paired_ids(OPENCLAW_DIR):
-            return jsonify({"error": "You are paired already. Connect other people in Household."}), 409
-        payload, status = _approve_pairing("telegram", body.get("code", ""))
-        return jsonify(payload), status
+        bot = _validate_telegram_token(token)
+        if not bot["ok"]:
+            return jsonify({"error": bot["error"]}), 400
+        # Off until the owner is in: Telegram gives messages to one listener only.
+        _write_openclaw_channel("telegram", {**linked, "enabled": bool(paired), "botToken": token,
+                                             "dmPolicy": "pairing"})
+        if paired:
+            _openclaw_daemon_restart()
+            return jsonify({"status": "linked"})
+        start = secrets.token_urlsafe(24)
+        url = f"https://t.me/{bot['bot_username']}?start={start}"
+        from app import NextcloudError, qr_code
+        try:
+            qr = qr_code(url)
+        except NextcloudError as e:
+            return jsonify({"error": str(e)}), 502
+        return jsonify({"status": "open", "url": url, "qr": qr, "start": start,
+                        "hint": "The owner opens url and taps Start. Then call again with start."})
 
     def telegram_remove():
         if not session.get("authenticated"):
@@ -2267,11 +2387,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
                      "channels_status", channels_status, methods=["GET"])
     app.add_url_rule("/api/channels/telegram/add",
                      "telegram_add",
-                     limiter.limit("5 per minute")(telegram_add),
-                     methods=["POST"])
-    app.add_url_rule("/api/channels/telegram/pair",
-                     "telegram_pair",
-                     limiter.limit("10 per minute")(telegram_pair),
+                     limiter.limit("60 per minute")(telegram_add),
                      methods=["POST"])
     app.add_url_rule("/api/channels/telegram/remove",
                      "telegram_remove", telegram_remove, methods=["POST"])
@@ -2289,6 +2405,8 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
     # does the work, the rest no-op. Idempotent on subsequent boots once the
     # self-MCP is wired.
     threading.Thread(target=_startup_wire_if_needed, daemon=True).start()
+    if _read_env().get("AGENT_SERVICES_CONNECTED") != "true":
+        threading.Thread(target=_startup_connect_own_services, daemon=True).start()
     # Write agent_mailbox onto existing email_accounts.json so MCP / the
     # watcher see the migrated flag without waiting for a dashboard click.
     try:
@@ -2326,6 +2444,21 @@ def _browser_wiring_stale() -> bool:
         return want != (MCP_NAMES["browser"] in _openclaw_wired_names())
     except Exception:
         return False
+
+
+def _startup_connect_own_services() -> None:
+    """At boot, the services of the box can need some minutes."""
+    if not _has_openclaw():
+        return
+    for _ in range(20):
+        try:
+            if connect_own_services():
+                for key in ("homeassistant", "nextcloud"):
+                    reconcile_one(key)
+                return
+        except Exception as e:
+            logging.warning("agent: could not connect the box's services: %s", e)
+        time.sleep(30)
 
 
 def _startup_wire_if_needed() -> None:

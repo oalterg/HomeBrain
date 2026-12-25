@@ -209,12 +209,51 @@
                 </section>
             </div>
 
+            <section class="section" id="channels-card">
+                <h3>Chat</h3>
+                <p class="lede">Chat with your assistant from your phone. Give other people their own in
+                    <a href="#" onclick="return goTo('household', 'household-card')">Household</a>.
+                    Telegram can read what goes through its bot.</p>
+                <div id="channel-rows" class="row-list"></div>
+                <small id="channel-msg" class="hint" style="min-height:1em;"></small>
+
+                <div hidden id="details-telegram" class="conn-form">
+                    <p class="small"><strong>Connect your bot</strong><br>
+                        In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>,
+                        send <code>/newbot</code> and answer its two questions. Paste the token that it gives you.</p>
+                    <input type="password" id="tg-token" placeholder="Bot token from @BotFather" autocomplete="off"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelTelegramAdd(); }">
+                    <div class="form-actions">
+                        <button class="btn-primary" onclick="channelTelegramAdd()">Link</button>
+                        <button onclick="closeForm('details-telegram')">Cancel</button>
+                    </div>
+                </div>
+
+                <div hidden id="details-email-channel" class="conn-form">
+                    <p class="small muted" id="em-ch-to"></p>
+                    <label for="em-ch-from">Owner From addresses (who may prompt)</label>
+                    <input type="text" id="em-ch-from" placeholder="you@example.com, other@example.com"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelEmailSave(true); }">
+                    <div class="form-actions">
+                        <button class="btn-primary" onclick="channelEmailSave(true)">Enable</button>
+                        <button onclick="closeForm('details-email-channel')">Cancel</button>
+                    </div>
+                    <small class="hint">Write to the agent address from one of these personal addresses — not from the agent mailbox itself. A reply to a healthcheck alert from an allowlisted address also wakes the agent. HomeBrain does not send the reply; the agent drafts (or sends, if you enabled that).</small>
+                </div>
+            </section>
+
             <section class="section" id="integrations-card">
-                <h3>Agent Integrations</h3>
-                <p class="lede">What your agent can reach. Each row connects the agent to a part of your home.</p>
+                <h3>What it can use</h3>
+                <p class="lede">HomeBrain connects its own services by itself. The vault stays locked until you unlock it.</p>
                 <div id="conn-rows" class="row-list"></div>
-                <small id="conn-self-note" class="hint"></small>
                 <small id="conn-msg" class="hint" style="min-height:1em;"></small>
+
+                <div class="inline-row mt">
+                    <span class="small muted">Something else:</span>
+                    <button onclick="openDetails('details-email','em-name')">Mailbox…</button>
+                    <button onclick="openDetails('details-nc','nc-name')">Another Nextcloud…</button>
+                    <button onclick="openDetails('details-ha','ha-name')">Another Home Assistant…</button>
+                </div>
 
                 <div hidden id="details-ha" class="conn-form">
                     <div class="form-grid fields-2">
@@ -244,29 +283,7 @@
                         <button class="btn-primary" onclick="connNcAdd()">Add</button>
                         <button onclick="closeForm('details-nc')">Cancel</button>
                     </div>
-                    <small class="hint">For your HomeBrain's own Nextcloud, the row offers a one-click
-                        <em>Add HomeBrain user</em> instead. Use this form for external instances.</small>
-                </div>
-
-                <div hidden id="details-nc-local" class="conn-form">
-                    <div class="form-grid fields-2 fields-end">
-                        <div>
-                            <label for="nc-local-user">User</label>
-                            <select id="nc-local-user" onchange="connNcLocalUserPicked()"></select>
-                        </div>
-                        <div id="nc-local-pass-wrap">
-                            <label for="nc-local-pass">Password</label>
-                            <input type="password" id="nc-local-pass" placeholder="That user's Nextcloud password"
-                                   onkeydown="if (event.key === 'Enter') { event.preventDefault(); connNcAddLocalSubmit(); }">
-                        </div>
-                    </div>
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connNcAddLocalSubmit()">Add</button>
-                        <button onclick="closeForm('details-nc-local')">Cancel</button>
-                        <small id="nc-local-hint" class="muted"></small>
-                    </div>
-                    <small class="hint">We mint an app password against this HomeBrain's Nextcloud — the login
-                        password is used once and never stored.</small>
+                    <small class="hint">In that Nextcloud: Settings → Security → Create new app password.</small>
                 </div>
 
                 <div hidden id="details-email" class="conn-form">
@@ -324,71 +341,15 @@
                 <details class="mt">
                     <summary class="small muted">Troubleshoot</summary>
                     <div class="form-actions">
-                        <button onclick="connReconcile()" id="conn-reconcile-btn">Re-sync agent</button>
-                        <button onclick="connRefresh()">Refresh</button>
+                        <button onclick="connTest()">Test connections</button>
+                        <button onclick="connReconcile()" id="conn-reconcile-btn">Connect everything again</button>
                     </div>
                 </details>
             </section>
 
-            <section class="section" id="channels-card">
-                <h3>Messaging Channels</h3>
-                <p class="lede">How people reach your agent. Link a messenger so you can chat from your phone.
-                    Telegram can read what you and the agent send through its bot — it is the one path on this
-                    box that a third party can read.</p>
-                <div id="channel-rows" class="row-list"></div>
-                <small id="channel-msg" class="hint" style="min-height:1em;"></small>
-
-                <div hidden id="details-telegram" class="conn-form">
-                    <p class="small"><strong>1. Connect your bot</strong><br>
-                        The BotFather token connects HomeBrain to your bot. You will pair your own Telegram account next.</p>
-                    <input type="password" id="tg-token" placeholder="Bot token from @BotFather" autocomplete="off"
-                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelTelegramAdd(); }">
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="channelTelegramAdd()">Link</button>
-                        <button onclick="closeForm('details-telegram')">Cancel</button>
-                    </div>
-                    <small class="hint">Open Telegram → search <strong>@BotFather</strong> → send <code>/newbot</code>
-                        → follow the prompts → paste the token above. Then message your bot and approve its pairing code.</small>
-                </div>
-
-                <div hidden id="details-telegram-pair" class="conn-form">
-                    <p class="small"><strong>2. Pair your Telegram account</strong></p>
-                    <ol class="small">
-                        <li>Open a chat with <strong>your new bot</strong> in Telegram, not @BotFather.</li>
-                        <li>Tap <strong>Start</strong> or send a message. Your bot replies with a <strong>pairing code</strong>.</li>
-                        <li>Paste that code below and click <strong>Approve</strong>. The code is different from the BotFather token.</li>
-                    </ol>
-                    <input type="text" id="tg-pair-code" placeholder="Pairing code (e.g. U43BU8JG)"
-                           style="text-transform:uppercase;"
-                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelTelegramPair(); }">
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="channelTelegramPair()">Approve</button>
-                        <button onclick="closeForm('details-telegram-pair')">Cancel</button>
-                    </div>
-                    <small class="hint">Your agent can reply to you after approval. Only approve a code from your own Telegram chat.</small>
-                </div>
-
-                <div hidden id="details-email-channel" class="conn-form">
-                    <p class="small muted" id="em-ch-to"></p>
-                    <label for="em-ch-from">Owner From addresses (who may prompt)</label>
-                    <input type="text" id="em-ch-from" placeholder="you@example.com, other@example.com"
-                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelEmailSave(true); }">
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="channelEmailSave(true)">Enable</button>
-                        <button onclick="closeForm('details-email-channel')">Cancel</button>
-                    </div>
-                    <small class="hint">Write to the agent address from one of these personal addresses — not from the agent mailbox itself. A reply to a healthcheck alert from an allowlisted address also wakes the agent. HomeBrain does not send the reply; the agent drafts (or sends, if you enabled that).</small>
-                </div>
-            </section>
-
             <section class="section" id="media-delivery-card" style="display:none;">
-                <h3>Media delivery</h3>
-                <p class="lede">Images and videos requested through the agent are sent to this paired Telegram DM.
-                    Dashboard generations stay here.</p>
-                <label for="media-delivery-target">Telegram recipient</label>
-                <select id="media-delivery-target"><option value="">Disabled</option></select>
-                <div class="form-actions"><button onclick="saveMediaDelivery()">Save recipient</button></div>
-                <small id="media-delivery-msg" class="hint"></small>
+                <h3>Not delivered</h3>
+                <p class="lede">These pictures and videos did not reach Telegram.</p>
                 <div id="media-jobs" class="row-list"></div>
             </section>
 
@@ -426,7 +387,8 @@
                     photo backup. Tick Vault or Home Assistant if they should have those too. One password
                     opens everything you ticked. Choose Set up phone to walk through their apps again without changing their password.</p>
                 <p class="lede">With your AI assistant on Telegram, <strong>assistant +</strong> gives a person their own:
-                    its own memory and chats, working with their files. Only yours can change HomeBrain's settings.</p>
+                    its own memory and chats, working with their files. Only yours can change HomeBrain's settings.
+                    If you are also one of these people, choose <strong>This is me</strong> there.</p>
                 <p class="lede">The dashboard stays yours, behind the master password. Home Assistant has no
                     per-device permissions, so a person you add there can control every device.</p>
                 <div id="household-errors"></div>

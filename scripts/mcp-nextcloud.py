@@ -613,7 +613,8 @@ def _ensure_dav_parents(account, dest_file: str) -> dict | None:
 
 def t_list_accounts(_args: dict) -> dict:
     accounts = [{"name": a.get("name"), "base_url": a.get("base_url"),
-                 "user": a.get("user")} for a in _accounts()]
+                 "user": a.get("user"),
+                 **({"owner": True} if a.get("owner") else {})} for a in _accounts()]
     return ok(accounts=accounts, total=len(accounts),
               hint=("Pass `account: <name>` on other tools to pick one. "
                     "Single-account installs default to the only entry."))
@@ -1550,7 +1551,7 @@ _ACCOUNT_PROP = {
 
 TOOLS = [
     {"name": "nc.list_accounts",
-     "description": "List Nextcloud accounts (name, url, user).",
+     "description": "List Nextcloud accounts (name, url, user). `owner` marks the box owner's own.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "nc.health",
      "description": "Check Nextcloud reachability and report version.",

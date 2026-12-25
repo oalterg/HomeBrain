@@ -3834,7 +3834,7 @@ def submit_media(body, kind, source="dashboard", person=None):
     elif source == "mcp":
         target = media_jobs.delivery_target()
     if source == "mcp" and not target:
-        return {"error": "Choose a paired Telegram recipient in the dashboard's Media delivery settings first."}, 409
+        return {"error": "Connect your Telegram in the dashboard's AI tab first."}, 409
     ready = (video_ready() if kind == "video" else picture_ready()) if model == picture.default_model(kind) else picture.runtime_ready(get_platform(), kind=kind, model=model)
     if not ready:
         return {"error": f"{picture.MODELS[model]['name']} is not available on this box."}, 404
@@ -6068,8 +6068,10 @@ def list_household_members():
         vault_known=vault_known, ha_known=ha_known,
         owner_vault_id=env.get("VAULT_OWNER_ID", ""), nc_known=accounts is not None)
     assistants = household_agents.chats(integrations.OPENCLAW_DIR)
+    owner_person = integrations.owner_person()
     for member in roster["members"]:
-        member["assistant"] = member["user"] in assistants
+        member["is_owner"] = member["user"] == owner_person
+        member["assistant"] = member["is_owner"] or member["user"] in assistants
         if member["vault"]:
             member["vault_email"] = vault_account.vault_email(member["user"])
     roster["errors"] = errors
@@ -6549,6 +6551,11 @@ def household_assistant_bot():
         return jsonify({"error": str(e)}), 502
 
 
+@app.route("/api/household/assistant/waiting")
+def household_assistant_waiting():
+    return jsonify({"people": household_agents.waiting(integrations.OPENCLAW_DIR)})
+
+
 @app.route("/api/household/members/<user>/assistant", methods=["POST", "DELETE"])
 @limiter.limit("10 per minute")
 @account_mutation
@@ -6562,8 +6569,12 @@ def household_member_assistant(user):
         info = nc_occ_json("user:info", user)
     except NextcloudError:
         return jsonify({"error": "They need a Files account first."}), 400
-    code = (request.get_json(silent=True) or {}).get("code", "")
-    body, status = integrations.connect_member(user, info.get("display_name") or user, code)
+    values = request.get_json(silent=True) or {}
+    name = info.get("display_name") or user
+    if str(values.get("owner")).lower() == "true":
+        body, status = integrations.connect_owner(user, name)
+    else:
+        body, status = integrations.connect_member(user, name, values.get("code", ""))
     return jsonify(body), status
 
 

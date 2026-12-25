@@ -14,12 +14,10 @@ _AWAY = " You stop working while it runs, so tell the owner before you call it."
 # name: (method, dashboard route, what it does, {value: what goes in it})
 SETTINGS = {
     # People
-    "telegram_pair": ("POST", "/api/channels/telegram/pair",
-                      "Connect the owner's own Telegram, once. For anyone else use household_assistant_add.",
-                      {"code": "the pairing code the bot sent them"}),
     "telegram_status": ("GET", "/api/channels/status", "How people reach you: Telegram bot and email.", {}),
     "telegram_bot_set": ("POST", "/api/channels/telegram/add", "Connect a Telegram bot, or replace the current one.",
-                         {"token": "bot token from @BotFather"}),
+                         {"token": "bot token from @BotFather",
+                          "start": "only for the second call, when the first one returned a link"}),
     "telegram_bot_remove": ("POST", "/api/channels/telegram/remove", "Disconnect the Telegram bot. Ends every Telegram chat with you.", {}),
     "household_members": ("GET", "/api/household/members", "Everyone with an account, and which services they have.", {}),
     "household_member": ("GET", "/api/household/members/{user}", "One person's devices, storage and quota.", _MEMBER),
@@ -30,7 +28,8 @@ SETTINGS = {
                                   {**_MEMBER, "services": 'list of "vault", "home"', "password": "their Files password, only if asked for"}),
     "household_assistant_add": ("POST", "/api/household/members/{user}/assistant",
                                 "Give a person their own assistant on Telegram, with their files. They need an account first.",
-                                {**_MEMBER, "code": "the pairing code the bot sent them"}),
+                                {**_MEMBER, "code": "the pairing code the bot sent them",
+                                 "owner": "true instead of a code, if the owner is this person: you get their files yourself"}),
     "household_assistant_remove": ("DELETE", "/api/household/members/{user}/assistant",
                                    "End a person's chat with their assistant. Its notes stay until the person is removed.", _MEMBER),
     "household_member_password": ("POST", "/api/household/members/{user}/password", "Give a person a new password for all their services. Returns it.", _MEMBER),

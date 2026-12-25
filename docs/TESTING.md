@@ -249,12 +249,15 @@ default Vault bootstrap.
 
 ### General
 
-- [ ] Dashboard → Status tab shows the **Connections** card with five rows.
-- [ ] On a fresh box, `homebrain-self` is the only row marked `wired`; the
-      rest are `not configured`.
-- [ ] Clicking **Apply & restart agent** runs `/api/integrations/reconcile`,
-      OpenClaw daemon restarts within ~10 s, no errors in
-      `journalctl -u homebrain-manager`.
+- [ ] Dashboard → Status tab counts the connected services.
+- [ ] Some minutes after the first boot, and after the update to the version
+      that brought this, AI → **What it can use** shows Nextcloud and Home
+      Assistant as connected, without any click.
+- [ ] Disconnect Home Assistant and restart `homebrain-manager` → it stays
+      off. **Connect** brings it back. Home Assistant → Profile → Security
+      lists one token "HomeBrain assistant", not two.
+- [ ] Troubleshoot → **Test connections** names each service and says that it
+      works.
 
 ### Self MCP (`homebrain-self`)
 
@@ -265,9 +268,8 @@ default Vault bootstrap.
 
 ### Home Assistant
 
-- [ ] Generate LLAT in HA → Profile → Security; paste into the dashboard;
-      Connect → row flips to `wired`.
-- [ ] `connTest('homeassistant')` lists 5 tools.
+- [ ] Another Home Assistant: generate an LLAT there (Profile → Security) and
+      add it under **Another Home Assistant…** → it is listed in the row.
 - [ ] `ha.call_service` with `homeassistant.restart` restarts HA.
 - [ ] Device setup: `sudo -u homebrain python3 scripts/e2e/ha_device_setup.py
       <entity of a device> --write --zigbee` prints `PASS` (without flags it
@@ -324,13 +326,18 @@ Telegram is the only OpenClaw channel and is bundled in core. Email
 prompts are a HomeBrain daemon (`email_channel.json`), not
 `.channels.email`.
 
-- [ ] Paste a bot token → row flips to configured; daemon restarts.
-- [ ] Send `/pair` from the bot, approve the code in the dashboard
-      (`openclaw pairing approve telegram <code> --notify`) → DM works.
+- [ ] Paste a bot token → **Connect your Telegram** opens. **Open Telegram**
+      there and tap Start → the window closes by itself, the bot says that
+      you are connected, and after half a minute it answers. Somebody else who
+      writes to the bot in the meantime is not connected.
 - [ ] Household → **assistant +** for a member, who scans the QR code and
-      taps Start; the owner types their code → the bot tells them that they
-      are approved, and their own agent answers. Pasting the code to the
-      owner's agent does the same.
+      taps Start → their Telegram name and code appear. Choose them,
+      **Connect** → the bot tells them that they are approved, and their own
+      agent answers. It uses the name from Household, also when the Telegram
+      name differs. Pasting the code to the owner's agent does the same.
+- [ ] Household → **assistant +** for the person who is also the owner →
+      **This is me** → the owner's own agent opens that person's files, in the
+      chat that it already has.
 - [ ] The member's agent knows their name, opens their files, runs
       `sudo -n true`, and cannot change a HomeBrain setting. A picture, a
       ping and a reminder that they ask for reach them, not the owner.
@@ -352,7 +359,7 @@ that toggle is on). HomeBrain does not SMTP the model's last token.
 
 - [ ] `systemctl is-active homebrain-email-watch` → `active` (OpenClaw present)
 - [ ] Flag a dedicated agent mailbox, `allow_from` = `CLOUD_EMAIL`
-      (distinct address), Enable on Messaging Channels → Email.
+      (distinct address), Enable in AI → Chat → Email.
 - [ ] Enable with From = agent mailbox address is refused.
 - [ ] Mail from `CLOUD_EMAIL` to the agent address starts an isolated
       `email-in` turn; Telegram DM session is untouched. Reply path is a
