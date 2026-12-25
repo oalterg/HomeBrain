@@ -3194,6 +3194,13 @@ def mesh_sign():
     return jsonify(res), (400 if res.get("error") else 200)
 
 
+@app.route("/api/mesh/deny", methods=["POST"])
+@limiter.limit("20 per minute")
+def mesh_deny():
+    res = mesh.lock_deny((request.get_json(silent=True) or {}).get("nodekey", ""))
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
 @app.route("/api/mesh/disconnect", methods=["POST"])
 @limiter.limit("3 per minute")
 def mesh_disconnect():

@@ -110,6 +110,7 @@ SETTINGS = {
     "remote_access_resume": ("POST", "/api/mesh/resume", "Continue as the device a restored backup came from.", {}),
     "remote_access_lock": ("POST", "/api/mesh/lock", "Require this box's signature for new devices.", {}),
     "remote_access_sign": ("POST", "/api/mesh/sign", "Sign a new device.", {"nodekey": "from remote_access"}),
+    "remote_access_deny": ("POST", "/api/mesh/deny", "Turn down a new device. It stays blocked.", {"nodekey": "from remote_access"}),
     "remote_access_off": ("POST", "/api/mesh/disconnect", "Turn remote access off.", {}),
     "network": ("GET", "/api/network/info", "IP address, gateway, and a free static address.", {}),
     "network_static": ("POST", "/api/network/pin", "Set a static address. It reverts by itself unless you then call network_confirm.",

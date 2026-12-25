@@ -671,6 +671,8 @@ release's source, and by nothing else. Treat each as unproven until ticked.
 - [ ] **Turn on the lock**: two secrets are shown once; devices already in the
       network keep working; a newly added phone appears under **Waiting** and
       works only after **Approve**.
+- [ ] **Deny** a waiting device: it moves to **Denied devices**, stays there after a
+      reload and still cannot reach the box. **Approve** there lets it in.
 - [ ] Health check: `sudo tailscale down` → next run reports remote access
       down (crit); `sudo tailscale up` → recovers.
 - [ ] Box-to-box: a second box on the same network uses this one's replica

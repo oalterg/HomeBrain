@@ -53,6 +53,10 @@ DASHBOARD = (NAMES["dashboard"]["port"], "http://127.0.0.1:8000")
 # knock each other off the network.
 IDENTITY_FILE = "/var/lib/homebrain/mesh_identity.state"
 
+# Device keys the owner turned down. The lock already blocks them; this only
+# keeps them from asking again. A device that signs in anew gets a new key.
+DENIED_FILE = "/var/lib/homebrain/mesh_denied.json"
+
 # Printed when a feature is switched off for the owner's network. The CLI then
 # either waits or exits 0 (cmd/tailscale/cli enableFeatureInteractive), so the
 # link — not the exit code — is the signal.
@@ -177,14 +181,19 @@ def status():
         return out
 
     lock = _json(["lock", "status", "--json"]) or {}
+    denied = _denied()
     out["lock"] = {
         "enabled": bool(lock.get("Enabled")),
         # This box's own key is signed. False on a locked network means the
         # box is locked out and must be signed from a trusted device.
         "signed": bool(lock.get("NodeKeySigned")),
         "pending": [
+            # No name means the device of someone the box is shared with:
+            # Tailscale hides those names from the sharer.
             {"name": (p.get("DNSName") or "").rstrip("."),
-             "nodekey": p.get("NodeKey") or ""}
+             "ip": (p.get("TailscaleIPs") or [""])[0],
+             "nodekey": p.get("NodeKey") or "",
+             "denied": p.get("NodeKey") in denied}
             for p in (lock.get("FilteredPeers") or [])
             if _NODEKEY.match(p.get("NodeKey") or "")
         ],
@@ -390,6 +399,27 @@ def lock_sign(nodekey):
     rc, out = run(["lock", "sign", nodekey], timeout=30)
     if rc != 0:
         return {"error": ((out or "").strip().splitlines() or ["failed"])[-1][:200]}
+    return {"ok": True}
+
+
+def _denied():
+    try:
+        with open(DENIED_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def lock_deny(nodekey):
+    """Turn down one waiting device. It stays blocked, and lock_sign still works."""
+    lock = _json(["lock", "status", "--json"]) or {}
+    waiting = [p.get("NodeKey") for p in (lock.get("FilteredPeers") or [])]
+    if nodekey not in waiting:
+        return {"error": "That device is no longer waiting."}
+    # Keys that are no longer waiting drop out here, so the list cannot grow.
+    keep = [k for k in _denied() if k in waiting and k != nodekey]
+    with open(DENIED_FILE, "w") as f:
+        json.dump(keep + [nodekey], f)
     return {"ok": True}
 
 
