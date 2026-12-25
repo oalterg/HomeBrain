@@ -1433,14 +1433,23 @@ def get_lan_ip():
 
 
 def _is_lan_request():
-    """True when the browser reached the dashboard via a LAN address."""
+    """True when the browser reached the dashboard from the home network.
+
+    The browser writes the Host header and the private network passes it on
+    unchecked, so a home name proves nothing there. tailscaled hands requests
+    over on loopback and always sets X-Forwarded-For. Caddy, the home network's
+    way in, arrives over the Docker bridge, and the box's own tools forward
+    nothing.
+    """
     try:
         host = request.host.split(":", 1)[0].lower()
     except RuntimeError:
         return False
+    if request.remote_addr in ("127.0.0.1", "::1") and "X-Forwarded-For" in request.headers:
+        return False
     if host in ("localhost", "127.0.0.1", "[::1]"):
         return True
-    if host.endswith(".local"):
+    if host in activation.LAN_NAMES:
         return True
     if re.match(r"^10\.", host):
         return True
