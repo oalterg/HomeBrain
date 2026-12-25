@@ -11,7 +11,9 @@ set -euo pipefail
 #   - Stops all services cleanly
 #   - Destroys ALL Docker named volumes
 #   - Wipes all user data (Nextcloud, HA, Vault, OpenClaw workspace, tokens, etc.)
+#   - Removes the AI services, so the setup wizard installs them again
 #   - Optionally wipes AI models (default) and/or AI runtime binaries
+#   - Deletes the logs of the previous owner
 #   - Deletes .env, .secret_key, and all setup markers
 #   - Reboots the device back into the first-boot setup wizard, which mints the
 #     new master password and recovery phrase (see app.py:start_setup)
@@ -108,8 +110,17 @@ write_status "running" "Nuclear reset in progress — stopping services..."
 
 # --- 1. Clean shutdown -------------------------------------------------
 
+# Whatever still runs writes its files back after the wipe below.
+log "Stopping AI setup, watchers and media jobs..."
+systemctl stop homebrain-ai-setup homebrain-ha-watch homebrain-email-watch \
+    homebrain-media homebrain-picture homebrain-video 2>/dev/null || true
+
+# The gateway is a user unit: without the runtime dir systemctl cannot reach it.
+# Left enabled, it starts after the reboot and writes a stub openclaw.json,
+# which the next AI setup would keep instead of seeding our own.
 log "Stopping OpenClaw daemon (if running)..."
-sudo -u homebrain openclaw daemon stop 2>/dev/null || true
+sudo -u homebrain XDG_RUNTIME_DIR="/run/user/$(id -u homebrain)" \
+    systemctl --user disable --now openclaw-gateway 2>/dev/null || true
 pkill -x "openclaw" 2>/dev/null || true
 
 log "Stopping llama-server and whisper-server..."
@@ -176,8 +187,26 @@ fi
 log "Wiping Vault data..."
 rm -rf -- "${VAULT_DATA_DIR:-/home/homebrain/vault-data}" 2>/dev/null || true
 
-log "Wiping OpenClaw workspace, tokens, and MCP state..."
-rm -rf -- "${HOMEBRAIN_HOME:-/home/homebrain}/.openclaw" 2>/dev/null || true
+# .update-captures: copies of its database and credentials that OpenClaw keeps
+# beside its folder when it migrates. llama-prompt-cache: past conversations.
+log "Wiping OpenClaw workspace, tokens, MCP state, and cached conversations..."
+HB_HOME="${HOMEBRAIN_HOME:-/home/homebrain}"
+rm -rf -- "$HB_HOME/.openclaw" "$HB_HOME/.openclaw.update-captures" \
+    "$HB_HOME/ai-runtime/llama-prompt-cache" 2>/dev/null || true
+
+log "Wiping generated pictures and videos..."
+find "$HB_HOME/pictures" "$HB_HOME/videos" "$HB_HOME/ComfyUI/output" \
+    -mindepth 1 -delete 2>/dev/null || true
+rm -f -- "$HB_HOME/picture-comfy.log" "$HB_HOME/video-comfy.log" 2>/dev/null || true
+
+# ai_stack_installed (common.sh) takes the openclaw command plus the llama unit
+# for a working install, and the wizard then skips the AI. Remove both, and the
+# units that belong to them; the setup writes them again.
+log "Removing the AI services..."
+rm -rf /etc/systemd/system/{llama-server,whisper-server,whisper-proxy}.service{,.d}
+rm -rf -- "$HB_HOME"/.config/systemd/user/openclaw-gateway.service*
+npm uninstall -g openclaw >/dev/null 2>&1 || true
+systemctl daemon-reload 2>/dev/null || true
 
 if [[ "$WIPE_AI_MODELS" == "true" ]]; then
     log "Wiping AI models (as requested)..."
@@ -208,6 +237,7 @@ rm -f "$INSTALL_DIR/.setup_started" 2>/dev/null || true
 rm -f "$INSTALL_DIR/install_creds.json" 2>/dev/null || true
 rm -f "$INSTALL_DIR/.install_creds_staging" 2>/dev/null || true
 rm -f "$INSTALL_DIR/.first_boot_update_done" 2>/dev/null || true
+rm -f "$INSTALL_DIR/.ai_setup_state" 2>/dev/null || true
 rm -f "$INSTALL_DIR/docker-compose.override.yml" 2>/dev/null || true
 # Survived a reset and made the next fresh install describe itself as a restore
 # in the wizard, naming an archive from the box that no longer exists.
@@ -217,6 +247,21 @@ rm -f /var/lib/homebrain/member_escrow.wrap 2>/dev/null || true
 rm -f /var/lib/homebrain/activation.json 2>/dev/null || true
 rm -f /var/lib/homebrain/mesh_identity.state 2>/dev/null || true
 rm -f /var/lib/tailscale/tailscaled.state.before-resume 2>/dev/null || true
+# The rest of the state folder: media jobs with their prompts, watcher and
+# health state, the owner's vault record. Locks may be held, gpu-recover.* is
+# about the hardware, and the other two are written fresh by this script.
+find /var/lib/homebrain -mindepth 1 -maxdepth 1 ! -name '*.lock' ! -name 'gpu-recover.*' \
+    ! -name nighttime.json ! -name backup_epoch.json -exec rm -rf {} + 2>/dev/null || true
+
+# The audit logs record what the assistant did for the owner, and its journal
+# (copied to syslog) the rest. This reset's own log stays. The pause lets the
+# rotated journal files age past the 1 s that --vacuum-time keeps.
+log "Deleting logs..."
+find "$LOG_DIR" -type f ! -name "$(basename "$LOG_FILE")" -delete 2>/dev/null || true
+rm -f /var/log/syslog* 2>/dev/null || true
+journalctl --rotate 2>/dev/null || true
+sleep 2
+journalctl --vacuum-time=1s 2>/dev/null || true
 
 log "Removing backup cron..."
 rm -f /etc/cron.d/homebrain-backup 2>/dev/null || true
