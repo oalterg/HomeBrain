@@ -48,6 +48,12 @@ SETTINGS = {
     "camera_ftp_remove": ("POST", "/api/ftp/delete", "Delete an FTP login.", {"ftp_user": "login"}),
 
     # Accounts you work with
+    "email_create": ("POST", "/api/integrations/email/create",
+                     "Get an email address of your own. AgentMail hosts it and can read its mail. "
+                     "It emails the owner a 6-digit code: ask them for it, then email_create_confirm.",
+                     {"owner_email": "the owner's own address; the saved one when left out"}),
+    "email_create_confirm": ("POST", "/api/integrations/email/create/confirm",
+                             "Finish that. The owner can then write to you by email.", {"code": "the 6 digits"}),
     "email_add": ("POST", "/api/integrations/email/add", "Connect a mailbox.",
                   {"name": "label", "user": "address", "password": "app password", "imap_host": "", "imap_port": "993",
                    "smtp_host": "", "smtp_port": "587", "agent_mailbox": "true if it is your own mailbox"}),

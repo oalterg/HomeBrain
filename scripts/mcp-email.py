@@ -661,6 +661,9 @@ def t_draft(args: dict) -> dict:
     chat_id = args.get("_chat_id")
     if not all([to, subject]):
         return err("to and subject are required")
+    if acc.get("imap_host") == "imap.agentmail.to":  # its Drafts folder always reads as empty
+        return err(f"'{name}' keeps no drafts",
+                   hint="Show the text to the owner here, or send it.")
     summary = f"Email: create DRAFT to {to} via '{name}', subject '{subject}'"
     if not confirm:
         action_id = Consent.issue("email", summary,

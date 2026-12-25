@@ -34,6 +34,7 @@ def _payload(**overrides):
         telegram_paired=False,
         backup_scheduled=False,
         offsite_enabled=False,
+        agent_mailbox=True,
         skips={},
         phone_members=0,
         phone_with_device=0,

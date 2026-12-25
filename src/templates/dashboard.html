@@ -269,6 +269,37 @@
                         password is used once and never stored.</small>
                 </div>
 
+                <div hidden id="details-email-create" class="conn-form">
+                    <div id="em-create-start">
+                        <label for="em-create-owner">Your own email address</label>
+                        <input type="email" id="em-create-owner" placeholder="you@example.com"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailCreate(); }">
+                        <div class="form-actions">
+                            <button class="btn-primary" id="em-create-btn" onclick="connEmailCreate()">Get an address</button>
+                            <button onclick="closeForm('details-email-create')">Cancel</button>
+                        </div>
+                        <small class="hint">HomeBrain creates a free mailbox for your agent at
+                            <a href="https://www.agentmail.to" target="_blank" rel="noopener">AgentMail</a>, a US company.
+                            It gets your address, and it can read the agent's mail. By continuing you accept its
+                            <a href="https://www.agentmail.to/legal/terms" target="_blank" rel="noopener">terms</a> and
+                            <a href="https://www.agentmail.to/legal/privacy" target="_blank" rel="noopener">privacy notice</a>.
+                            For another provider, use Add account.</small>
+                    </div>
+                    <div hidden id="em-create-confirm">
+                        <p>Your agent's address: <strong id="em-create-address"></strong></p>
+                        <label for="em-create-code" id="em-create-code-label"></label>
+                        <input type="text" id="em-create-code" inputmode="numeric" autocomplete="one-time-code"
+                               maxlength="7" placeholder="123456"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailCreateConfirm(); }">
+                        <div class="form-actions">
+                            <button class="btn-primary" id="em-create-confirm-btn" onclick="connEmailCreateConfirm()">Confirm</button>
+                            <button onclick="emailCreateStage(false)">Start over</button>
+                        </div>
+                        <small class="hint">After that your agent can email you, and mail from your address gives it a task.
+                            It writes to other people only if you allow that under Add account.</small>
+                    </div>
+                </div>
+
                 <div hidden id="details-email" class="conn-form">
                     <div class="form-grid fields-2">
                         <input type="text"     id="em-name"      placeholder="Label (e.g. Agent)">
@@ -333,8 +364,8 @@
             <section class="section" id="channels-card">
                 <h3>Messaging Channels</h3>
                 <p class="lede">How people reach your agent. Link a messenger so you can chat from your phone.
-                    Telegram can read what you and the agent send through its bot — it is the one path on this
-                    box that a third party can read.</p>
+                    Telegram can read what you and the agent send through its bot, and a mail provider can read the
+                    agent's mail.</p>
                 <div id="channel-rows" class="row-list"></div>
                 <small id="channel-msg" class="hint" style="min-height:1em;"></small>
 

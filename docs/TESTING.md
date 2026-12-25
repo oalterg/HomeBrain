@@ -317,6 +317,16 @@ default Vault bootstrap.
       returns `role: "agent_mailbox"` and the address; the agent can name
       it on a fresh Telegram turn.
 
+### An address made by the box (GPU only)
+
+Automated with stand-ins for AgentMail: `scripts/e2e/agent_address.py`.
+
+- [ ] Status → **Give your agent an email address** → your address → the code
+      arrives from AgentMail → Confirm. A test email arrives from the new address.
+- [ ] Reply to it with a task → one `email-in` turn, answered by email. Reading
+      can take up to 5 minutes to start after the code.
+- [ ] In Telegram: "get yourself an email address" does the same by chat.
+
 ### Channel linking — Telegram (stock upstream OpenClaw)
 
 HomeBrain runs **stock npm `openclaw`** (no fork, no channel plugins).

@@ -5323,6 +5323,7 @@ def activation_status():
         telegram_paired=activation.telegram_is_paired(),
         backup_scheduled=activation.backup_is_scheduled(),
         offsite_enabled=activation.offsite_is_enabled(env),
+        agent_mailbox=bool(integrations.agent_mailbox_addrs()),
         skips=activation.load_skips(),
         phone_members=members,
         phone_with_device=with_device,

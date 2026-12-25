@@ -788,8 +788,12 @@ async function connRefresh() {
                 buttons.push(`<button class="${cta}" onclick="openDetails('details-ha','ha-name')">Add external HA…</button>`);
             }
             if (it.key === 'email') {
-                const cta = (it.accounts || []).length > 0 ? '' : 'btn-primary';
-                buttons.push(`<button class="${cta}" onclick="openDetails('details-email','em-name')">Add account…</button>`);
+                if (!(it.accounts || []).some(a => a.agent_mailbox)) {
+                    const waiting = (it.pending_address || {}).address;
+                    window._emailCreate = it;
+                    buttons.push(`<button class="btn-primary" onclick="openEmailCreate()">${waiting ? 'Enter code…' : 'Get an address…'}</button>`);
+                }
+                buttons.push(`<button onclick="openDetails('details-email','em-name')">Add account…</button>`);
             }
             if (it.key === 'vault') {
                 if (!it.wired) buttons.push(`<button class="btn-primary" onclick="openDetails('vault-mcp')">Configure…</button>`);
@@ -1128,6 +1132,69 @@ async function connEmailAdd() {
             .forEach(id => document.getElementById(id).value = '');
         closeForm('details-email');
         channelRefresh();
+    }
+    connRefresh();
+}
+
+function emailCreateStage(waiting) {
+    document.getElementById('em-create-start').hidden = waiting;
+    document.getElementById('em-create-confirm').hidden = !waiting;
+}
+
+function openEmailCreate(created) {
+    const em = window._emailCreate || {};
+    const p = created || em.pending_address || {};
+    document.getElementById('em-create-owner').value = p.owner_email || em.owner_email || '';
+    document.getElementById('em-create-address').innerText = p.address || '';
+    document.getElementById('em-create-code-label').innerText = `Code that AgentMail sent to ${p.owner_email || ''}`;
+    emailCreateStage(!!p.address);
+    openDetails('details-email-create', p.address ? 'em-create-code' : 'em-create-owner');
+}
+
+async function emailCreatePost(btnId, busy, path, body) {
+    const btn = document.getElementById(btnId);
+    const label = btn.innerText;
+    const msg = document.getElementById('conn-msg');
+    btn.disabled = true;
+    btn.innerText = busy;
+    msg.innerText = '';
+    try {
+        const r = await fetch(path, {
+            method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) return d;
+        msg.innerText = d.error || 'Failed';
+    } catch (e) {
+        msg.innerText = 'Error: ' + e;
+    } finally {
+        btn.disabled = false;
+        btn.innerText = label;
+    }
+    return null;
+}
+
+async function connEmailCreate() {
+    const d = await emailCreatePost('em-create-btn', 'Creating…', '/api/integrations/email/create',
+        { owner_email: document.getElementById('em-create-owner').value.trim() });
+    if (d) openEmailCreate(d);
+    connRefresh();
+}
+
+async function connEmailCreateConfirm() {
+    const code = document.getElementById('em-create-code');
+    const d = await emailCreatePost('em-create-confirm-btn', 'Confirming…',
+        '/api/integrations/email/create/confirm', { code: code.value });
+    if (d) {
+        code.value = '';
+        closeForm('details-email-create');
+        document.getElementById('conn-msg').innerText = d.test_error
+            ? `${d.address} is connected, but the test email to you failed: ${d.test_error}`
+            : `${d.address} is connected. A test email is on its way to ${d.owner_email}. Reply to it to give your agent a task.`;
+        channelRefresh();
+        loadActivation();
     }
     connRefresh();
 }
@@ -4081,10 +4148,11 @@ async function loadActivation() {
 async function activationSkip(step) {
     const costs = {
         offsite: 'If this box burns, the copy on it burns with it.',
+        email: 'Your agent cannot send or receive email.',
         phone: 'Phones will show a certificate warning and cannot back up photos.',
     };
     if (!await hbConfirm({
-        title: step === 'offsite' ? 'Skip off-site copy?' : 'Skip phone setup?',
+        title: { offsite: 'Skip off-site copy?', email: 'Skip email?', phone: 'Skip phone setup?' }[step],
         body: costs[step] || '',
         confirm: 'Skip',
         danger: true,

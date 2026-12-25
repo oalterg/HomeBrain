@@ -7,6 +7,7 @@ Daemon SMTP of `openclaw agent` output is still later.
 System mail (alerts, Nextcloud) is sent from the agent mailbox, so replies
 reach the agent; `email.send_owner` mails only that address and is not
 behind the send_direct toggle.
+2026-12-25: the box can make the agent mailbox itself (below).
 **Date:** 2026-09-11
 **Essence:** Connected IMAP is not “the owner’s inbox the clerk may rummage.”
 An account the HomeBrain admin flags as an **agent mailbox** is the
@@ -26,6 +27,29 @@ the admin; household members do not get the agent),
 `scripts/mcp-email.py`, `src/integrations.py` (`add_email_account`,
 `_channel_status`),
 `scripts/ha_watch.py` (`wake_prompt`, `wrap_untrusted`, `wake_argv`).
+
+## An address made by the box
+
+Email → **Get an address**, or `homebrain.settings email_create` in chat. The
+owner enters their own address and then the 6-digit code that arrives there.
+HomeBrain picks a random name, signs up at AgentMail (`create_agent_address`),
+and after the code (`confirm_agent_address`) connects the mailbox as the agent
+mailbox, saves the owner email and turns on prompts from it.
+
+- **Why not shipped ready-made.** HomeBrain runs no servers and holds no
+  accounts for owners. A mail server on the box would need a public address and
+  port 25. AgentMail's terms forbid reselling, so each owner has their own free
+  account, tied to their address.
+- **Why the code.** Without a confirmed owner the mailbox refuses to send, and
+  IMAP cannot open the inbox (tested 2026-12-25).
+- **Who can read it.** AgentMail, a US company. The form says so. Any other
+  provider still works through **Add account**.
+- **Limits of the free plan** (its docs, 2026-12): 100 emails a day, a footer,
+  and at most 3 new recipients in the first hour, 5 on the first day and 10 in
+  the first week. Its Drafts folder always reads as empty, so `email.draft`
+  refuses there.
+- Removing the account in HomeBrain leaves the mailbox at AgentMail. The owner
+  can sign in at console.agentmail.to with their address.
 
 ---
 

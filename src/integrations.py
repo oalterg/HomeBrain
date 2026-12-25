@@ -36,10 +36,12 @@ import time
 from email.utils import parseaddr
 from typing import Any
 
+import requests
 from flask import jsonify, request, session
 
 import activation
 import household_agents
+import recovery
 
 # ---------------------------------------------------------------------------
 # Constants — single source of truth for paths used by the MCP servers too.
@@ -58,6 +60,7 @@ HA_ACCOUNTS_FILE = os.path.join(OPENCLAW_DIR, "ha_accounts.json")
 NC_ACCOUNTS_FILE = os.path.join(OPENCLAW_DIR, "nc_accounts.json")
 EMAIL_ACCOUNTS_FILE = os.path.join(OPENCLAW_DIR, "email_accounts.json")
 EMAIL_CHANNEL_FILE = os.path.join(OPENCLAW_DIR, "email_channel.json")
+EMAIL_SIGNUP_FILE = os.path.join(OPENCLAW_DIR, "email_signup.json")
 SELF_TOKEN_FILE = os.path.join(OPENCLAW_DIR, "homebrain.token")
 
 PYTHON_BIN = "/usr/bin/python3"
@@ -1267,14 +1270,91 @@ def send_owner_test(owner: str, sender: dict) -> str:
     msg["To"] = owner
     msg["Subject"] = "HomeBrain will email you here"
     whose = "your agent's mailbox" if sender.get("agent_mailbox") else "a connected inbox"
+    channel = _load_email_channel()
+    reply = ("\n\nReply to this email to give your agent a task."
+             if sender.get("agent_mailbox") and prompting_ready(channel)
+             and owner in channel["allow_from"] else "")
     msg.set_content(
         "This is the address HomeBrain uses to reach you: health alerts, "
         "Nextcloud notifications and calendar invites, and anything your agent "
-        f"emails you.\n\nIt was sent from {sender.get('user')}, {whose}.\n")
+        f"emails you.\n\nIt was sent from {sender.get('user')}, {whose}.{reply}\n")
     try:
         smtp_send(sender, password, msg, timeout=20)
     except Exception as e:
         return str(e)[:200]
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# An address of the agent's own, made by the box
+# ---------------------------------------------------------------------------
+# AgentMail creates a mailbox over its API. The account is the owner's: it is
+# tied to their email address, and HomeBrain holds nothing. Until they enter the
+# code AgentMail sends them, the mailbox can neither be read nor write to anyone
+# else, so it is only connected after that.
+
+AGENTMAIL_API = "https://api.agentmail.to/v0"
+
+
+def _agentmail(path: str, body: dict, key: str = "") -> tuple[int, dict]:
+    try:
+        r = requests.post(f"{AGENTMAIL_API}/{path}", json=body, timeout=20,
+                          headers={"Authorization": f"Bearer {key}"} if key else {})
+        reply = r.json()
+    except (requests.RequestException, ValueError) as e:
+        return 0, {"message": f"no usable answer ({type(e).__name__})"}
+    return r.status_code, reply if isinstance(reply, dict) else {}
+
+
+def pending_agent_address() -> dict:
+    """The address that waits for its code, or {}."""
+    try:
+        with open(EMAIL_SIGNUP_FILE) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def create_agent_address(owner: str) -> str:
+    """Make a mailbox under a random name and have the code sent to `owner`.
+    "" or the error."""
+    for _ in range(3):  # a name can be taken
+        name = "-".join([*recovery.generate_words()[:2], str(secrets.randbelow(9000) + 1000)])
+        status, reply = _agentmail("agent/sign-up", {"username": name, "human_email": owner})
+        if reply.get("code") != "resource_taken":
+            break
+    if status != 200 or not reply.get("api_key"):
+        logging.warning("AgentMail sign-up: HTTP %s %s", status, reply)
+        return f"AgentMail did not create the address: {reply.get('message') or status}"
+    # The only copy of the key, so it is stored before anything else happens.
+    _write_secret(EMAIL_SIGNUP_FILE, json.dumps({
+        "address": reply["inbox_id"], "owner_email": owner,
+        "password": _encrypt_secret(reply["api_key"])}))
+    return ""
+
+
+def confirm_agent_address(code: str) -> str:
+    """Enter the owner's code and connect the mailbox. "" or the error."""
+    from mcp_common import decrypt_secret
+    pending = pending_agent_address()
+    if not pending:
+        return "No address is waiting for a code."
+    code = "".join(c for c in code if c.isdigit())
+    if not code:
+        return "Enter the 6-digit code from the email."
+    key = decrypt_secret(pending["password"], _email_fernet_key())
+    status, reply = _agentmail("agent/verify", {"otp_code": code.zfill(6)}, key)
+    if status != 200 or not reply.get("verified"):
+        logging.warning("AgentMail verify: HTTP %s %s", status, reply)
+        return f"AgentMail did not accept the code: {reply.get('message') or status}"
+    address = pending["address"]
+    taken = any(a.get("name") == "Agent" for a in _load_email_accounts())
+    add_email_account(address if taken else "Agent", address, "imap.agentmail.to", 993,
+                      "smtp.agentmail.to", 465, key, agent_mailbox=True)
+    channel = _load_email_channel()
+    _save_email_channel({"enabled": True,
+                         "allow_from": [*channel["allow_from"], pending["owner_email"]]})
+    os.remove(EMAIL_SIGNUP_FILE)
     return ""
 
 
@@ -1334,6 +1414,8 @@ def integration_status(key: str) -> dict:
                                                     accounts)
         sender = _system_sender(accounts)
         info["owner_email"] = owner_email()
+        info["pending_address"] = {k: v for k, v in pending_agent_address().items()
+                                   if k != "password"}
         info["system_sender"] = ({"name": sender.get("name"), "user": sender.get("user"),
                                   "agent_mailbox": bool(sender.get("agent_mailbox"))}
                                  if sender else None)
@@ -1819,18 +1901,52 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         _refresh_email_mcp()
         return jsonify({"status": "ok", "enabled": enabled})
 
+    def _owner_address(raw: str) -> tuple[str, str]:
+        """(address, "") or ("", why not)."""
+        addr = normalize_email(raw)
+        if raw and ("@" not in addr or "." not in addr.rsplit("@", 1)[-1]):
+            return "", "That is not an email address."
+        if addr and addr in agent_mailbox_addrs():
+            return "", "That is the agent's own mailbox. Use your personal address."
+        return addr, ""
+
+    def email_create():
+        if not session.get("authenticated"):
+            return jsonify({"error": "unauthenticated"}), 401
+        body = request.get_json(silent=True) or {}
+        owner, err = _owner_address((body.get("owner_email") or "").strip() or owner_email())
+        err = err or ("" if owner else "Enter your own email address. The code goes there.")
+        err = err or create_agent_address(owner)
+        if err:
+            return jsonify({"error": err}), 400
+        return jsonify({"status": "code_sent", "owner_email": owner,
+                        "address": pending_agent_address()["address"]})
+
+    def email_create_confirm():
+        if not session.get("authenticated"):
+            return jsonify({"error": "unauthenticated"}), 401
+        body = request.get_json(silent=True) or {}
+        pending = pending_agent_address()
+        err = confirm_agent_address(str(body.get("code") or ""))
+        if err:
+            return jsonify({"error": err}), 400
+        from app import update_env_var
+        update_env_var("NOTIFY_EMAIL", pending["owner_email"])
+        _refresh_email_mcp()  # when another account had it wired already
+        reconcile_one("email")
+        _apply_nextcloud_mail_in_background()
+        return jsonify({"status": "connected", "address": pending["address"],
+                        "owner_email": pending["owner_email"],
+                        "test_error": send_owner_test(pending["owner_email"], _system_sender())})
+
     def email_owner_set():
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
-        raw = (body.get("owner_email") or "").strip()
-        addr = normalize_email(raw)
-        if raw and ("@" not in addr or "." not in addr.rsplit("@", 1)[-1]):
-            return jsonify({"error": "That is not an email address."}), 400
+        addr, err = _owner_address((body.get("owner_email") or "").strip())
+        if err:
+            return jsonify({"error": err}), 400
         accounts = _load_email_accounts()
-        if addr and addr in agent_mailbox_addrs(accounts):
-            return jsonify({"error": "That is the agent's own mailbox. "
-                                     "Use your personal address."}), 400
         from app import update_env_var
         if not update_env_var("NOTIFY_EMAIL", addr):
             return jsonify({"error": "could not update .env"}), 500
@@ -2133,6 +2249,14 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
     app.add_url_rule("/api/integrations/email/add",
                      "email_add",
                      limiter.limit("5 per minute")(email_add),
+                     methods=["POST"])
+    app.add_url_rule("/api/integrations/email/create",
+                     "email_create",
+                     limiter.limit("5 per minute")(email_create),
+                     methods=["POST"])
+    app.add_url_rule("/api/integrations/email/create/confirm",
+                     "email_create_confirm",
+                     limiter.limit("10 per minute")(email_create_confirm),
                      methods=["POST"])
     app.add_url_rule("/api/integrations/email/remove",
                      "email_remove", email_remove, methods=["POST"])

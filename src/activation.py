@@ -2,7 +2,7 @@
 
 Flask-free. The Status card and homebrain.setup_status share payload().
 Done is live state (paired Telegram, backup timer, off-site enabled,
-a household phone) plus explicit skips. Do not snapshot "paired" into
+an agent mailbox, a household phone) plus explicit skips. Do not snapshot "paired" into
 the skip file — a restore that already paired must stay quiet.
 """
 from __future__ import annotations
@@ -19,8 +19,9 @@ STATE_DIR = "/var/lib/homebrain"
 ACTIVATION_FILE = os.path.join(STATE_DIR, "activation.json")
 
 SKIP_OFFSITE = "offsite"
+SKIP_EMAIL = "email"
 SKIP_PHONE = "phone"
-SKIPPABLE = (SKIP_OFFSITE, SKIP_PHONE)
+SKIPPABLE = (SKIP_OFFSITE, SKIP_EMAIL, SKIP_PHONE)
 
 # Consequence-first copy. Buttons are verbs that exist on the dashboard.
 STEPS = {
@@ -69,6 +70,20 @@ STEPS = {
         "skip_cost": (
             "If this box burns, the copy on it burns with it."
         ),
+    },
+    "email": {
+        "id": "email",
+        "title": "Give your agent an email address",
+        "detail": (
+            "HomeBrain makes one. You enter your own address and the code "
+            "that arrives there. Then your agent can write to you, and you to it."
+        ),
+        "cta": "Get an address",
+        "tab": "ai",
+        "card": "integrations-card",
+        "skip": SKIP_EMAIL,
+        "skip_cta": "Skip — my agent needs no email",
+        "skip_cost": "Your agent cannot send or receive email.",
     },
     "phone": {
         "id": "phone",
@@ -228,6 +243,7 @@ def payload(
     telegram_paired: bool,
     backup_scheduled: bool,
     offsite_enabled: bool,
+    agent_mailbox: bool,
     skips: dict | None,
     phone_members: int,
     phone_with_device: int,
@@ -243,6 +259,8 @@ def payload(
         remaining.append(_step("backup"))
     if not offsite_enabled and not skips.get(SKIP_OFFSITE):
         remaining.append(_step("offsite"))
+    if has_gpu and not agent_mailbox and not skips.get(SKIP_EMAIL):
+        remaining.append(_step("email"))
     phone_done = bool(skips.get(SKIP_PHONE) or phone_with_device > 0)
     if not phone_done:
         remaining.append(_step("phone"))
