@@ -762,8 +762,10 @@ release's source, and by nothing else. Treat each as unproven until ticked.
     `camofox`) must be gone too — a plain `compose down` ignores inactive
     profiles
   - No old Nextcloud files, no old HA config, empty Vault, no `.openclaw` workspace remain
+  - No `.openclaw.update-captures`, `mcp-*-audit.log` or `/var/lib/homebrain/media` remain, and `journalctl` starts at the reset
   - AI models directory is gone (on GPU devices)
   - External backup drive is still mounted and previous archives are readable
+- [ ] Finish the wizard (GPU devices with automatic AI setup) → the AI installs by itself, nobody presses Install or Enable
 - [ ] Repeat with "Also delete AI runtime binaries" checked → after reset the `ai-runtime/` directory is empty (forces reinstall on next AI enable)
 - [ ] Power-loss / kill simulation: interrupt the nuclear script (or pull power) mid-run, reboot, re-trigger nuclear reset → second run completes cleanly without leaving the device in a broken state
 - [ ] Rate-limit verification: second attempt within 10 minutes is rejected with a clear message

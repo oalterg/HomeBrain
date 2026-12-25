@@ -59,7 +59,7 @@ function hbModal({ title, danger, wide, confirmLabel, cancelLabel, build, focus 
 
         const body = backdrop.querySelector('.modal-body');
         const errEl = backdrop.querySelector('.modal-error');
-        const getValue = build(body, () => submit());
+        const getValue = build(body);
 
         const close = value => {
             document.removeEventListener('keydown', onKey);
@@ -72,7 +72,14 @@ function hbModal({ title, danger, wide, confirmLabel, cancelLabel, build, focus 
         };
         const onKey = e => {
             if (e.key === 'Escape') close(null);
-            if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); submit(); }
+            // The only Enter handler. One on an input fires first, and a dialog
+            // opened by its answer would then take the same key press as its own.
+            // A held key repeats into that next dialog, so repeats don't count.
+            if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+                e.preventDefault();
+                if (e.repeat) return;
+                if (e.target.dataset.act === 'cancel') close(null); else submit();
+            }
         };
 
         backdrop.querySelector('[data-act="ok"]').onclick = submit;
@@ -94,7 +101,7 @@ async function hbConfirm({ title, body, detail, confirm, danger, requireText }) 
         danger,
         confirmLabel: confirm || (danger ? 'Delete' : 'Continue'),
         focus: requireText ? 'input' : null,
-        build: (root, submit) => {
+        build: root => {
             if (body) {
                 const p = document.createElement('p');
                 p.textContent = body;
@@ -115,7 +122,6 @@ async function hbConfirm({ title, body, detail, confirm, danger, requireText }) 
             input.type = 'text';
             input.autocomplete = 'off';
             input.placeholder = requireText;
-            input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
             root.append(label, input);
 
             return errEl => {
@@ -135,7 +141,7 @@ function hbPrompt({ title, body, label, value, type, confirm, allowEmpty }) {
         title,
         confirmLabel: confirm || 'Save',
         focus: 'input',
-        build: (root, submit) => {
+        build: root => {
             if (body) {
                 const p = document.createElement('p');
                 p.textContent = body;
@@ -149,7 +155,6 @@ function hbPrompt({ title, body, label, value, type, confirm, allowEmpty }) {
             const input = document.createElement('input');
             input.type = type || 'text';
             input.value = value || '';
-            input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
             root.appendChild(input);
 
             return errEl => {
@@ -4183,7 +4188,7 @@ async function showNuclearModal() {
         wide: true,
         confirmLabel: 'Wipe everything',
         focus: '#nuclear-current-pw',
-        build: (root, submit) => {
+        build: root => {
             root.innerHTML = `
                 <div class="notice notice-danger" style="margin-bottom:14px;">
                   <strong>This permanently destroys:</strong>
@@ -4212,8 +4217,6 @@ async function showNuclearModal() {
                   <input type="checkbox" id="nuclear-wipe-runtime">
                   <span>Also delete AI runtime binaries — forces a slow rebuild</span>
                 </label>`;
-            root.querySelector('#nuclear-phrase')
-                .addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
 
             return errEl => {
                 const pw = root.querySelector('#nuclear-current-pw').value;

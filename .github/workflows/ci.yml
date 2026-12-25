@@ -152,6 +152,15 @@ jobs:
         run: python3 scripts/e2e/nighttime.py
       - name: Household phone setup in Chromium (simulated services)
         run: python3 scripts/e2e/household_onboarding.py
+      - name: Restore asks for the backup's password in Chromium (simulated restore)
+        run: python3 scripts/e2e/restore_dialog.py
+
+  factory-reset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Factory reset end to end (wipes this runner)
+        run: sudo bash scripts/tests/test_nuclear_reset.sh --wipe-this-machine
 
   compose:
     runs-on: ubuntu-latest
