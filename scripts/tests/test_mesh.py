@@ -65,6 +65,7 @@ class Fake:
         self.serve = serve if serve is not None else {}
         self.refuse = refuse or {}       # verb -> (rc, output)
         self.calls = []
+        self.rules = None
         self._saved = mesh.run
         mesh.run = self
 
@@ -102,6 +103,8 @@ class Fake:
             return 0, ("You are initializing tailnet lock...\n"
                        "\tdisablement-secret:AAAA1111\n\tdisablement-secret:BBBB2222\n"
                        "Initialization complete.\n")
+        if argv[:2] == ["debug", "netmap"]:
+            return 0, json.dumps({"PacketFilterRules": self.rules})
         if argv[:2] == ["lock", "sign"]:
             return 0, ""
         raise AssertionError(f"unexpected tailscale call: {argv}")
@@ -315,6 +318,31 @@ def test_sign_rejects_anything_that_is_not_a_node_key():
         assert not any(c[:2] == ["lock", "sign"] for c in f.calls)
         assert mesh.lock_sign(KEY) == {"ok": True}
     finally:
+        f.close()
+
+
+def test_only_devices_that_reach_just_the_apps_are_approved_by_themselves():
+    def ports(*pairs):
+        return [{"IP": "*", "Ports": {"First": a, "Last": b}} for a, b in pairs]
+    everything, apps = ports((0, 65535)), ports((8443, 8443), (9443, 9443), (10000, 10000))
+    keys = {ip: "nodekey:" + str(i) * 64 for i, ip in enumerate(
+        ("100.64.0.1", "100.64.0.2", "100.64.0.3", "100.64.0.4"))}
+    mine, shared, unknown, turned_down = keys
+    f = Fake(lock={"Enabled": True, "NodeKeySigned": True, "FilteredPeers": [
+        {"NodeKey": key, "TailscaleIPs": [ip]} for ip, key in keys.items()]})
+    saved, mesh._denied = mesh._denied, lambda: [keys[turned_down]]
+    good = [{"SrcIPs": [mine], "DstPorts": everything}, {"SrcIPs": [shared, turned_down], "DstPorts": apps}]
+    try:
+        f.rules = good
+        assert mesh.approve_shared() == 1
+        assert [c[2] for c in f.calls if c[:2] == ["lock", "sign"]] == [keys[shared]]
+        for bad in (None, [], [{"SrcIPs": ["*"], "DstPorts": everything}],
+                    good + [{"SrcIPs": ["100.64.0.0/10"], "DstPorts": ports((22, 22))}],
+                    [{"SrcIPs": [shared], "DstPorts": ports((8443, 9443))}], [{"SrcIPs": [shared]}]):
+            f.rules = bad
+            assert mesh.approve_shared() == 0, bad
+    finally:
+        mesh._denied = saved
         f.close()
 
 

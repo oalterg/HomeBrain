@@ -1,4 +1,4 @@
-"""AI -> What it can use -> Its own email address: the box gets its agent an email address.
+"""Settings -> Owner email -> An address for your agent: the box gets its agent an email address.
 
 Real dashboard in Chromium, real email MCP tools; AgentMail's API and the mail
 servers are stand-ins. Run with requirements.txt, Playwright and its Chromium
@@ -89,11 +89,11 @@ with sync_playwright() as pw:
     page.set_default_timeout(5000)
     page.route("**/*", serve)
     page.goto("https://homebrain.local/")
-    page.locator('[data-tab="ai"]').click()
-    message = page.locator("#conn-msg")
+    page.locator('[data-tab="settings"]').click()
+    message = page.locator("#em-msg")
 
     assert not calls and "email" not in client.get("/api/activation").get_data(as_text=True), "nobody has to do it"
-    page.get_by_text("Its own email address…", exact=True).click()
+    page.get_by_text("An address for your agent…", exact=True).click()
     page.locator("#em-create-btn").click()
     expect(message).to_contain_text("Enter your own email address")
     assert not calls
@@ -110,7 +110,7 @@ with sync_playwright() as pw:
 
     # The code can take a while: the page still waits for it after a reload.
     page.reload()
-    page.locator('[data-tab="ai"]').click()
+    page.locator('[data-tab="settings"]').click()
     page.get_by_text("Enter email code…", exact=True).click()
     expect(page.locator("#em-create-address")).to_have_text(address)
     page.locator("#em-create-code").fill("999999")
@@ -120,7 +120,7 @@ with sync_playwright() as pw:
     page.locator("#em-create-code").fill("012 345")
     page.locator("#em-create-confirm-btn").click()
     expect(message).to_contain_text(f"{address} is connected")
-    expect(page.locator("#conn-rows")).to_contain_text("Agent mailbox")
+    expect(page.locator("#em-accounts")).to_contain_text("Agent mailbox")
     expect(page.locator("#em-create-open")).to_be_hidden()
     browser.close()
 

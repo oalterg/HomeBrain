@@ -1246,7 +1246,7 @@ def email_channel_enable_error(enabled: bool, allow_from: list[str],
         return ""
     acc = accounts if accounts is not None else _load_email_accounts()
     if not agent_mailbox_addrs(acc):
-        return "Connect an agent mailbox in the AI tab first."
+        return "Add an agent mailbox in Settings first."
     if not allow_from:
         return "Add at least one owner From address."
     if not email_channel_from_to_ok(allow_from, acc):

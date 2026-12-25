@@ -32,7 +32,7 @@ the admin; household members do not get the agent),
 
 ## An address made by the box
 
-Opt-in. AI → What it can use → **Its own email address**, or
+Opt-in. Settings → Owner email → **An address for your agent**, or
 `homebrain.settings email_create` in chat. HomeBrain does not ask for it, and
 sends nothing to AgentMail before that. The owner enters their own address and then the 6-digit code that arrives there.
 HomeBrain picks a random name, signs up at AgentMail (`create_agent_address`),
@@ -66,7 +66,8 @@ mailbox, saves the owner email and turns on prompts from it.
 ## The owner's Gmail
 
 The agent works in the owner's mailbox as their clerk. The owner tells it
-"Connect my Gmail" in the chat, or uses AI → **Your Gmail**. Either way:
+"Connect my Gmail" in the chat, or uses Settings → Owner email →
+**Your Gmail**. Either way:
 the address and an app password. HomeBrain checks the login at once.
 
 - **Why an app password.** "Sign in with Google" needs an app that is registered

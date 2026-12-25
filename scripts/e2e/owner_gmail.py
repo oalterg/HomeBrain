@@ -1,4 +1,4 @@
-"""AI -> What it can use -> Your Gmail: the agent works in the owner's mailbox.
+"""Settings -> Owner email -> Your Gmail: the agent works in the owner's mailbox.
 
 Real dashboard in Chromium, real email MCP tools over a real IMAP connection.
 The server is a stand-in for Gmail with German folder names; it answers BAD to
@@ -150,20 +150,20 @@ with sync_playwright() as pw:
     page.set_default_timeout(5000)
     page.route("**/*", serve)
     page.goto("https://homebrain.local/")
-    page.locator('[data-tab="ai"]').click()
+    page.locator('[data-tab="settings"]').click()
     page.get_by_text("Your Gmail…", exact=True).click()
     expect(page.locator("#em-gmail-user")).to_have_value(OWNER)
     page.locator("#em-gmail-pass").fill("my normal password")
     page.locator("#em-gmail-btn").click()
-    expect(page.locator("#conn-msg")).to_contain_text("needs an app password")
+    expect(page.locator("#em-msg")).to_contain_text("needs an app password")
     assert not it._load_email_accounts()
     page.locator("#em-gmail-pass").fill("abcd efgh ijkl mnop")
     page.locator("#em-gmail-send").check()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.locator("#em-gmail-btn").click()
-    expect(page.locator("#conn-msg")).to_contain_text(f"{OWNER} is connected. Your agent can send mail from it.")
-    expect(page.locator("#conn-rows")).to_contain_text("Owner inbox")
-    expect(page.get_by_text("Its own email address…", exact=True)).to_be_visible()
+    expect(page.locator("#em-msg")).to_contain_text(f"{OWNER} is connected. Your agent can send mail from it.")
+    expect(page.locator("#em-accounts")).to_contain_text("Owner inbox")
+    expect(page.get_by_text("An address for your agent…", exact=True)).to_be_visible()
     browser.close()
 
 [account] = it._load_email_accounts()

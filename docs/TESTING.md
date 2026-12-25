@@ -251,25 +251,26 @@ default Vault bootstrap.
 
 - [ ] Dashboard → Status tab counts the connected services.
 - [ ] Some minutes after the first boot, and after the update to the version
-      that brought this, AI → **What it can use** shows Nextcloud and Home
-      Assistant as connected, without any click.
-- [ ] Disconnect Home Assistant and restart `homebrain-manager` → it stays
-      off. **Connect** brings it back. Home Assistant → Profile → Security
-      lists one token "HomeBrain assistant", not two.
-- [ ] Troubleshoot → **Test connections** names each service and says that it
-      works.
+      that brought this, the agent opens the owner's files and lists the
+      lights of Home Assistant, without any click.
+- [ ] Tell the agent to disconnect Home Assistant and restart
+      `homebrain-manager` → it stays off. Tell it to connect everything again
+      → it is back. Home Assistant → Profile → Security lists one token
+      "HomeBrain assistant", not two.
+- [ ] Settings → Vault → **Unlock** → the agent finds an entry. **Lock** →
+      it cannot.
 
 ### Self MCP (`homebrain-self`)
 
 - [ ] `/home/homebrain/.openclaw/homebrain.token` exists, mode 0600.
 - [ ] `curl -H "Authorization: Bearer $(cat ~/.openclaw/homebrain.token)" \
       http://127.0.0.1/api/integrations/self/status` returns 200.
-- [ ] `connTest('self')` returns 10 tools.
+- [ ] `POST /api/integrations/self/test` lists its tools.
 
 ### Home Assistant
 
 - [ ] Another Home Assistant: generate an LLAT there (Profile → Security) and
-      add it under **Another Home Assistant…** → it is listed in the row.
+      tell the agent to connect it → it lists the devices of both.
 - [ ] `ha.call_service` with `homeassistant.restart` restarts HA.
 - [ ] Device setup: `sudo -u homebrain python3 scripts/e2e/ha_device_setup.py
       <entity of a device> --write --zigbee` prints `PASS` (without flags it
@@ -287,9 +288,8 @@ default Vault bootstrap.
 
 ### Nextcloud
 
-- [ ] Click **Connect** → `occ user:add-app-password` runs, token at
-      `~/.openclaw/nextcloud.token` mode 0600.
-- [ ] `connTest('nextcloud')` lists files, notes, and share tools.
+- [ ] `~/.openclaw/nc_accounts.json` has the owner's account, mode 0600.
+- [ ] `POST /api/integrations/nextcloud/test` lists files, notes, and share tools.
 - [ ] `nc.notes_create` (with consent) appears on a separate NC client.
 - [ ] `nc.files_share` with `share_with` of a household username shows the
       file in that user's Nextcloud (no public URL). A public link on a
@@ -315,7 +315,7 @@ agent has only its person's mailboxes: `scripts/e2e/agent_settings.py`.
 - [ ] "Find the mail from <somebody> last year" finds an archived one.
 - [ ] A member does the same with their agent. The owner's agent does not know
       that mailbox, and theirs does not know the owner's.
-- [ ] AI → **Your Gmail** with the normal password: it says that an app password
+- [ ] Settings → Owner email → **Your Gmail** with the normal password: it says that an app password
       is needed.
 - [ ] `email.list_unread` returns inbox metadata, no bodies.
 - [ ] `email.draft` creates a Gmail draft; `email.send_direct` is denied
@@ -331,8 +331,9 @@ agent has only its person's mailboxes: `scripts/e2e/agent_settings.py`.
 
 Automated with stand-ins for AgentMail: `scripts/e2e/agent_address.py`.
 
-- [ ] Nothing asks for it. AI → **Its own email address** → your address → the code
-      arrives from AgentMail → Confirm. A test email arrives from the new address.
+- [ ] Nothing asks for it. Settings → Owner email → **An address for your agent** →
+      your address → the code arrives from AgentMail → Confirm. A test email
+      arrives from the new address.
 - [ ] Reply to it with a task → one `email-in` turn, answered by email. Reading
       can take up to 5 minutes to start after the code.
 - [ ] In Telegram: "get yourself an email address" does the same by chat.
@@ -704,6 +705,9 @@ release's source, and by nothing else. Treat each as unproven until ticked.
 - [ ] **Turn on the lock**: two secrets are shown once; devices already in the
       network keep working; a newly added phone appears under **Waiting** and
       works only after **Approve**.
+- [ ] With the access rule **Limited**, someone the box is shared with signs in
+      on a new phone: it opens Nextcloud within a minute, without **Approve**.
+      A new device of the owner still waits.
 - [ ] **Deny** a waiting device: it moves to **Denied devices**, stays there after a
       reload and still cannot reach the box. **Approve** there lets it in.
 - [ ] Health check: `sudo tailscale down` → next run reports remote access
