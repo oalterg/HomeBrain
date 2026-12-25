@@ -137,7 +137,7 @@ function phoneSheetFilename(date) {
     return `homebrain-phone-setup-${p.day}T${p.hh}-${p.mm}-${p.ss}.txt`;
 }
 
-function buildPhoneSheet({ name, urls, short, isPublic, lockOn, date }) {
+function buildPhoneSheet({ name, urls, short, home, isPublic, lockOn, date }) {
     const p = _hbSheetParts(date);
     const u = urls || {};
     const lines = [
@@ -196,8 +196,7 @@ function buildPhoneSheet({ name, urls, short, isPublic, lockOn, date }) {
     lines.push(
         '',
         'At home these names also work, with or without Tailscale:',
-        'nc-homebrain.local, vault-homebrain.local, ha-homebrain.local,',
-        'homebrain.local.',
+        ...(home || []).map(h => `   ${h}`),
         '',
     );
     return lines.join('\r\n');

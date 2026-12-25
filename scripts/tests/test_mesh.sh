@@ -95,21 +95,12 @@ else
     bad "nuclear_reset.sh leaves the private network signed in"
 fi
 
-# The dashboard's private-network port is written in two languages. One owner
-# is src/mesh.py; utilities.sh must name the same port for the chat origin.
-py_port="$(sed -n 's/^DASHBOARD = (\([0-9]*\),.*/\1/p' "$REPO_ROOT/src/mesh.py")"
-if [[ -n "$py_port" ]] && grep -q "MESH_DOMAIN}:${py_port}" "$REPO_ROOT/scripts/utilities.sh"; then
-    ok "chat origin uses the dashboard port from mesh.py ($py_port)"
-else
-    bad "utilities.sh and mesh.py disagree on the dashboard port (mesh.py: '$py_port')"
-fi
-
 echo "LAN HTTPS beside remote access"
 # The client binds <tailnet address>:<port> on the host for every published
 # port. On 443 that stopped Docker publishing Caddy ("address already in
 # use") and homebrain.local went dark on .69. No published port may be one
 # the LAN edge uses.
-ports="$(sed -n 's/.*": (\([0-9]*\), "http.*/\1/p; s/^DASHBOARD = (\([0-9]*\),.*/\1/p' "$REPO_ROOT/src/mesh.py" | tr '\n' ' ')"
+ports="$(jq -r '.[].port' "$REPO_ROOT/config/names.json" | tr '\n' ' ')"
 if [[ "$(wc -w <<< "$ports")" -eq 4 ]] && ! grep -qwE '80|443' <<< "$ports"; then
     ok "no private-network port collides with Caddy's 80/443 ($ports)"
 else
@@ -117,11 +108,6 @@ else
 fi
 
 echo "the private network reaches the apps only"
-# scripts/tailnet_firewall.sh lets through exactly the ports mesh.py publishes.
-fw="$REPO_ROOT/scripts/tailnet_firewall.sh"
-fw_ports="$(sed -n 's/^APP_PORTS=//p' "$fw" | tr ',' '\n' | sort -n | tr '\n' ' ')"
-py_ports="$(tr ' ' '\n' <<< "$ports" | grep . | sort -n | tr '\n' ' ')"
-expect "the filter's ports are the published ones" "$py_ports" "$fw_ports"
 # tailscaled starts behind the filter: the drop-in is written before the
 # install path restarts the daemon, and the refresh path applies it to a
 # running one.

@@ -474,8 +474,16 @@ what the owner types:
 
 Port 80 on `tailscale0` reaches Caddy, which hands a bare name to the
 dashboard's `/go/<word>` route and nothing else; that answers with a redirect
-to the app's real address, whose certificate is valid. The words live in
-`mesh.SHORT`.
+to the app's real address, whose certificate is valid.
+
+**One list.** `config/names.json` holds each app's name at home, its short word
+and its private-network port. Python reads it through `src/names.py`, the shell
+through `name_of` (`common.sh`), the dashboard's pages get it from Python, and
+the private-network filter and the mDNS publisher read it directly.
+`config/Caddyfile` is static and repeats the home names; `test_lan_https.sh`
+fails when the two differ, or when code writes a name by hand. The
+`@homebrain.local` in member accounts is part of a login, not an address, and
+does not come from there.
 
 - **443 stays closed.** No certificate exists for a bare name, and Caddy serves
   the `.local` names there, which the dashboard takes for the home network.

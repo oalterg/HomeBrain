@@ -2037,17 +2037,19 @@ openclaw_origins() {
     # doesn't help here because the check fires inside the user's browser.
     # Cover every way the dashboard is reachable: loopback, LAN IP, mDNS
     # name, and (when remote access is on) the private-network address.
-    local lan_ip
+    local lan_ip box_name port
     lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    box_name=$(name_of dashboard home)
+    port=$(name_of dashboard port)
     local origins_jq='['
     origins_jq+='"http://localhost","http://127.0.0.1",'
-    origins_jq+='"https://homebrain.local","https://homebrain.local:443",'
+    origins_jq+="\"https://${box_name}\",\"https://${box_name}:443\","
     if [[ -n "${lan_ip:-}" ]]; then
         origins_jq+="\"https://${lan_ip}\",\"https://${lan_ip}:443\","
     fi
-    # The dashboard's private-network address (src/mesh.py DASHBOARD port).
+    # The dashboard's private-network address.
     if [[ -n "${MESH_DOMAIN:-}" ]]; then
-        origins_jq+="\"https://${MESH_DOMAIN}:4443\","
+        origins_jq+="\"https://${MESH_DOMAIN}:${port}\","
     fi
     origins_jq="${origins_jq%,}]"
     printf '%s\n' "$origins_jq"

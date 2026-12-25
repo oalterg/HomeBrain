@@ -1,6 +1,7 @@
 # HomeBrain LAN HTTPS edge. The only process that faces the LAN.
 #
 # Owner-facing URLs are names on 443, no ports:
+# The names are the ones in config/names.json.
 #   homebrain.local        dashboard (host gunicorn via Docker host-gateway)
 #   nc-homebrain.local     Nextcloud
 #   vault-homebrain.local  Vaultwarden
@@ -33,7 +34,7 @@
 
 http:// {
 	# http://homebrain/nc/ typed on the owner's private network, where the box
-	# has a bare name (src/mesh.py SHORT). The dashboard answers with a redirect
+	# has a bare name (src/names.py). The dashboard answers with a redirect
 	# to the app's real address. The rewrite keeps every other dashboard route
 	# off plain HTTP.
 	@short host * *.*.ts.net

@@ -37,6 +37,7 @@ import vault_admin
 import owner_vault
 import member_escrow
 import mesh
+import names
 import nighttime
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -865,7 +866,7 @@ def inject_platform():
         product = {"product_name": "HomeBrain", "product_suffix": "Brain"}
     else:
         product = {"product_name": "HomeCloud", "product_suffix": "Cloud"}
-    return {"platform": product, "asset_v": ASSET_VERSION}
+    return {"platform": product, "asset_v": ASSET_VERSION, "names": names.NAMES}
 
 def get_factory_password():
     """Reads the factory password securely from config."""
@@ -1453,7 +1454,7 @@ def _is_lan_request():
         return False
     if host in ("localhost", "127.0.0.1", "[::1]"):
         return True
-    if host in activation.LAN_NAMES:
+    if host in names.HOME:
         return True
     if re.match(r"^10\.", host):
         return True
@@ -1807,8 +1808,8 @@ def index():
     # Names, not the request host: a raw IP is the dashboard only.
     lan_access = _is_lan_request()
     if local or lan_access:
-        nc_url = "https://nc-homebrain.local"
-        ha_url = "https://ha-homebrain.local"
+        nc_url = names.HOME_URLS["nextcloud"]
+        ha_url = names.HOME_URLS["homeassistant"]
     else:
         nc_url = f"https://{env.get('NEXTCLOUD_TRUSTED_DOMAINS', '')}"
         ha_url = f"https://{env.get('HA_TRUSTED_DOMAINS', '')}"
@@ -3047,7 +3048,7 @@ def point_mesh_at(dns_name):
     update_env_var("NEXTCLOUD_TRUSTED_DOMAINS", mesh.host_port(dns_name, "nextcloud") if on else "")
     update_env_var("HA_TRUSTED_DOMAINS", mesh.host_port(dns_name, "homeassistant") if on else "")
     update_env_var("VAULT_TRUSTED_DOMAINS", dns_name)
-    update_env_var("VAULT_DOMAIN", mesh.urls(dns_name)["vault"] if on else "https://vault-homebrain.local")
+    update_env_var("VAULT_DOMAIN", mesh.urls(dns_name)["vault"] if on else names.HOME_URLS["vault"])
 
 
 def _redeploy_for_mesh(task_name):
@@ -3064,11 +3065,8 @@ def go(word):
     An unknown word is the dashboard. In local mode a bare name can still
     arrive, from a router that hands out device names.
     """
-    word = word.lower()
-    if is_local_mode():
-        return redirect(f"https://{word}-homebrain.local" if word in mesh.SHORT
-                        else "https://homebrain.local")
-    return redirect(mesh.urls(get_env_config()["MESH_DOMAIN"])[mesh.SHORT.get(word, "dashboard")])
+    urls = names.HOME_URLS if is_local_mode() else mesh.urls(get_env_config()["MESH_DOMAIN"])
+    return redirect(urls[names.SHORT.get(word.lower(), "dashboard")])
 
 
 @app.route("/api/mesh/status")
@@ -4322,13 +4320,13 @@ def _vault_public_url():
     env = get_env_config()
     if not is_local_mode() and not _is_lan_request():
         return env.get("VAULT_DOMAIN", "")
-    return "https://vault-homebrain.local"
+    return names.HOME_URLS["vault"]
 
 
 def _ha_public_url():
     env = get_env_config()
     if is_local_mode() or _is_lan_request():
-        return "https://ha-homebrain.local"
+        return names.HOME_URLS["homeassistant"]
     domain = env.get("HA_TRUSTED_DOMAINS", "")
     return f"https://{domain}" if domain else ""
 
@@ -4490,7 +4488,7 @@ def _vault_bw_url():
     leaves the box. Talking to the away-from-home VAULT_DOMAIN would leave
     the box and present the wrong cert.
     """
-    return "https://vault-homebrain.local"
+    return names.HOME_URLS["vault"]
 
 
 def _vault_bw_executable():
@@ -4791,7 +4789,7 @@ def vault_docs_status():
         if info["e2ee_enabled"] and info["folder_exists"]:
             base = ""
             if is_local_mode():
-                base = "https://nc-homebrain.local"
+                base = names.HOME_URLS["nextcloud"]
             else:
                 base = f"https://{env.get('NEXTCLOUD_TRUSTED_DOMAINS', '')}"
             info["folder_url"] = f"{base}/apps/files/?dir=/Documents%20(Encrypted)"
@@ -5550,12 +5548,12 @@ def nc_client_url(env):
     about this box's certificate unless its CA has been installed."""
     if env.get("MESH_DOMAIN"):
         if env.get("DEPLOYMENT_MODE") == "local":
-            return "https://nc-homebrain.local", False
+            return names.HOME_URLS["nextcloud"], False
         return mesh.urls(env["MESH_DOMAIN"])["nextcloud"], True
     domains = env.get("NEXTCLOUD_TRUSTED_DOMAINS", "").split()
     if domains:
         return f"https://{domains[0]}", True
-    return "https://nc-homebrain.local", False
+    return names.HOME_URLS["nextcloud"], False
 
 
 # Nextcloud's built-in preview list, plus HEIC. Kept whole because setting the

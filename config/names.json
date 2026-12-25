@@ -1,0 +1,6 @@
+{
+  "dashboard": { "home": "homebrain.local", "short": "", "port": 4443 },
+  "nextcloud": { "home": "nc-homebrain.local", "short": "nc", "port": 9443 },
+  "vault": { "home": "vault-homebrain.local", "short": "vault", "port": 8443 },
+  "homeassistant": { "home": "ha-homebrain.local", "short": "ha", "port": 10000 }
+}

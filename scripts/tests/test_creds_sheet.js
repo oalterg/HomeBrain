@@ -179,7 +179,7 @@ function comparable(text) {
 var PU = { nextcloud: 'https://hb.t.ts.net', vault: 'https://hb.t.ts.net:8443',
            homeassistant: 'https://hb.t.ts.net:10000', dashboard: 'https://hb.t.ts.net:4443' };
 var when = new Date(2026, 10, 14, 9, 5, 7);
-var priv = buildPhoneSheet({ name: 'hb.t.ts.net', urls: PU, short: ['http://hb/', 'http://hb/nc/'], isPublic: false, lockOn: true, date: when });
+var priv = buildPhoneSheet({ name: 'hb.t.ts.net', urls: PU, short: ['http://hb/', 'http://hb/nc/'], home: ['hb.local', 'nc-hb.local'], isPublic: false, lockOn: true, date: when });
 var pub = buildPhoneSheet({ name: 'hb.t.ts.net', urls: PU, isPublic: true, lockOn: false, date: when });
 check('phone sheet is ASCII and CRLF', /^[\x00-\x7f]*$/.test(priv) && /^[\x00-\x7f]*$/.test(pub)
       && priv.indexOf('\r\n') > 0 && priv.replace(/\r\n/g, '').indexOf('\n') === -1);
@@ -193,6 +193,7 @@ check('public: the apps are not told to install anything first',
       && pub.indexOf('Install the Tailscale app') > pub.indexOf(PU.dashboard));
 check('short addresses are listed when the box has them',
       priv.indexOf('\r\n   hb/nc/\r\n') !== -1 && pub.indexOf('Short addresses') === -1);
+check('the names at home are listed', priv.indexOf('\r\n   nc-hb.local\r\n') !== -1);
 check('lock on: the approval step is on the sheet', priv.indexOf('Approve') !== -1);
 check('lock off: no approval step', pub.indexOf('Approve') === -1);
 check('phone sheet filename', phoneSheetFilename(when) === 'homebrain-phone-setup-2026-11-14T09-05-07.txt');
