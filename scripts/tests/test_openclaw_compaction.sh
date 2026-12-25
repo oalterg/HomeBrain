@@ -56,6 +56,7 @@ done
 
 # --- stubs ------------------------------------------------------------------
 
+name_of()   { jq -er ".$1.$2" "$TEST_DIR/../../config/names.json"; }
 log_info()  { :; }
 log_warn()  { :; }
 log_error() { :; }

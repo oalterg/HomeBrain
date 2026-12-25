@@ -562,6 +562,13 @@ docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} pull --ign
 nextcloud_step_through
 # Restart containers (recreates them if image changed or compose file changed)
 docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} up -d --remove-orphans || { log_error "Docker up failed"; exit 1; }
+# `up` leaves Caddy running when only its mounted config changed, and rsync put
+# a new file in place: the container still holds the old one until a restart.
+if ! docker compose --env-file "$ENV_FILE" $(get_compose_args) exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null \
+        | cmp -s - "$INSTALL_DIR/config/Caddyfile"; then
+    docker compose --env-file "$ENV_FILE" $(get_compose_args) restart caddy \
+        || log_warn "Caddy did not restart; its new routes start with the next reboot."
+fi
 
 # Teach Nextcloud the HTTPS names. A box that still has overwriteprotocol=http
 # and http://homebrain.local:8080 would fight the new Caddy routes.

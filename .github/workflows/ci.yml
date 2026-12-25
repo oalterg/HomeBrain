@@ -174,4 +174,4 @@ jobs:
         run: |
           sudo bash scripts/tests/test_tailnet_firewall.sh
           # its servers must not outlive it: on a box they keep the login open, and shutdown refuses
-          if pgrep -af 'python3 (- (22|9443|8099)|-m http.server 8088)'; then echo "test servers left running"; exit 1; fi
+          if pgrep -af 'python3 (- (22|80|443|9443|8099)|-m http.server 8088)'; then echo "test servers left running"; exit 1; fi

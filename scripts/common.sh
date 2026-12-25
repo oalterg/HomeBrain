@@ -1324,7 +1324,11 @@ wait_for_apt_lock() {
     done
 }
 
-# Point nc/vault/ha-homebrain.local at loopback so tools on this box
+# name_of <app> <home|short|port> — from config/names.json, the one list of the
+# names and ports this box answers on (src/names.py explains the fields).
+name_of() { jq -er ".$1.$2" "$INSTALL_DIR/config/names.json"; }
+
+# Point the apps' home names at loopback so tools on this box
 # (bw CLI, curl) resolve the names without waiting on mDNS. Phones get
 # the LAN IP from the Avahi publisher, not from here.
 #
@@ -1333,11 +1337,12 @@ ensure_lan_hosts() {
     local dest="${LAN_HOSTS_FILE:-/etc/hosts}"
     local begin="# BEGIN homebrain-lan"
     [[ -f "$dest" && -w "$dest" ]] || return 0
-    local contents
+    local contents apps
+    # Without the list, keep the block that is there.
+    apps="$(name_of nextcloud home) $(name_of vault home) $(name_of homeassistant home)" || return 0
     contents=$(sed '/^# BEGIN homebrain-lan$/,/^# END homebrain-lan$/d' "$dest")
     printf '%s\n' "$contents" > "$dest"
-    printf '\n%s\n127.0.0.1 nc-homebrain.local vault-homebrain.local ha-homebrain.local\n%s\n' \
-        "$begin" "# END homebrain-lan" >> "$dest"
+    printf '\n%s\n127.0.0.1 %s\n%s\n' "$begin" "$apps" "# END homebrain-lan" >> "$dest"
     return 0
 }
 
@@ -1363,8 +1368,9 @@ refresh_vault_lan_ip() {
     if is_local_mode; then
         case "${VAULT_DOMAIN:-}" in
             ''|https://homebrain.local:8443|https://homebrain.local|https://vault.homebrain.local)
-                update_env_var "VAULT_DOMAIN" "https://vault-homebrain.local"
-                export VAULT_DOMAIN="https://vault-homebrain.local"
+                VAULT_DOMAIN="https://$(name_of vault home)"
+                export VAULT_DOMAIN
+                update_env_var "VAULT_DOMAIN" "$VAULT_DOMAIN"
                 ;;
         esac
     fi
@@ -1810,17 +1816,20 @@ configure_nc_ha_proxy_settings() {
     # switching modes keeps LAN and public links on the requested hostname.
     # 1. Update Nextcloud Trusted Proxies
     if [[ -n "$nc_cid" ]]; then
+        local nc_name box_name
+        nc_name=$(name_of nextcloud home) || die "config/names.json does not name Nextcloud."
+        box_name=$(name_of dashboard home) || die "config/names.json does not name the dashboard."
         docker exec --user www-data "$nc_cid" php occ config:system:delete overwritehost || die "Failed to clear overwritehost."
         if is_local_mode; then
             # Local mode: HTTPS names on 443, no ports. Pairing is
-            # https://nc-homebrain.local for the life of that pairing.
+            # the home name for the life of that pairing.
             local lan_ip
             lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
             docker exec --user www-data "$nc_cid" php occ config:system:set overwriteprotocol --value=https || die "Failed to set overwriteprotocol."
-            docker exec --user www-data "$nc_cid" php occ config:system:set overwrite.cli.url --value="https://nc-homebrain.local" || true
+            docker exec --user www-data "$nc_cid" php occ config:system:set overwrite.cli.url --value="https://$nc_name" || true
             docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 1 --value="localhost" || die "Failed to set trusted_domains localhost."
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="nc-homebrain.local" || die "Failed to set trusted_domains nc-homebrain.local."
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="homebrain.local" || die "Failed to set trusted_domains homebrain.local."
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="$nc_name" || die "Failed to set trusted_domains $nc_name."
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="$box_name" || die "Failed to set trusted_domains $box_name."
             if [[ -n "$lan_ip" ]]; then
                 docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 4 --value="$lan_ip" || die "Failed to set trusted_domains LAN IP."
             fi
@@ -1836,8 +1845,8 @@ configure_nc_ha_proxy_settings() {
             docker exec --user www-data "$nc_cid" php occ config:system:set overwriteprotocol --value=https || die "Failed to set overwriteprotocol."
             docker exec --user www-data "$nc_cid" php occ config:system:set overwrite.cli.url --value="https://${NEXTCLOUD_TRUSTED_DOMAINS}" || true
             docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 1 --value="$NEXTCLOUD_TRUSTED_DOMAINS" || die "Failed to set trusted_domains 1."
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="nc-homebrain.local" || true
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="homebrain.local" || true
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="$nc_name" || true
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="$box_name" || true
             if [[ -n "$lan_ip" ]]; then
                 docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 4 --value="$lan_ip" || true
             fi

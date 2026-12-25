@@ -103,6 +103,16 @@ done
 docker exec hb-edge-test wget -qO- http://host.docker.internal:8000/ | grep -q manager
 echo 'PASS all four TLS names, redirects, and bridge access'
 
+# A bare name reaches the dashboard's /go route on plain HTTP and nothing else.
+mkdir "$TMP/go"
+printf 'short\n' > "$TMP/go/nc"
+for name in homebrain homebrain.tail1.ts.net; do
+    [[ $(curl --noproxy '*' --resolve "$name:80:127.0.0.1" -fsS "http://$name/nc/") == short ]]
+    code=$(curl --noproxy '*' --resolve "$name:80:127.0.0.1" -sS -o /dev/null -w '%{http_code}' "http://$name/index.html")
+    [[ "$code" == 404 ]]
+done
+echo 'PASS short addresses reach the redirect route only'
+
 systemctl start avahi-daemon
 bash "$ROOT/scripts/publish_mdns.sh" > "$TMP/mdns.log" 2>&1 &
 mdns_pid=$!

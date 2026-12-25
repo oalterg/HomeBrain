@@ -33,17 +33,19 @@ import os
 import re
 import subprocess
 
+from names import NAMES
+
 TAILSCALE = "tailscale"
 HOSTNAME = "homebrain"
 
-# Published path -> (port on the box's name, local target). One owner for this
-# fact: app.py derives every away-from-home URL from urls() below.
+# Published path -> (port on the box's name, local target). app.py derives every
+# away-from-home URL from urls() below.
 APPS = {
-    "nextcloud": (9443, "http://127.0.0.1:8080"),
-    "vault": (8443, "http://127.0.0.1:8082"),
-    "homeassistant": (10000, "http://127.0.0.1:8123"),
+    "nextcloud": (NAMES["nextcloud"]["port"], "http://127.0.0.1:8080"),
+    "vault": (NAMES["vault"]["port"], "http://127.0.0.1:8082"),
+    "homeassistant": (NAMES["homeassistant"]["port"], "http://127.0.0.1:8123"),
 }
-DASHBOARD = (4443, "http://127.0.0.1:8000")
+DASHBOARD = (NAMES["dashboard"]["port"], "http://127.0.0.1:8000")
 
 # Where restore.sh stages the identity a backup carried (common.sh:
 # stage_mesh_identity). Present means "this box can resume as the device the
@@ -104,6 +106,18 @@ def urls(dns_name):
         out[app] = f"https://{dns_name}:{port}"
     out["dashboard"] = f"https://{dns_name}:{DASHBOARD[0]}"
     return out
+
+
+def short_urls(dns_name):
+    """The addresses short enough to type, dashboard first. http://homebrain/nc/
+    redirects to the one in urls() (config/Caddyfile, app.py: go).
+
+    Only the owner's own devices know the box by its bare name; someone the
+    box is shared with has to use the full one. The last slash matters: without
+    it Chrome searches for the words instead.
+    """
+    host = dns_name.split(".")[0]
+    return [f"http://{host}/" + (f"{n['short']}/" if n["short"] else "") for n in NAMES.values()]
 
 
 def host_port(dns_name, app):
@@ -179,6 +193,7 @@ def status():
     out["published"] = {str(p): pub for p, pub in sorted(published.items())}
     out["public"] = any(published.get(port) for port, _ in APPS.values())
     out["urls"] = urls(dns_name)
+    out["short_urls"] = short_urls(dns_name)
     return out
 
 
