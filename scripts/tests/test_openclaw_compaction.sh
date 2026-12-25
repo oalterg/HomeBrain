@@ -654,7 +654,7 @@ else
     bad "the paired chats may use elevated exec, and a hand-set \"*\" is replaced" "got $got"
 fi
 got=$(jq -c '[.bindings[] | [.match.peer.id, .session.dmScope]]' "$cfg8")
-if [[ "$got" == '[["100000002","per-channel-peer"]]' ]]; then
+if [[ "$got" == '[["8842631355","main"],["*","per-channel-peer"]]' ]]; then
     ok "the second person gets a chat of their own, the owner keeps the main one"
 else
     bad "the second person gets a chat of their own, the owner keeps the main one" "got $got"
