@@ -44,7 +44,7 @@ def destinations(env):
 
 def mailboxes():
     return {f"{a['name']} · {a['user']}": a for a in email_watch.load_accounts()
-            if a.get("name") and a.get("user") and a.get("imap_host")}
+            if a.get("name") and a.get("user") and a.get("imap_host") and not a.get("person")}
 
 
 def settings(env, body=None, *, has_gpu=False):

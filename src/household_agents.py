@@ -7,6 +7,7 @@ agent) is the only record of who has one: docs/plans/HOUSEHOLD_AGENTS.md.
 
     household_agents.py <openclaw.json>    on an update: write everything again
 """
+import hashlib
 import json
 import os
 import re
@@ -23,6 +24,16 @@ MARK = "homebrain-member"  # comment of every binding that HomeBrain writes
 OWNER_ONLY = [f"homebrain-self__homebrain-{tool}" for tool in (
     "settings", "setup_status", "setup_skip", "backup_schedule_set",
     "nighttime_set", "nighttime_skip")] + ["gateway", "openclaw", "plugins"]
+
+
+# These MCP servers open personal accounts, so each member's agent gets its own.
+PERSONAL = ("homebrain-nextcloud", "homebrain-email")
+
+
+def server(name, user):
+    """The copy of an MCP server that opens only this member's accounts. A hash,
+    because OpenClaw cuts names at 30 characters, and `deny` misses a cut name."""
+    return f"{name}-{hashlib.sha256(user.encode()).hexdigest()[:8]}"
 
 
 def agent_id(user):
@@ -132,7 +143,13 @@ def write(config, openclaw_dir, paired):
 
     agents = config.setdefault("agents", {})
     entries = agents.setdefault("entries", {})
-    ids = [agent_id(user) for user in people(config)]
+    users = people(config)
+    ids = [agent_id(user) for user in users]
+    theirs = {user: [server(name, user) for name in PERSONAL] for user in users}
+    servers = (config.get("mcp") or {}).get("servers") or {}
+    for gone in [s for s in servers if s.startswith(tuple(f"{name}-" for name in PERSONAL))
+                 and not any(s in own for own in theirs.values())]:
+        del servers[gone]
     for gone in [a for a in entries if a.startswith("member-") and a not in ids]:
         del entries[gone]
     if ids:
@@ -144,10 +161,15 @@ def write(config, openclaw_dir, paired):
         main = entries.setdefault("main", {})
         main.setdefault("workspace", agents["defaults"].get("workspace")
                         or os.path.join(openclaw_dir, "workspace"))
+        members_only = [f"{name}-*" for name in PERSONAL]
         tools = main.get("tools") or {}
-        for aid in ids:
+        deny = [t for t in tools.get("deny", []) if t not in members_only]
+        main["tools"] = {**tools, "deny": [*deny, *members_only]}
+        for user, aid in zip(users, ids):
             entries[aid]["workspace"] = os.path.join(openclaw_dir, f"workspace-{aid}")
-            entries[aid]["tools"] = {**tools, "deny": [*tools.get("deny", []), *OWNER_ONLY]}
+            entries[aid]["tools"] = {**tools, "deny": [
+                *deny, *OWNER_ONLY, "homebrain-vault__*", *(f"{name}__*" for name in PERSONAL),
+                *(f"{s}__*" for other, own in theirs.items() if other != user for s in own)]}
         _seed(config, openclaw_dir)
     with open(os.path.join(openclaw_dir, "openclaw.json"), "w") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)

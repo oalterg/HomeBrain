@@ -307,8 +307,16 @@ default Vault bootstrap.
 
 ### Email
 
-- [ ] Add a Gmail account using an app-specific password; row shows
-      `wired`.
+Automated with a stand-in for Gmail: `scripts/e2e/owner_gmail.py`. That each
+agent has only its person's mailboxes: `scripts/e2e/agent_settings.py`.
+
+- [ ] In Telegram: "Connect my Gmail" → the agent says where to make the app
+      password → send it → "What is new in my mail?" lists real unread mail.
+- [ ] "Find the mail from <somebody> last year" finds an archived one.
+- [ ] A member does the same with their agent. The owner's agent does not know
+      that mailbox, and theirs does not know the owner's.
+- [ ] Settings → Owner email → **Your Gmail** with the normal password: it says that an app password
+      is needed.
 - [ ] `email.list_unread` returns inbox metadata, no bodies.
 - [ ] `email.draft` creates a Gmail draft; `email.send_direct` is denied
       (`disabled`) until the toggle, or `homebrain.settings
@@ -318,6 +326,17 @@ default Vault bootstrap.
 - [ ] Flagged account chip shows **Agent mailbox**. `email.list_accounts`
       returns `role: "agent_mailbox"` and the address; the agent can name
       it on a fresh Telegram turn.
+
+### An address made by the box (GPU only)
+
+Automated with stand-ins for AgentMail: `scripts/e2e/agent_address.py`.
+
+- [ ] Nothing asks for it. Settings → Owner email → **An address for your agent** →
+      your address → the code arrives from AgentMail → Confirm. A test email
+      arrives from the new address.
+- [ ] Reply to it with a task → one `email-in` turn, answered by email. Reading
+      can take up to 5 minutes to start after the code.
+- [ ] In Telegram: "get yourself an email address" does the same by chat.
 
 ### Channel linking — Telegram (stock upstream OpenClaw)
 

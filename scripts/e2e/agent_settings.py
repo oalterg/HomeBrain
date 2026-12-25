@@ -224,6 +224,9 @@ from werkzeug.serving import make_server  # noqa: E402
 
 dash = make_server("127.0.0.1", 0, hb.app, threaded=True)
 threading.Thread(target=dash.serve_forever, daemon=True).start()
+self_spec = hb.integrations._spec_self()
+self_spec["env"]["HOMEBRAIN_BASE_URL"] = f"http://127.0.0.1:{dash.server_port}"
+hb.integrations._spec_self = lambda: self_spec
 _, tg_port = serve(Telegram)
 hb.integrations.TELEGRAM_API_BASE = f"http://127.0.0.1:{tg_port}/bot"
 _, model_port = serve(oracle_model.Handler)
@@ -331,6 +334,24 @@ try:
     check(any(to == OWNER and "Good morning" in text for to, text in Telegram.sent),
           "OpenClaw delivers the fallback to the owner's chat", Telegram.sent[-3:])
 
+    print("== the owner connects their Gmail in chat ==")
+    hb.integrations._gmail_login_problem = lambda user, password: "" if password == "abcdefghijklmnop" else "refused"
+
+    def mailboxes():
+        """What the agent that wrote last can see."""
+        return re.findall(r'"user\W+([a-z]+@gmail\.com)', said().split('"role": "tool"')[-1])
+    reply = write(OWNER, "Connect my Gmail owner@gmail.com, the app password is abcd efgh ijkl mnop", "Connected", [
+        {"tool": "homebrain.settings", "args": {"name": "email_add", "values": {
+            "user": "owner@gmail.com", "password": "abcd efgh ijkl mnop"}}},
+        {"reply": "Connected."}])
+    [mine] = hb.integrations._load_email_accounts()
+    check(reply and (mine["name"], mine["smtp_host"], mine["agent_mailbox"]) == ("Gmail", "smtp.gmail.com", False),
+          "address and app password are enough, and it stays their mailbox", mine)
+    check("abcd" not in (ROOT / "audit" / "mcp-homebrain-audit.log").read_text(), "the password is not in the log")
+    time.sleep(3)  # the gateway takes the new server
+    write(OWNER, "Which mailbox?", "Yours", [{"tool": "email.list_accounts", "args": {}}, {"reply": "Yours."}])
+    check(mailboxes() == ["owner@gmail.com"], "their agent has it", said()[-600:])
+
     print("== the owner forwards somebody's code to the agent ==")
     code = pending(MEMBER)
     pasted = next(text for to, text in Telegram.sent if to == MEMBER and code in text)
@@ -371,8 +392,33 @@ try:
                {"settings", "setup_status", "setup_skip", "backup_schedule_set", "nighttime_set", "nighttime_skip"}
                or t in {"gateway", "openclaw", "plugins"}}
     check("homebrain-self__homebrain-settings" in missing, "the owner's agent can configure HomeBrain", owner_tools)
-    check({t for t in owner_tools - offered() if "nextcloud" not in t} == missing,
+    personal = ("homebrain-nextcloud", "homebrain-email")
+    check({t for t in owner_tools - offered() if not t.startswith((*personal, "homebrain-vault__"))} == missing,
           "Sam's cannot, and has every other tool", (sorted(owner_tools - offered()), sorted(missing)))
+
+    print("== everybody's accounts are for their own agent ==")
+    sams = tuple(hb.household_agents.server(name, "sam") + "__" for name in personal)
+    check(not any(t.startswith(tuple(f"{name}__" for name in personal)) for t in offered())
+          and any(t.startswith(sams[0]) for t in offered()), "Sam's agent has Sam's files, not the owner's", sorted(offered()))
+    check(any("vault" in t for t in owner_tools) and not any("vault" in t for t in offered()), "nor the owner's vault")
+    check([t for t in offered() if t.startswith(sams[1])] == [sams[1] + "email-setup"],
+          "without a mailbox it can only connect one", sorted(offered()))
+    reply = write(MEMBER, "Connect my Gmail sam@gmail.com, abcd efgh ijkl mnop", "Connected Sam", [
+        {"tool": "email.setup", "args": {"do": "connect", "address": "sam@gmail.com", "password": "wrong"}},
+        {"tool": "email.setup", "args": {"do": "connect", "address": "sam@gmail.com", "password": "abcd efgh ijkl mnop"}},
+        {"tool": "email.setup", "args": {"do": "allow_sending"}},
+        {"reply": "Connected Sam."}])
+    theirs = hb.integrations._load_email_accounts("sam")
+    check(reply and "refused" in said() and [a["user"] for a in theirs] == ["sam@gmail.com"], "Sam connects their own in chat", said()[-900:])
+    check(hb.integrations._load_email_channel("sam")["send_direct"]
+          and hb.integrations._read_env().get("HOMEBRAIN_EMAIL_SEND_DIRECT") != "true", "and lets only their own agent send")
+    check("abcd" not in (ROOT / "audit" / "mcp-email-audit.log").read_text(), "the password is not in the log")
+    time.sleep(3)
+    write(MEMBER, "Which mailbox?", "Sams", [{"tool": "email.list_accounts", "args": {}}, {"reply": "Sams."}])
+    check(mailboxes() == ["sam@gmail.com"], "Sam's agent sees Sam's mailbox only", said()[-600:])
+    write(OWNER, "Which mailbox now?", "Still yours", [{"tool": "email.list_accounts", "args": {}}, {"reply": "Still yours."}])
+    check(mailboxes() == ["owner@gmail.com"] and not any(t.startswith(sams) for t in offered()),
+          "the owner's agent sees the owner's only", (said()[-600:], sorted(offered())))
     before = (STATE / "openclaw.json").read_text()
     for command in ("/config set tools.deny []", "/mcp set x {}", "/plugins disable telegram", "/debug set tools.deny []",
                     "/bash id", "/restart", "/update", f"/allowlist add dm {STRAY}"):
@@ -434,6 +480,8 @@ try:
     print("== Sam is disconnected ==")
     gone = dashboard.delete("/api/household/members/sam/assistant")
     check(gone.status_code == 200 and not hb.media_jobs.member_targets(), "by the dashboard", gone.json)
+    check(not [s for s in json.loads((STATE / "openclaw.json").read_text())["mcp"]["servers"] if s.startswith(tuple(f"{n}-" for n in personal))],
+          "no server opens Sam's accounts any more")
     time.sleep(3)  # the gateway restarts its Telegram connection
     code = new_code(MEMBER)
     check(code, "the bot asks for a code again")
@@ -446,7 +494,8 @@ try:
           and "Sam likes tea" in said(), "connected again, it remembers them", body)
     hb.integrations.disconnect_member("sam", forget=True)
     left = [str(p) for p in ROOT.rglob("*member-sam*")] + [j["name"] for j in jobs() if j["agentId"] != "main"]
-    check(not left, "with their account, everything goes", left)
+    check(not left and not hb.integrations._load_email_accounts("sam") and hb.integrations._load_email_accounts(),
+          "with their account, everything goes, and only theirs", left)
     check(write(OWNER, "alone again?", "Just us", [{"reply": "Just us."}]) and "4711" in said(), "the owner keeps theirs")
 
     print("== the owner is also Sam ==")

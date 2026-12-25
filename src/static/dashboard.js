@@ -720,7 +720,12 @@ async function connRefresh() {
         if (mailboxes && emailItem) {
             const accounts = emailItem.accounts || [];
             mailboxes.innerHTML = renderEmailAccountList(accounts, !!emailItem.prompting_enabled);
-            document.getElementById('em-agent-mailbox').checked = !accounts.some(a => a.agent_mailbox);
+            const own = accounts.some(a => a.agent_mailbox);
+            document.getElementById('em-agent-mailbox').checked = !own;
+            window._emailStatus = emailItem;
+            const create = document.getElementById('em-create-open');
+            create.hidden = own;
+            create.innerText = (emailItem.pending_address || {}).address ? 'Enter email code…' : 'An address for your agent…';
         }
 
         const sd = (d.integrations || []).find(x => x.key === 'email');
@@ -857,6 +862,99 @@ async function connEmailAdd() {
         ['em-name', 'em-user', 'em-imap-host', 'em-imap-port', 'em-smtp-host', 'em-smtp-port', 'em-pass']
             .forEach(id => document.getElementById(id).value = '');
         closeForm('details-email');
+        channelRefresh();
+    }
+    connRefresh();
+}
+
+function emailCreateStage(waiting) {
+    document.getElementById('em-create-start').hidden = waiting;
+    document.getElementById('em-create-confirm').hidden = !waiting;
+}
+
+function openEmailCreate(created) {
+    const em = window._emailStatus || {};
+    const p = created || em.pending_address || {};
+    document.getElementById('em-create-owner').value = p.owner_email || em.owner_email || '';
+    document.getElementById('em-create-address').innerText = p.address || '';
+    document.getElementById('em-create-code-label').innerText = `Code that AgentMail sent to ${p.owner_email || ''}`;
+    emailCreateStage(!!p.address);
+    openDetails('details-email-create', p.address ? 'em-create-code' : 'em-create-owner');
+}
+
+async function emailPost(btnId, busy, path, body) {
+    const btn = document.getElementById(btnId);
+    const label = btn.innerText;
+    const msg = document.getElementById('em-msg');
+    btn.disabled = true;
+    btn.innerText = busy;
+    msg.innerText = '';
+    try {
+        const r = await fetch(path, {
+            method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) return d;
+        msg.innerText = d.error || 'Failed';
+    } catch (e) {
+        msg.innerText = 'Error: ' + e;
+    } finally {
+        btn.disabled = false;
+        btn.innerText = label;
+    }
+    return null;
+}
+
+function openEmailGmail() {
+    const user = document.getElementById('em-gmail-user');
+    const known = (window._emailStatus || {}).owner_email || '';
+    if (!user.value && /@(gmail|googlemail)\.com$/.test(known)) user.value = known;
+    document.getElementById('em-gmail-send').checked = !!(window._emailStatus || {}).send_direct_enabled;
+    openDetails('details-email-gmail', user.value ? 'em-gmail-pass' : 'em-gmail-user');
+}
+
+async function connEmailGmail() {
+    const user = document.getElementById('em-gmail-user');
+    const pass = document.getElementById('em-gmail-pass');
+    const send = document.getElementById('em-gmail-send').checked;
+    const em = window._emailStatus || {};
+    const address = user.value.trim();
+    const d = await emailPost('em-gmail-btn', 'Connecting…', '/api/integrations/email/add', {
+        user: address, password: pass.value, imap_host: 'imap.gmail.com',
+    });
+    if (d) {
+        user.value = pass.value = '';
+        closeForm('details-email-gmail');
+        const set = send === !!em.send_direct_enabled || await emailPost('em-gmail-btn', 'Connecting…',
+            '/api/integrations/email/send-direct-toggle', { enabled: send });
+        if (set) {
+            document.getElementById('em-msg').innerText = `${address} is connected. `
+                + (send ? 'Your agent can send mail from it.' : 'Your agent writes drafts there, and you send them.');
+        }
+        channelRefresh();
+    }
+    connRefresh();
+}
+
+async function connEmailCreate() {
+    const d = await emailPost('em-create-btn', 'Creating…', '/api/integrations/email/create',
+        { owner_email: document.getElementById('em-create-owner').value.trim() });
+    if (d) openEmailCreate(d);
+    connRefresh();
+}
+
+async function connEmailCreateConfirm() {
+    const code = document.getElementById('em-create-code');
+    const d = await emailPost('em-create-confirm-btn', 'Confirming…',
+        '/api/integrations/email/create/confirm', { code: code.value });
+    if (d) {
+        code.value = '';
+        closeForm('details-email-create');
+        document.getElementById('em-msg').innerText = d.test_error
+            ? `${d.address} is connected, but the test email to you failed: ${d.test_error}`
+            : `${d.address} is connected. A test email is on its way to ${d.owner_email}. Reply to it to give your agent a task.`;
         channelRefresh();
     }
     connRefresh();

@@ -100,7 +100,8 @@ def _accounts() -> list[dict]:
         try:
             with open(NC_ACCOUNTS_FILE) as f:
                 data = json.load(f)
-            return data.get("accounts", []) if isinstance(data, dict) else []
+            return [a for a in (data.get("accounts", []) if isinstance(data, dict) else [])
+                    if a.get("person", "") == os.environ.get("HOMEBRAIN_PERSON", "")]
         except (OSError, json.JSONDecodeError):
             return []
     # Legacy single-account fallback.

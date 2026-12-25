@@ -9,6 +9,7 @@ import re
 from urllib.parse import quote
 
 _MEMBER = {"user": "sign-in name from household_members"}
+_FOR = {"person": "a member's sign-in name, when it is for their agent and not for you"}
 _AWAY = " You stop working while it runs, so tell the owner before you call it."
 
 # name: (method, dashboard route, what it does, {value: what goes in it})
@@ -47,12 +48,22 @@ SETTINGS = {
     "camera_ftp_remove": ("POST", "/api/ftp/delete", "Delete an FTP login.", {"ftp_user": "login"}),
 
     # Accounts you work with
-    "email_add": ("POST", "/api/integrations/email/add", "Connect a mailbox.",
+    "email_create": ("POST", "/api/integrations/email/create",
+                     "Get an email address of your own. Only when the owner wants one: AgentMail, a US "
+                     "company, gets their address and can read your mail, so tell them that first. "
+                     "It emails them a 6-digit code: ask them for it, then email_create_confirm.",
+                     {"owner_email": "the owner's own address; the saved one when left out", **_FOR}),
+    "email_create_confirm": ("POST", "/api/integrations/email/create/confirm",
+                             "Finish that. The owner can then write to you by email.", {"code": "the 6 digits", **_FOR}),
+    "email_add": ("POST", "/api/integrations/email/add",
+                  "Connect a mailbox. For the owner's Gmail, user and password are enough. The password is an app "
+                  "password: they turn on 2-Step Verification, make it at myaccount.google.com/apppasswords, and "
+                  "send it to you.",
                   {"name": "label", "user": "address", "password": "app password", "imap_host": "", "imap_port": "993",
-                   "smtp_host": "", "smtp_port": "587", "agent_mailbox": "true if it is your own mailbox"}),
-    "email_remove": ("POST", "/api/integrations/email/remove", "Disconnect a mailbox.", {"name": "label"}),
+                   "smtp_host": "", "smtp_port": "587", "agent_mailbox": "true if it is your own mailbox, false if it is the owner's", **_FOR}),
+    "email_remove": ("POST", "/api/integrations/email/remove", "Disconnect a mailbox.", {"name": "label", **_FOR}),
     "email_send_direct": ("POST", "/api/integrations/email/send-direct-toggle", "Whether email.send_direct may send to anyone, or only drafts are made.",
-                          {"enabled": "true or false"}),
+                          {"enabled": "true or false", **_FOR}),
     "email_agent_mailbox": ("POST", "/api/integrations/email/agent-mailbox", "Mark a mailbox as yours or not.",
                             {"name": "label", "agent_mailbox": "true or false"}),
     "email_owner": ("POST", "/api/integrations/email/owner", "The owner's address, for alerts and email.send_owner. Sends a test mail.", {"owner_email": "address"}),

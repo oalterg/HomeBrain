@@ -281,7 +281,8 @@
                     photo backup. Tick Vault or Home Assistant if they should have those too. One password
                     opens everything you ticked. Choose Set up phone to walk through their apps again without changing their password.</p>
                 <p class="lede">With your AI assistant on Telegram, <strong>assistant +</strong> gives a person their own:
-                    its own memory and chats, working with their files. Only yours can change HomeBrain's settings.
+                    its own memory and chats, working with their files, and with their mail if they tell it to
+                    connect it. Only yours can change HomeBrain's settings.
                     If you are also one of these people, choose <strong>This is me</strong> there.</p>
                 <p class="lede">The dashboard stays yours, behind the master password. Home Assistant has no
                     per-device permissions, so a person you add there can control every device.</p>
@@ -702,8 +703,66 @@
                 <h4 class="mt">Mailboxes</h4>
                 <p class="lede">Your agent and HomeBrain send from here.</p>
                 <div id="em-accounts"></div>
-                <button class="mt" onclick="openDetails('details-email','em-name')">Add a mailbox…</button>
+                <div class="inline-row mt">
+                    <button onclick="openEmailGmail()">Your Gmail…</button>
+                    <button id="em-create-open" onclick="openEmailCreate()">An address for your agent…</button>
+                    <button onclick="openDetails('details-email','em-name')">Another mailbox…</button>
+                </div>
                 <small id="em-msg" class="hint"></small>
+
+                <div hidden id="details-email-create" class="conn-form">
+                    <div id="em-create-start">
+                        <label for="em-create-owner">Your own email address</label>
+                        <input type="email" id="em-create-owner" placeholder="you@example.com"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailCreate(); }">
+                        <div class="form-actions">
+                            <button class="btn-primary" id="em-create-btn" onclick="connEmailCreate()">Get an address</button>
+                            <button onclick="closeForm('details-email-create')">Cancel</button>
+                        </div>
+                        <small class="hint">HomeBrain creates a free mailbox for your agent at
+                            <a href="https://www.agentmail.to" target="_blank" rel="noopener">AgentMail</a>, a US company.
+                            It gets your address, and it can read the agent's mail. By continuing you accept its
+                            <a href="https://www.agentmail.to/legal/terms" target="_blank" rel="noopener">terms</a> and
+                            <a href="https://www.agentmail.to/legal/privacy" target="_blank" rel="noopener">privacy notice</a>.
+                            For another provider, use Another mailbox.</small>
+                    </div>
+                    <div hidden id="em-create-confirm">
+                        <p>Your agent's address: <strong id="em-create-address"></strong></p>
+                        <label for="em-create-code" id="em-create-code-label"></label>
+                        <input type="text" id="em-create-code" inputmode="numeric" autocomplete="one-time-code"
+                               maxlength="7" placeholder="123456"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailCreateConfirm(); }">
+                        <div class="form-actions">
+                            <button class="btn-primary" id="em-create-confirm-btn" onclick="connEmailCreateConfirm()">Confirm</button>
+                            <button onclick="emailCreateStage(false)">Start over</button>
+                        </div>
+                        <small class="hint">After that your agent can email you, and mail from your address gives it a task.
+                            It writes to other people only if you allow that under Another mailbox.</small>
+                    </div>
+                </div>
+
+                <div hidden id="details-email-gmail" class="conn-form">
+                    <p class="small muted">Or tell your assistant in the chat: “Connect my Gmail.”</p>
+                    <label for="em-gmail-user">Your Gmail address</label>
+                    <input type="email" id="em-gmail-user" placeholder="you@gmail.com">
+                    <label for="em-gmail-pass">App password</label>
+                    <input type="password" id="em-gmail-pass" autocomplete="off" placeholder="abcd efgh ijkl mnop"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailGmail(); }">
+                    <small class="hint">Your normal password does not work here. Make an app password at
+                        <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>.
+                        Google offers it only with 2-Step Verification on, and not on every work or school account.</small>
+                    <label class="check small muted mt">
+                        <input type="checkbox" id="em-gmail-send">
+                        Let the agent send mail by itself, from every connected mailbox (off = it writes drafts, you send them)
+                    </label>
+                    <div class="form-actions">
+                        <button class="btn-primary" id="em-gmail-btn" onclick="connEmailGmail()">Connect</button>
+                        <button onclick="closeForm('details-email-gmail')">Cancel</button>
+                    </div>
+                    <small class="hint">Your agent can then search and read all mail in this account, answer it in your
+                        name and archive it. Mail goes directly between Google and this box. The assistants of other
+                        people do not get this mailbox. They connect their own by telling their assistant.</small>
+                </div>
 
                 <div hidden id="details-email" class="conn-form">
                     <div class="form-grid fields-2">

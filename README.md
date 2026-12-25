@@ -44,13 +44,13 @@ Away from home, the apps travel over a private network on your own Tailscale acc
 
 There are no tunnels. Pangolin and Cloudflare both decrypted your traffic on a machine that is not the box, so they were removed.
 
-With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Everyone else in the household gets an assistant of their own under **Household**, with its own memory and their files. Telegram's servers can read a bot chat; it is optional. Mail from an address you allow to the agent's own mailbox starts a task too, and your mail provider can read that mail.
+With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Everyone else in the household gets an assistant of their own under **Household**, with its own memory and their files. Telegram's servers can read a bot chat; it is optional. The agent can have its own email address too: enter yours, type in the code that arrives, and HomeBrain does the rest. Mail from an address you allow starts a task. That is optional: the mailbox is free, on an account in your name at AgentMail, a US company that can read its mail; you can connect one from another provider instead.
 
 ---
 
 ## The agent's reach
 
-Dim the living room. Fetch the latest invoice from Nextcloud. Find something on the web. Each integration is one row: connect it, test it, revoke it. The agent talks to every service from there. More than one account per service is fine — two homes, two Nextcloud users, several mailboxes. Web research needs no row: the agent searches through its own search engine on the box and reads pages in its own browser, so a search sends only the query, from your own connection.
+Dim the living room. Fetch the latest invoice from Nextcloud. Find something on the web. Each integration is one row: connect it, test it, revoke it. The agent talks to every service from there. More than one account per service is fine — two homes, two Nextcloud users, several mailboxes. Tell the agent "connect my Gmail" and it works in your own mailbox too: it finds, answers and files mail as you, and sends by itself only if you allow it. Everyone's files and mail are for their own assistant. Web research needs no row: the agent searches through its own search engine on the box and reads pages in its own browser, so a search sends only the query, from your own connection.
 
 <p align="center">
   <img src="res/agent.png" alt="Agent integrations — Home Assistant, Nextcloud, Vault and Email, each with a connection state and per-account rows — above the Telegram and Email channels that carry the agent" width="860">
