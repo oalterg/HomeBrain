@@ -54,6 +54,11 @@ mailbox, saves the owner email and turns on prompts from it.
   **Add account**. Removing the account in HomeBrain leaves the mailbox there.
 - The inbox opens up to 5 minutes after the code (4.6 measured). For the first
   hour the watcher looks every 30 seconds and does not skip what is already in it.
+- Its spam filter (Amazon SES) put a genuine reply from Gmail in Spam. The
+  watcher moves mail from allowed addresses to the inbox when DMARC passed.
+  Other mail in Spam stays there, and the agent's tools do not see it.
+- `email.archive` marks mail read and adds it to Archive. AgentMail's inbox view
+  keeps showing it.
 
 ---
 

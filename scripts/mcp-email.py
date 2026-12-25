@@ -51,6 +51,7 @@ KEY_B64 = os.environ.get("HOMEBRAIN_EMAIL_KEY", "")
 SEND_DIRECT_ENABLED = os.environ.get("HOMEBRAIN_EMAIL_SEND_DIRECT", "false").lower() == "true"
 OWNER_EMAIL = os.environ.get("HOMEBRAIN_OWNER_EMAIL", "").strip()
 
+AGENTMAIL = "imap.agentmail.to"
 MAX_ATTACHMENT_BYTES = 20_000_000
 _SEND_FILE_HINT = (
     "File saved on THIS HomeBrain at `media`. "
@@ -661,7 +662,7 @@ def t_draft(args: dict) -> dict:
     chat_id = args.get("_chat_id")
     if not all([to, subject]):
         return err("to and subject are required")
-    if acc.get("imap_host") == "imap.agentmail.to":  # its Drafts folder always reads as empty
+    if acc.get("imap_host") == AGENTMAIL:  # its Drafts folder always reads as empty
         return err(f"'{name}' keeps no drafts",
                    hint="Show the text to the owner here, or send it.")
     summary = f"Email: create DRAFT to {to} via '{name}', subject '{subject}'"
@@ -808,9 +809,14 @@ def t_archive(args: dict) -> dict:
         except Exception:
             pass
         uid = _uid_bytes(redeemed["id"])
-        conn.uid("COPY", uid, archive)
-        conn.uid("STORE", uid, "+FLAGS", r"(\Deleted \Seen)")
-        conn.expunge()
+        if redeem_acc.get("imap_host") == AGENTMAIL:  # a deleted copy takes the original to Trash
+            conn.uid("STORE", uid, "+FLAGS", r"(\Seen)")
+            if conn.uid("MOVE", uid, archive)[0] != "OK":
+                return err("the server did not move the message")
+        else:
+            conn.uid("COPY", uid, archive)
+            conn.uid("STORE", uid, "+FLAGS", r"(\Deleted \Seen)")
+            conn.expunge()
         audit("email", "archive", account=redeemed["account"], id=redeemed["id"])
         return ok(archived=True, folder=archive)
     finally:

@@ -41,7 +41,7 @@ class AgentMail:
     RequestException = OSError
 
     @staticmethod
-    def post(url, json, timeout, headers):
+    def request(method, url, json, timeout, headers):
         path = url.removeprefix("https://api.agentmail.to/v0/")
         calls.append((path, json))
         reply, status = {"message": "Not found"}, 404
@@ -53,6 +53,9 @@ class AgentMail:
             reply, status = {"organization_id": "o", "inbox_id": json["username"] + "@agentmail.to", "api_key": KEY}, 200
         elif path == "agent/verify" and headers["Authorization"] == f"Bearer {KEY}":
             reply, status = ({"verified": True}, 200) if json["otp_code"] == CODE else ({"message": "Invalid OTP code"}, 400)
+
+        elif method == "PATCH" and json == {"display_name": "HomeBrain"}:
+            reply, status = {}, 200
 
         class Response:
             status_code = status

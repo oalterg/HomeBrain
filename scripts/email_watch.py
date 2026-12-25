@@ -13,6 +13,7 @@ import email
 import imaplib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -485,12 +486,31 @@ def _uidvalidity(conn) -> int:
         return 0
 
 
+def rescue_from_spam(conn, allow_from: list[str]) -> None:
+    """AgentMail files genuine mail from the owner under Spam (Amazon's filter
+    judges the text). Move it to the inbox, where the scan and the agent's
+    tools find it. Only when DMARC passed: a forged From belongs in Spam. The
+    first Authentication-Results is the receiving server's own."""
+    if conn.select("Spam")[0] != "OK":
+        return
+    for addr in allow_from:
+        for uid in _uid_list(conn, "FROM", f'"{addr}"'):
+            msg = email.message_from_bytes(
+                _fetch_bytes(conn, uid, "(BODY.PEEK[HEADER])") or b"")
+            if (normalize_email(_hdr(msg.get("From", ""))) == addr
+                    and re.search(r"\bdmarc=pass\b", msg.get("Authentication-Results", ""))):
+                conn.uid("MOVE", str(uid), "INBOX")
+                log(f"[INFO] moved mail from {addr} out of Spam")
+
+
 def poll_account(account: dict, channel: dict, agent_addrs: list[str],
                  state: dict, key_b64: str) -> None:
     name = account.get("name") or account.get("user") or ""
     rec = (state.get("accounts") or {}).get(name) or {}
     conn = _imap(account, key_b64)
     try:
+        if account.get("imap_host") == "imap.agentmail.to":
+            rescue_from_spam(conn, channel.get("allow_from") or [])
         typ, _data = conn.select("INBOX")
         if typ != "OK":
             raise RuntimeError(f"select INBOX failed: {typ}")

@@ -1298,10 +1298,10 @@ def send_owner_test(owner: str, sender: dict) -> str:
 AGENTMAIL_API = "https://api.agentmail.to/v0"
 
 
-def _agentmail(path: str, body: dict, key: str = "") -> tuple[int, dict]:
+def _agentmail(path: str, body: dict, key: str = "", method: str = "POST") -> tuple[int, dict]:
     try:
-        r = requests.post(f"{AGENTMAIL_API}/{path}", json=body, timeout=20,
-                          headers={"Authorization": f"Bearer {key}"} if key else {})
+        r = requests.request(method, f"{AGENTMAIL_API}/{path}", json=body, timeout=20,
+                             headers={"Authorization": f"Bearer {key}"} if key else {})
         reply = r.json()
     except (requests.RequestException, ValueError) as e:
         return 0, {"message": f"no usable answer ({type(e).__name__})"}
@@ -1362,6 +1362,8 @@ def confirm_agent_address(code: str) -> str:
     _save_email_channel({"enabled": True,
                          "allow_from": [*channel["allow_from"], pending["owner_email"]]})
     os.remove(EMAIL_SIGNUP_FILE)
+    # Its mail would come from "AgentMail" otherwise.
+    _agentmail(f"inboxes/{address}", {"display_name": "HomeBrain"}, key, "PATCH")
     return ""
 
 
