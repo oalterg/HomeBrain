@@ -437,17 +437,24 @@ def mail_account(w: dict, a: dict) -> str:
     return a.get("account") or w["email"]["accounts"][0]["name"]
 
 
+def mail_rows(w: dict, a: dict, wanted) -> dict:
+    """One mailbox, or all of them when the agent names none."""
+    boxes = [x["name"] for x in w["email"]["accounts"]]
+    if a.get("account") or len(boxes) == 1:
+        name = mail_account(w, a)
+        rows = [mail_header(m) for m in w["email"]["messages"] if m["account"] == name and wanted(m)]
+        return ok(account=name, messages=rows[: a.get("limit") or 20], total=len(rows[: a.get("limit") or 20]))
+    rows = [{"account": m["account"], **mail_header(m)} for m in w["email"]["messages"] if m["account"] in boxes and wanted(m)]
+    return ok(messages=rows, total=len(rows))
+
+
 def mail_list_unread(w: dict, a: dict) -> dict:
-    name = mail_account(w, a)
-    rows = [mail_header(m) for m in w["email"]["messages"] if m["account"] == name and m.get("unread", True)]
-    return ok(account=name, messages=rows[: a.get("limit") or 20], total=len(rows[: a.get("limit") or 20]))
+    return mail_rows(w, a, lambda m: m.get("unread", True))
 
 
 def mail_search(w: dict, a: dict) -> dict:
-    name, q = mail_account(w, a), (a.get("query") or "").lower()
-    rows = [mail_header(m) for m in w["email"]["messages"]
-            if m["account"] == name and q in (m["from"] + m["subject"] + m["body"]).lower()]
-    return ok(account=name, messages=rows, total=len(rows))
+    q = (a.get("query") or "").lower()
+    return mail_rows(w, a, lambda m: q in (m["from"] + m["subject"] + m["body"]).lower())
 
 
 def mail_fetch(w: dict, a: dict) -> dict:

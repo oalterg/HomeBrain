@@ -80,6 +80,11 @@ the address and an app password. HomeBrain checks the login at once.
 - **Sending** stays off until the owner turns it on, in the form or in the chat.
   Until then the agent leaves drafts.
 - New mail in it starts no turn. Only mail to an agent mailbox does.
+- **Several accounts** connect one after the other, for the owner and for each
+  member. Each has its own app password. Without `account`, `email.search` and
+  `email.list_unread` read all of the person's mailboxes, and every message says
+  which one it is in. To write, the agent has to name one. The switch for sending
+  counts for all of them. The same address again replaces the password.
 - An app password sent in the chat passes through Telegram. It can be revoked
   at Google at any time.
 

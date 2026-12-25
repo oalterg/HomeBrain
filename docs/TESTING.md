@@ -313,8 +313,9 @@ agent has only its person's mailboxes: `scripts/e2e/agent_settings.py`.
 - [ ] In Telegram: "Connect my Gmail" → the agent says where to make the app
       password → send it → "What is new in my mail?" lists real unread mail.
 - [ ] "Find the mail from <somebody> last year" finds an archived one.
-- [ ] A member does the same with their agent. The owner's agent does not know
-      that mailbox, and theirs does not know the owner's.
+- [ ] A member does the same with their agent, for two Gmail accounts. "What is
+      new in my mail?" covers both. The owner's agent does not know them, and
+      theirs does not know the owner's.
 - [ ] Settings → Owner email → **Your Gmail** with the normal password: it says that an app password
       is needed.
 - [ ] `email.list_unread` returns inbox metadata, no bodies.

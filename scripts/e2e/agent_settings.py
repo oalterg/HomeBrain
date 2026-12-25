@@ -261,7 +261,8 @@ def patch():
         "env": {"HOMEBRAIN_BASE_URL": f"http://127.0.0.1:{dash.server_port}", "HOMEBRAIN_MCP_CONSENT": "false",
                 "HOMEBRAIN_SELF_TOKEN_FILE": str(STATE / "homebrain.token"),
                 "HOMEBRAIN_HOME": str(ROOT / "home"), "HOMEBRAIN_PENDING_ACTIONS": str(ROOT / "pending.json"),
-                "HOMEBRAIN_AUDIT_DIR": str(ROOT / "audit")}}}}
+                "HOMEBRAIN_AUDIT_DIR": str(ROOT / "audit")}},
+        "homebrain-vault": hb.integrations._spec_vault()}}
     (STATE / "openclaw.json").write_text(json.dumps(cfg, indent=2))
 
 
@@ -345,7 +346,7 @@ try:
             "user": "owner@gmail.com", "password": "abcd efgh ijkl mnop"}}},
         {"reply": "Connected."}])
     [mine] = hb.integrations._load_email_accounts()
-    check(reply and (mine["name"], mine["smtp_host"], mine["agent_mailbox"]) == ("Gmail", "smtp.gmail.com", False),
+    check(reply and (mine["name"], mine["smtp_host"], mine["agent_mailbox"]) == ("owner@gmail.com", "smtp.gmail.com", False),
           "address and app password are enough, and it stays their mailbox", mine)
     check("abcd" not in (ROOT / "audit" / "mcp-homebrain-audit.log").read_text(), "the password is not in the log")
     time.sleep(3)  # the gateway takes the new server
@@ -419,6 +420,28 @@ try:
     write(OWNER, "Which mailbox now?", "Still yours", [{"tool": "email.list_accounts", "args": {}}, {"reply": "Still yours."}])
     check(mailboxes() == ["owner@gmail.com"] and not any(t.startswith(sams) for t in offered()),
           "the owner's agent sees the owner's only", (said()[-600:], sorted(offered())))
+    write(MEMBER, "And my other Gmail samwork@gmail.com, abcd efgh ijkl mnop", "Both", [
+        {"tool": "email.setup", "args": {"do": "connect", "address": "samwork@gmail.com", "password": "abcd efgh ijkl mnop"}},
+        {"tool": "email.list_accounts", "args": {}}, {"reply": "Both."}])
+    check(mailboxes() == ["sam@gmail.com", "samwork@gmail.com"], "Sam connects a second Gmail", said()[-900:])
+    write(MEMBER, "Disconnect the work one", "Gone", [
+        {"tool": "email.setup", "args": {"do": "disconnect", "address": "samwork@gmail.com"}},
+        {"tool": "email.list_accounts", "args": {}}, {"reply": "Gone."}])
+    check(mailboxes() == ["sam@gmail.com"] and len(hb.integrations._all_email_accounts()) == 2,
+          "and disconnects it, which leaves the others", said()[-900:])
+
+    # Before v2026.12.25.4 a member's agent had no servers of its own.
+    now = json.loads((STATE / "openclaw.json").read_text())
+    old = json.loads(json.dumps(now))
+    for name in personal:
+        del old["mcp"]["servers"][hb.household_agents.server(name, "sam")]
+    old["agents"]["entries"]["main"]["tools"]["deny"] = old["agents"]["entries"]["member-sam"]["tools"]["deny"] = []
+    (STATE / "openclaw.json").write_text(json.dumps(old))
+    hb.integrations._save_nc_accounts([{k: v for k, v in a.items() if k != "person"} for a in accounts()])
+    hb.integrations._startup_personal_servers()
+    check(json.loads((STATE / "openclaw.json").read_text()) == now
+          and [(a["user"], a.get("person")) for a in accounts()] == [("admin", None), ("sam", "sam")],
+          "an older version's member gets the same at the next start", accounts())
     before = (STATE / "openclaw.json").read_text()
     for command in ("/config set tools.deny []", "/mcp set x {}", "/plugins disable telegram", "/debug set tools.deny []",
                     "/bash id", "/restart", "/update", f"/allowlist add dm {STRAY}"):
