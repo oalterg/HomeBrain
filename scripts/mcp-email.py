@@ -33,6 +33,8 @@ import os
 import re
 import sys
 import time
+import urllib.error
+import urllib.request
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
@@ -51,6 +53,7 @@ KEY_B64 = os.environ.get("HOMEBRAIN_EMAIL_KEY", "")
 SEND_DIRECT_ENABLED = os.environ.get("HOMEBRAIN_EMAIL_SEND_DIRECT", "false").lower() == "true"
 OWNER_EMAIL = os.environ.get("HOMEBRAIN_OWNER_EMAIL", "").strip()
 
+PERSON = os.environ.get("HOMEBRAIN_PERSON", "")  # a household member, or "" for the owner
 AGENTMAIL, GMAIL = "imap.agentmail.to", "imap.gmail.com"
 MAX_ATTACHMENT_BYTES = 20_000_000
 _SEND_FILE_HINT = (
@@ -72,7 +75,8 @@ def _accounts() -> list[dict]:
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return []
-    return data.get("accounts", []) if isinstance(data, dict) else []
+    return [a for a in (data.get("accounts", []) if isinstance(data, dict) else [])
+            if a.get("person", "") == PERSON]
 
 
 def _pick_account(name: str | None) -> dict | None:
@@ -756,7 +760,7 @@ def t_send_direct(args: dict) -> dict:
     if not SEND_DIRECT_ENABLED:
         return err(
             "email.send_direct is disabled",
-            hint="homebrain.settings email_send_direct turns it on.",
+            hint=("email.setup allow_sending" if PERSON else "homebrain.settings email_send_direct") + " turns it on.",
         )
     acc, ebody = _account_or_err(args)
     if ebody is not None:
@@ -928,6 +932,77 @@ def t_flag(args: dict) -> dict:
             pass
 
 
+def t_setup(args: dict) -> dict:
+    """The email settings of one household member. They have no dashboard, and
+    their agent has no homebrain.settings, so this runs its email actions, always
+    for this person."""
+    do, address = args.get("do"), (args.get("address") or "").strip()
+    gmail = args.get("imap_host") == GMAIL or address.lower().endswith(("@gmail.com", "@googlemail.com"))
+    if do == "connect" and not (address and args.get("password")):
+        return err("address and password are required",
+                   hint="Gmail needs an app password: they turn on 2-Step Verification, make one at "
+                        "https://myaccount.google.com/apppasswords and send it here. Other providers have "
+                        "app passwords too, and also need imap_host and smtp_host.")
+    if do == "connect" and not gmail and not (args.get("imap_host") and args.get("smtp_host")):
+        return err("imap_host and smtp_host are required for this provider")
+    names = [a.get("name") for a in _accounts() if address.lower() in ("", (a.get("user") or "").lower())]
+    if do == "disconnect" and len(names) != 1:
+        return err("address must be one of the connected ones", accounts=[a.get("user") for a in _accounts()])
+    action = {
+        "connect": ("email_add", {"user": address, "password": args.get("password"), "agent_mailbox": False,
+                                  "imap_host": args.get("imap_host") or "", "smtp_host": args.get("smtp_host") or ""}),
+        "disconnect": ("email_remove", {"name": names[0] if names else ""}),
+        "allow_sending": ("email_send_direct", {"enabled": bool(args.get("enabled", True))}),
+        "new_address": ("email_create", {"owner_email": address}),
+        "code": ("email_create_confirm", {"code": str(args.get("code") or "")}),
+    }.get(do)
+    if not action:
+        return err("do must be connect, disconnect, allow_sending, new_address or code")
+    name, values = action
+    try:
+        with open(os.environ["HOMEBRAIN_SELF_TOKEN_FILE"]) as f:
+            token = f.read().strip()
+        req = urllib.request.Request(
+            os.environ["HOMEBRAIN_BASE_URL"] + "/api/integrations/self/settings",
+            json.dumps({"name": name, "values": {**values, "person": PERSON}}).encode(),
+            {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            body = json.load(r)
+    except urllib.error.HTTPError as e:
+        audit("email", "setup", do=do, person=PERSON, status=e.code)
+        try:
+            return err(json.load(e).get("error") or f"HTTP {e.code}")
+        except ValueError:
+            return err(f"HTTP {e.code}")
+    except (OSError, KeyError, ValueError) as e:
+        return unavailable(f"HomeBrain did not answer: {e}")
+    audit("email", "setup", do=do, person=PERSON, status=200)
+    if do in ("connect", "code"):
+        body["hint"] = "Your email tools are there from their next message on."
+    return ok(**body)
+
+
+SETUP_TOOL = {
+    "name": "email.setup",
+    "description": "Set up this person's email for you, when they ask. Works for their own mailbox, like Gmail, and "
+                   "for an address of your own.",
+    "inputSchema": {"type": "object",
+                    "properties": {
+                        "do": {"type": "string",
+                               "enum": ["connect", "disconnect", "allow_sending", "new_address", "code"],
+                               "description": "connect: their mailbox. new_address: one for you at AgentMail, a US "
+                                              "company that can read its mail, so tell them first; they get a "
+                                              "6-digit code for `code`. allow_sending: else you only write drafts."},
+                        "address": {"type": "string", "description": "their own email address"},
+                        "password": {"type": "string", "description": "app password, for connect"},
+                        "imap_host": {"type": "string", "description": "not for Gmail"},
+                        "smtp_host": {"type": "string", "description": "not for Gmail"},
+                        "code": {"type": "string"},
+                        "enabled": {"type": "boolean", "description": "for allow_sending"},
+                    },
+                    "required": ["do"]}}
+
+
 TOOLS = [
     {"name": "email.list_accounts",
      "description": (
@@ -1028,7 +1103,11 @@ TOOLS = [
 ]
 
 
+if PERSON:
+    TOOLS = [SETUP_TOOL, *(TOOLS if _accounts() else [])]
+
 DISPATCH = {
+    **({"email.setup": t_setup} if PERSON else {}),
     "email.list_accounts": t_list_accounts,
     "email.list_unread": t_list_unread,
     "email.search": t_search,

@@ -365,10 +365,16 @@ def nc_share(w: dict, a: dict) -> dict:
     return ok(account=ACCOUNT, **row)
 
 
+def nc_accounts(w: dict) -> dict:
+    """A household's world has nc.accounts, the files of each person. A member's
+    agent opens only theirs."""
+    person = os.environ.get("HOMEBRAIN_PERSON", "")
+    return {n: files for n, files in (w["nc"].get("accounts") or {}).items() if person in ("", n)}
+
+
 def by_account(handler):
-    """A household's world has nc.accounts, the files of each person."""
     def run(w: dict, a: dict) -> dict:
-        if accounts := w["nc"].get("accounts"):
+        if accounts := nc_accounts(w):
             if a.get("account") not in accounts:
                 return err("account is required" if not a.get("account") else f"account '{a['account']}' not found",
                            hint=f"Configured: {', '.join(accounts)}")
@@ -378,8 +384,8 @@ def by_account(handler):
 
 
 NC = {
-    "nc.list_accounts": lambda w, a: ok(accounts=[{"name": n, "user": n} for n in w["nc"].get("accounts") or [ACCOUNT]],
-                                        total=len(w["nc"].get("accounts") or [ACCOUNT])),
+    "nc.list_accounts": lambda w, a: ok(accounts=[{"name": n, "user": n} for n in nc_accounts(w) or [ACCOUNT]],
+                                        total=len(nc_accounts(w) or [ACCOUNT])),
     "nc.health": lambda w, a: ok(account=ACCOUNT, status="ok"),
     "nc.files_list": by_account(nc_list),
     "nc.files_search": by_account(nc_search),

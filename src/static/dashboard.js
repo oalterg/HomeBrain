@@ -1085,9 +1085,7 @@ async function connEmailGmail() {
     const em = window._emailStatus || {};
     const address = user.value.trim();
     const d = await emailPost('em-gmail-btn', 'Connecting…', '/api/integrations/email/add', {
-        name: (em.accounts || []).some(a => a.name === 'Gmail') ? address : 'Gmail',
-        user: address, password: pass.value, agent_mailbox: false,
-        imap_host: 'imap.gmail.com', imap_port: 993, smtp_host: 'smtp.gmail.com', smtp_port: 587,
+        user: address, password: pass.value, imap_host: 'imap.gmail.com',
     });
     if (d) {
         user.value = pass.value = '';

@@ -25,6 +25,7 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+import household_agents  # noqa: E402
 from activation import telegram_paired_ids  # noqa: E402
 from mcp_common import decrypt_secret  # noqa: E402
 
@@ -246,14 +247,26 @@ def load_accounts() -> list[dict]:
     return [a for a in raw if isinstance(a, dict)]
 
 
-def load_channel() -> dict:
+def load_channel(person: str = "") -> dict:
+    """Who may write to the agent of the owner, or of a household member."""
     data = load_json(EMAIL_CHANNEL_FILE, {})
     if not isinstance(data, dict):
         data = {}
+    if person:
+        data = (data.get("people") or {}).get(person) or {}
+    allow = normalize_allow_from(data.get("allow_from"))
     return {
         "enabled": bool(data.get("enabled")),
-        "allow_from": normalize_allow_from(data.get("allow_from")),
+        "allow_from": allow,
+        "send_direct": bool(data.get("send_direct")) if person else _send_direct_enabled(),
+        "owner_email_set": bool(allow) if person else _owner_email_set(),
     }
+
+
+def account_key(account: dict) -> str:
+    """Two people can both have an account called "Agent"."""
+    name = account.get("name") or account.get("user") or ""
+    return f"{account['person']}/{name}" if account.get("person") else name
 
 
 def load_state(path: str | None = None) -> dict:
@@ -372,13 +385,15 @@ def resolve_push_target(openclaw_dir: str | None = None) -> tuple[str, str] | No
 
 
 def wake_argv(prompt: str, channel: str | None = None,
-              target: str | None = None) -> list[str]:
+              target: str | None = None, agent: str = "") -> list[str]:
     """Isolated clerk turn. `--session-key email-in` is not the main DM.
     Do not pass `--deliver`. `--isolated` would drop ambient config."""
     cmd = ["sudo", "-H", "-u", "homebrain", "timeout", str(WAKE_TIMEOUT_S),
            "openclaw", "agent",
            "--session-key", WAKE_SESSION_KEY,
            "--message", prompt, "--json"]
+    if agent:
+        cmd.extend(["--agent", agent])
     if channel and target:
         cmd.extend(["--channel", channel, "--to", target])
     return cmd
@@ -463,9 +478,13 @@ def _owner_email_set() -> bool:
     return bool(normalize_email(_read_env_file().get("NOTIFY_EMAIL", "")))
 
 
-def _wake_async(prompt: str) -> None:
+def _wake_async(prompt: str, person: str = "") -> None:
     def _run() -> None:
         try:
+            if person:
+                chat = household_agents.chats(OPENCLAW_DIR)[person]
+                run_openclaw(wake_argv(prompt, "telegram", chat, household_agents.agent_id(person)))
+                return
             pair = resolve_push_target()
             channel, target = (pair if pair else (None, None))
             run_openclaw(wake_argv(prompt, channel, target))
@@ -505,7 +524,7 @@ def rescue_from_spam(conn, allow_from: list[str]) -> None:
 
 def poll_account(account: dict, channel: dict, agent_addrs: list[str],
                  state: dict, key_b64: str) -> None:
-    name = account.get("name") or account.get("user") or ""
+    name = account_key(account)
     rec = (state.get("accounts") or {}).get(name) or {}
     conn = _imap(account, key_b64)
     try:
@@ -555,12 +574,12 @@ def poll_account(account: dict, channel: dict, agent_addrs: list[str],
                 _hdr(full_msg.get("Subject", "")),
                 body,
                 attachment_names(full_msg),
-                _send_direct_enabled(),
-                _owner_email_set(),
+                bool(channel.get("send_direct")),
+                bool(channel.get("owner_email_set")),
             )
             log(f"[INFO] {name}: wake uid={uid} from={normalize_email(from_h)}")
             mark_seen(conn, uid)
-            _wake_async(prompt)
+            _wake_async(prompt, account.get("person", ""))
             last = max(last, uid)
             woken = True
         state.setdefault("accounts", {})[name] = {
@@ -580,25 +599,29 @@ def main() -> int:
     next_try: dict[str, float] = {}
     try:
         while True:
-            accounts = load_accounts()
-            channel = load_channel()
-            if not prompting_ready(channel, accounts):
+            agents = agent_accounts(load_accounts())
+            people = {a.get("person", "") for a in agents}
+            if any(people):  # without a chat, a member has no agent
+                people &= {"", *household_agents.chats(OPENCLAW_DIR)}
+            channels = {p: load_channel(p) for p in people}
+            agents = [a for a in agents if (p := a.get("person", "")) in channels and prompting_ready(
+                channels[p], [b for b in agents if b.get("person", "") == p])]
+            if not agents:
                 time.sleep(POLL_S)
                 continue
             if _in_flight.is_set():
                 time.sleep(POLL_S)
                 continue
             key = integrations_key()
-            agents = agent_accounts(accounts)
             agent_addrs = [normalize_email(a.get("user") or "") for a in agents]
             state = load_state()
             now = time.time()
             for acc in agents:
-                name = acc.get("name") or ""
+                name = account_key(acc)
                 if now < next_try.get(name, 0):
                     continue
                 try:
-                    poll_account(acc, channel, agent_addrs, state, key)
+                    poll_account(acc, channels[acc.get("person", "")], agent_addrs, state, key)
                     fail_streak[name] = 0
                     next_try.pop(name, None)
                 except Exception as e:

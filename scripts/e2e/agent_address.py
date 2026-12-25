@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -140,4 +141,52 @@ assert "keeps no drafts" in tools.t_draft({"to": "x@example.org", "subject": "s"
 assert client.post("/api/integrations/email/create/confirm", json={"code": CODE}).status_code == 400
 again = client.post("/api/integrations/email/create", json={"owner_email": "reset@example.org"})
 assert again.status_code == 400 and "create an API key" in again.json["error"] and not signup.exists()
+
+# A household member's agent gets one of its own. The owner's stays as it is.
+state = root / ".openclaw"
+(state / "openclaw.json").write_text(json.dumps({"agents": {"defaults": {}, "entries": {"member-sam": {"name": "Sam"}}}, "bindings": [
+    {"agentId": "member-sam", "comment": "homebrain-member:sam", "match": {"channel": "telegram", "peer": {"id": "7"}}}]}))
+before = it._load_email_accounts(), it._load_email_channel(), it.owner_email()
+nobody = client.post("/api/integrations/email/create", json={"owner_email": "tom@example.org", "person": "tom"})
+assert nobody.status_code == 400 and "no assistant" in nobody.json["error"]
+assert client.post("/api/integrations/email/create", json={"owner_email": "sam@example.org", "person": "sam"}).status_code == 200
+done = client.post("/api/integrations/email/create/confirm", json={"code": CODE, "person": "sam"})
+assert done.status_code == 200 and done.json["test_error"] == "", done.json
+[sams] = it._load_email_accounts("sam")
+assert before == (it._load_email_accounts(), it._load_email_channel(), it.owner_email())
+assert sent[-1][0]["user"] == sams["user"] and sent[-1][2]["To"] == "sam@example.org"
+assert "health alerts" not in sent[-1][2].get_content() and "Reply to this email" in sent[-1][2].get_content()
+servers = json.loads((state / "openclaw.json").read_text())["mcp"]["servers"]
+assert servers[it.household_agents.server("homebrain-email", "sam")]["env"]["HOMEBRAIN_OWNER_EMAIL"] == "sam@example.org"
+
+# Mail from Sam starts Sam's agent, mail from the owner the owner's.
+sys.path.insert(0, str(repo / "scripts"))
+import email_watch  # noqa: E402
+
+email_watch.OPENCLAW_DIR, email_watch.EMAIL_CHANNEL_FILE = str(state), it.EMAIL_CHANNEL_FILE
+email_watch.EMAIL_ACCOUNTS_FILE, email_watch.ENV_FILE = it.EMAIL_ACCOUNTS_FILE, str(root / ".env")
+email_watch.household_agents.chats = lambda _: {"sam": "7"}
+email_watch.resolve_push_target = lambda: ("telegram", "1")
+email_watch.POLL_S, polls, started = 0, [], []
+email_watch.integrations_key = lambda: ""
+email_watch.save_state = lambda state: None
+email_watch.run_openclaw = started.append
+
+
+def poll(account, channel, *_):
+    polls.append((email_watch.account_key(account), channel["allow_from"]))
+    if len(polls) == 2:
+        raise KeyboardInterrupt
+
+
+email_watch.poll_account = poll
+email_watch.main()
+assert polls == [("Agent", [OWNER]), ("sam/Agent", ["sam@example.org"])], polls
+for person in ("", "sam"):
+    email_watch._wake_async("hi", person)
+    while email_watch._in_flight.is_set():
+        time.sleep(0.01)
+owners, theirs = started
+assert "--agent" not in owners and owners[-1] == "1", owners
+assert theirs[theirs.index("--agent") + 1] == "member-sam" and theirs[-1] == "7", theirs
 print("PASS agent address")

@@ -590,7 +590,7 @@ def resolve_email_target(env):
         return None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from mcp_common import system_sender
-    sender = system_sender(accounts)
+    sender = system_sender([a for a in accounts if not a.get("person")])
     return (sender, to) if sender else None
 
 

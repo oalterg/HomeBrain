@@ -30,7 +30,6 @@ repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / "src"))
 import app as hb  # noqa: E402
 import integrations as it  # noqa: E402
-import mcp_common  # noqa: E402
 
 OWNER, APP_PASSWORD = "owner@gmail.com", "abcdefghijklmnop"
 ALL, DRAFTS = '"[Google Mail]/Alle Nachrichten"', '"[Google Mail]/Entw&APw-rfe"'

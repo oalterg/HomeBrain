@@ -7,7 +7,9 @@ Daemon SMTP of `openclaw agent` output is still later.
 System mail (alerts, Nextcloud) is sent from the agent mailbox, so replies
 reach the agent; `email.send_owner` mails only that address and is not
 behind the send_direct toggle.
-2026-12-25: the box can make the agent mailbox itself (below).
+2026-12-25: the box can make the agent mailbox itself, the owner's Gmail
+connects with an app password, and each person's agent has its own mailboxes
+(all below).
 **Date:** 2026-09-11
 **Essence:** Connected IMAP is not “the owner’s inbox the clerk may rummage.”
 An account the HomeBrain admin flags as an **agent mailbox** is the
@@ -30,8 +32,9 @@ the admin; household members do not get the agent),
 
 ## An address made by the box
 
-Email → **Get an address**, or `homebrain.settings email_create` in chat. The
-owner enters their own address and then the 6-digit code that arrives there.
+Opt-in. AI → What it can use → **Its own email address**, or
+`homebrain.settings email_create` in chat. HomeBrain does not ask for it, and
+sends nothing to AgentMail before that. The owner enters their own address and then the 6-digit code that arrives there.
 HomeBrain picks a random name, signs up at AgentMail (`create_agent_address`),
 and after the code (`confirm_agent_address`) connects the mailbox as the agent
 mailbox, saves the owner email and turns on prompts from it.
@@ -43,7 +46,7 @@ mailbox, saves the owner email and turns on prompts from it.
 - **Why the code.** Without a confirmed owner the mailbox refuses to send, and
   IMAP cannot open the inbox (tested 2026-12-25).
 - **Who can read it.** AgentMail, a US company. The form says so. Any other
-  provider still works through **Add account**.
+  provider still works through **Another mailbox**.
 - **Limits of the free plan** (its docs, 2026-12): 100 emails a day, a footer,
   and at most 3 new recipients in the first hour, 5 on the first day and 10 in
   the first week. Its Drafts folder always reads as empty, so `email.draft`
@@ -51,7 +54,7 @@ mailbox, saves the owner email and turns on prompts from it.
 - One account per owner address. Once confirmed, nobody can sign up with it
   again, so a stranger cannot take the mailbox over. After a factory reset, or
   for a second box, the owner makes an API key at console.agentmail.to and uses
-  **Add account**. Removing the account in HomeBrain leaves the mailbox there.
+  **Another mailbox**. Removing the account in HomeBrain leaves the mailbox there.
 - The inbox opens up to 5 minutes after the code (4.6 measured). For the first
   hour the watcher looks every 30 seconds and does not skip what is already in it.
 - Its spam filter (Amazon SES) put a genuine reply from Gmail in Spam. The
@@ -59,6 +62,33 @@ mailbox, saves the owner email and turns on prompts from it.
   Other mail in Spam stays there, and the agent's tools do not see it.
 - `email.archive` marks mail read and adds it to Archive. AgentMail's inbox view
   keeps showing it.
+
+## The owner's Gmail
+
+The agent works in the owner's mailbox as their clerk. The owner tells it
+"Connect my Gmail" in the chat, or uses AI → **Your Gmail**. Either way:
+the address and an app password. HomeBrain checks the login at once.
+
+- **Why an app password.** "Sign in with Google" needs an app that is registered
+  with Google and checked by them. Google offers app passwords only with 2-Step
+  Verification on, not with Advanced Protection, and not in every work or school
+  account. A new Google password ends them.
+- **What the agent does there.** It searches all mail, archived mail too, with
+  Gmail's own search words. It answers in the thread (`reply_to_id`), writes
+  drafts into Gmail's Drafts, archives and flags.
+- **Sending** stays off until the owner turns it on, in the form or in the chat.
+  Until then the agent leaves drafts.
+- New mail in it starts no turn. Only mail to an agent mailbox does.
+- An app password sent in the chat passes through Telegram. It can be revoked
+  at Google at any time.
+
+## Each person has their own
+
+A mailbox belongs to one agent. `person` in `email_accounts.json` is the member's
+sign-in name; the owner's have none. Members have no dashboard, so they tell their
+agent, which has `email.setup` for their own mailbox, an address of its own, and
+the switch for sending. How the agents are kept apart:
+[`HOUSEHOLD_AGENTS.md`](HOUSEHOLD_AGENTS.md).
 
 ---
 

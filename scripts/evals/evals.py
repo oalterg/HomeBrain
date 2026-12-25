@@ -107,7 +107,8 @@ def strip_secrets(cfg: dict) -> dict:
     cfg.pop("channels", None)
     cfg.pop("gateway", None)
     servers = (cfg.get("mcp") or {}).get("servers") or {}
-    cfg["mcp"] = {"servers": {name: {"command": "true"} for name in servers}}
+    # Without the copies that household members' agents have on that box.
+    cfg["mcp"] = {"servers": {name: {"command": "true"} for name in servers if not re.search(r"-[0-9a-f]{8}$", name)}}
 
     def walk(o, key="", ids=False):
         ids = ids or "allowfrom" in key.lower()  # everything under an allowFrom holds chat ids
@@ -260,6 +261,11 @@ class Home:
             import household_agents
             self.agent = household_agents.agent_id(person)
             household_agents.bind(cfg, person, person.title(), FakeTelegram.OWNER)
+            servers = cfg["mcp"]["servers"]
+            for name in household_agents.PERSONAL:
+                if spec := servers.get(name):
+                    servers[household_agents.server(name, person)] = {
+                        **spec, "env": {**spec["env"], "HOMEBRAIN_PERSON": person}}
             household_agents.write(cfg, str(live), [])
         if not gateway:
             # --local: nobody can answer ask_user (its questions live in the CLI process), so a
