@@ -13,6 +13,7 @@ COMMON="$SCRIPT_DIR/../common.sh"
 
 # shellcheck source=../common.sh disable=SC1091
 source "$COMMON" 2>/dev/null
+INSTALL_DIR="$REPO_ROOT"   # config/names.json
 
 pass=0
 fail=0
@@ -32,13 +33,22 @@ if grep -qE ':8443|:8444' "$CADDY"; then
 else
     ok "Caddyfile has no :8443/:8444"
 fi
-for name in homebrain.local nc-homebrain.local vault-homebrain.local ha-homebrain.local; do
-    if grep -q "$name" "$CADDY"; then
-        ok "Caddyfile names $name"
-    else
-        bad "Caddyfile names $name"
-    fi
-done
+# config/names.json is the one list. The Caddyfile is static and repeats it.
+names="$(jq -r '.[].home' "$REPO_ROOT/config/names.json")"
+sites="$(grep -oE '^[a-z-]+\.local' "$CADDY")"
+if [[ -n "$names" && "$(sort <<< "$names")" == "$(sort <<< "$sites")" ]]; then
+    ok "Caddyfile serves exactly the names in config/names.json"
+else
+    bad "Caddyfile serves exactly the names in config/names.json"
+fi
+copies="$(grep -rnE "[\"'\`](https://)?(nc|vault|ha)-homebrain\.local" "$REPO_ROOT/src" "$REPO_ROOT/scripts" \
+    --include='*.py' --include='*.sh' --include='*.js' --include='*.html' \
+    --exclude-dir=tests --exclude-dir=e2e --exclude-dir=evals)"
+if [[ -z "$copies" ]]; then
+    ok "no code writes a name by hand"
+else
+    bad "names written by hand instead of read from config/names.json: $copies"
+fi
 if grep -q 'host.docker.internal:8000' "$CADDY"; then
     ok "dashboard proxies to host gunicorn :8000"
 else
@@ -119,13 +129,6 @@ if [[ -f "$MDNS_UNIT" && -f "$PUBLISH" ]]; then
 else
     bad "mdns unit and publisher script are in tree"
 fi
-for name in nc-homebrain.local vault-homebrain.local ha-homebrain.local; do
-    if grep -q "$name" "$PUBLISH"; then
-        ok "publisher advertises $name"
-    else
-        bad "publisher advertises $name"
-    fi
-done
 if grep -q 'refresh_vault_lan_ip' "$COMMON" && grep -q 'homebrain-mdns.service' "$COMMON"; then
     ok "LAN IP refresh restarts the mdns unit"
 else
@@ -141,10 +144,10 @@ if grep -qF 'overwriteprotocol --value=http ' <<< "$nc_fn" \
 else
     ok "local mode does not force overwriteprotocol=http"
 fi
-if grep -q 'overwrite.cli.url --value="https://nc-homebrain.local"' <<< "$nc_fn"; then
-    ok "local overwrite.cli.url is https://nc-homebrain.local"
+if grep -q 'overwrite.cli.url --value="https://$nc_name"' <<< "$nc_fn"; then
+    ok "local overwrite.cli.url is Nextcloud's name at home"
 else
-    bad "local overwrite.cli.url is https://nc-homebrain.local"
+    bad "local overwrite.cli.url is Nextcloud's name at home"
 fi
 if grep -q 'homebrain.local:8080' <<< "$nc_fn"; then
     bad "proxy settings do not mention :8080"

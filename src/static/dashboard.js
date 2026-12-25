@@ -999,7 +999,7 @@ function connHaAddLocal() {
     document.getElementById('ha-base-url').value = 'http://127.0.0.1:8123';
     const hint = document.getElementById('ha-local-hint');
     if (hint) {
-        const tokenUrl = 'https://ha-homebrain.local/profile/security';
+        const tokenUrl = `https://${HB.names.homeassistant.home}/profile/security`;
         hint.innerHTML = `Open <a href="${tokenUrl}" target="_blank" rel="noopener">Home Assistant → Profile → Security</a>, create a long-lived access token, and paste it below.`;
         hint.style.display = 'block';
     }
@@ -1441,7 +1441,7 @@ async function loadMesh() {
     _meshQr = '';
     const name = escapeHtml(st.dns_name || '');
     const on = st.configured_name && st.configured_name === st.dns_name &&
-        ['9443', '8443', '10000', '4443'].every(p => Object.hasOwn(st.published || {}, p));
+        Object.values(HB.names).every(n => Object.hasOwn(st.published || {}, n.port));
     if (!on) {
         body.innerHTML =
             meshRow('This box', `<code>${name}</code>`) +
@@ -1456,13 +1456,18 @@ async function loadMesh() {
     chip.innerHTML = `<span class="chip chip-local">${st.public ? 'Private network · apps public' : 'Private network'}</span>`;
     const u = st.urls || {};
     const lock = st.lock || {};
-    _meshSheet = { name: st.dns_name, urls: u, isPublic: !!st.public, lockOn: !!lock.enabled };
+    const short = st.short_urls || [];
+    _meshSheet = { name: st.dns_name, urls: u, short, home: Object.values(HB.names).map(n => n.home), isPublic: !!st.public, lockOn: !!lock.enabled };
     const expiry = st.key_expiry ? new Date(st.key_expiry) : null;
     let html =
         meshRow('Nextcloud', meshLink(u.nextcloud || '')) +
         meshRow('Vault', meshLink(u.vault || '')) +
         meshRow('Home Assistant', meshLink(u.homeassistant || '')) +
         meshRow('Dashboard <span class="muted">— private network only</span>', meshLink(u.dashboard || '')) +
+        meshRow('Short addresses', short.map(s =>
+            `<a href="${escapeHtml(s)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.replace('http://', ''))}</a>`).join(' · ')) +
+        `<p class="hint">Type one in a browser on any of your own devices, with Tailscale on. Keep the last slash, ` +
+        `or the browser may search for it. People you share this box with, and the phone apps, need the full addresses.</p>` +
         meshRow('Lock', lock.enabled
             ? (lock.signed ? '<span class="status-badge status-running">On</span>'
                            : '<span class="status-badge status-stopped">This box is locked out</span>')
@@ -1570,7 +1575,7 @@ async function meshPublish(first) {
         title: 'Turn on remote access?',
         body: 'Nextcloud, Home Assistant and Vault restart and move to their private-network addresses. '
             + 'This takes a minute or two. Phones already paired need the new address.',
-        detail: 'The names on your home network (nc-homebrain.local and the others) keep working.',
+        detail: `The names on your home network (${HB.names.nextcloud.home} and the others) keep working.`,
         confirm: 'Turn on',
     } : {
         title: 'Make the apps private?',

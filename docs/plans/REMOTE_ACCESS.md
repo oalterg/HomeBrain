@@ -304,7 +304,8 @@ structural, and `test_mesh.py` pins it.
 full device, so without a filter every port it listens on was reachable from
 the whole network: SSH with a password login, Caddy's 80/443, mDNS (issue
 #300). `scripts/tailnet_firewall.sh` drops everything on `tailscale0` except
-the four ports above, ping, and replies to connections the box opened.
+the four ports above, port 80 for the short addresses (below), ping, and
+replies to connections the box opened.
 tailscaled runs it before it starts (a systemd drop-in written by
 `ensure_tailnet_firewall`), so a box whose filter cannot be installed does not
 join the network. The rules sit in mangle PREROUTING, ahead of Tailscale's
@@ -448,6 +449,61 @@ person's phone on mobile data.
 
 Not in scope: Tailscale's declarative sharing (alpha, three networks at most,
 both sides edit their policy).
+
+### Short addresses (2026-12-25)
+
+The question was whether the `.local` names could work from anywhere on the
+private network. They cannot:
+
+- Apple devices look up a two-part `.local` name by multicast on the local
+  network only, and Tailscale does not carry multicast. Android with a VPN on
+  sends `.local` to ordinary DNS instead (AOSP `res_cache.cpp`:
+  `is_mdns_supported_transport_types`), which does not know the name.
+- The names are not unique. Two boxes on one LAN both answer for
+  `nc-homebrain.local`.
+
+Tailscale already gives the owner's devices the box's bare name, so that is
+what the owner types:
+
+| Typed | Goes to |
+|---|---|
+| `homebrain/` | Dashboard |
+| `homebrain/nc/` | Nextcloud |
+| `homebrain/vault/` | Vault |
+| `homebrain/ha/` | Home Assistant |
+
+Port 80 on `tailscale0` reaches Caddy, which hands a bare name to the
+dashboard's `/go/<word>` route and nothing else; that answers with a redirect
+to the app's real address, whose certificate is valid.
+
+**One list.** `config/names.json` holds each app's name at home, its short word
+and its private-network port. Python reads it through `src/names.py`, the shell
+through `name_of` (`common.sh`), the dashboard's pages get it from Python, and
+the private-network filter and the mDNS publisher read it directly.
+`config/Caddyfile` is static and repeats the home names; `test_lan_https.sh`
+fails when the two differ, or when code writes a name by hand. The
+`@homebrain.local` in member accounts is part of a login, not an address, and
+does not come from there.
+
+- **443 stays closed.** No certificate exists for a bare name, and Caddy serves
+  the `.local` names there, which the dashboard takes for the home network.
+  Chrome and
+  Firefox do not try HTTPS first on one; Safari may, and WebKit gives up after
+  at most 3 seconds. From their sources, not measured on a phone.
+- **The last slash matters.** Without it Chrome treats `homebrain/nc` as a
+  search until the address is in its history.
+- **The owner's devices only.** Someone the box is shared with knows it by its
+  full name, and the access rule does not give them port 80.
+- **Phone apps keep the full address.** They store one URL, and it has to be the
+  one with the certificate.
+- **An update has to restart Caddy.** `up -d` leaves it running when only the
+  mounted Caddyfile changed, so new routes used to wait for the next reboot.
+
+Considered: Tailscale Services give each app a name without a port, but the
+serving device must have a tag instead of an owner, which breaks the sign-in
+and the household share. Names under the box's own
+(`nc.homebrain.<tailnet>.ts.net`, tailscale issue 1196) would replace the ports;
+the pinned client has the code, Tailscale has not switched it on.
 
 ### Tunnels removed (2026-11-26)
 

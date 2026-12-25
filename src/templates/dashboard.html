@@ -749,9 +749,9 @@
                  on my network reach this box?", which is what this tab is for. -->
             <section class="section" id="network-card">
                 <h3>Network <span class="h-note">— a stable address for cameras and devices</span></h3>
-                <p class="lede">Cameras and many smart devices can't resolve <code>homebrain.local</code> — they need
+                <p class="lede">Cameras and many smart devices can't resolve <code>{{ names.dashboard.home }}</code> — they need
                     a numeric IP. Pin a fixed address so the target never changes. Phones and computers use the names
-                    (<code>https://nc-homebrain.local</code> and the others), not the IP.</p>
+                    (<code>https://{{ names.nextcloud.home }}</code> and the others), not the IP.</p>
                 <div id="net-status" class="small"><span class="skeleton sk-wide"></span></div>
 
                 <div id="net-pin-form" class="inline-row mt" style="display:none; flex-wrap:wrap; align-items:end;">
@@ -814,7 +814,7 @@
                     <div class="stat-item"><span>Remote folder</span> <span>/</span></div>
                     <p class="hint">Uploads land in that user's Nextcloud <code>uploads</code> folder.</p>
                     <p id="ftp-recipe-warn" class="hint" style="display:none; color:var(--warning);">
-                        Use the <strong>IP address</strong> shown above — cameras can't reach <code>homebrain.local</code>.
+                        Use the <strong>IP address</strong> shown above — cameras can't reach <code>{{ names.dashboard.home }}</code>.
                         For a target that never changes, pin a fixed address under Network.
                     </p>
                 </div>
@@ -1192,8 +1192,8 @@
 </div>
 
 <script>
-  // The only server-rendered value the dashboard script needs.
-  window.HB = { productName: {{ platform.product_name | tojson }} };
+  // The only server-rendered values the dashboard script needs.
+  window.HB = { productName: {{ platform.product_name | tojson }}, names: {{ names | tojson }} };
 </script>
 <script src="{{ url_for('static', filename='creds_sheet.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='dashboard.js') }}?v={{ asset_v }}"></script>

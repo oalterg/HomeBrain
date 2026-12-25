@@ -1923,7 +1923,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
     def self_ca():
         if not _check_bearer():
             return jsonify({"error": "unauthorised"}), 401
-        import activation as act
+        import names
         from app import caddy_ca_pem
         pem, err, status = caddy_ca_pem()
         if status != 200:
@@ -1931,7 +1931,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         return jsonify({
             "ok": True,
             "pem": pem.decode(),
-            "names": list(act.LAN_NAMES),
+            "names": names.HOME,
             "ios_hint": (
                 "After install, enable full trust in Settings → General → "
                 "About → Certificate Trust Settings."

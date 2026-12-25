@@ -137,7 +137,7 @@ function phoneSheetFilename(date) {
     return `homebrain-phone-setup-${p.day}T${p.hh}-${p.mm}-${p.ss}.txt`;
 }
 
-function buildPhoneSheet({ name, urls, isPublic, lockOn, date }) {
+function buildPhoneSheet({ name, urls, short, home, isPublic, lockOn, date }) {
     const p = _hbSheetParts(date);
     const u = urls || {};
     const lines = [
@@ -184,14 +184,19 @@ function buildPhoneSheet({ name, urls, isPublic, lockOn, date }) {
         'Dashboard and chat (owner only, any browser)',
         `   ${u.dashboard || ''}`,
     );
+    if (short && short.length) lines.push(
+        '',
+        'Short addresses (owner only, any browser, with Tailscale on)',
+        ...short.map(s => `   ${s.replace('http://', '')}`),
+        '   Keep the last slash, or the browser may search for it.',
+    );
     if (isPublic) lines.push(
         '   The dashboard is never public. To open it away from home:',
         '', ...join);
     lines.push(
         '',
         'At home these names also work, with or without Tailscale:',
-        'nc-homebrain.local, vault-homebrain.local, ha-homebrain.local,',
-        'homebrain.local.',
+        ...(home || []).map(h => `   ${h}`),
         '',
     );
     return lines.join('\r\n');

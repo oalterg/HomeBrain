@@ -23,7 +23,7 @@ import requests
 import fcntl
 from functools import wraps
 from datetime import datetime, timedelta
-from flask import Flask, render_template, jsonify, request, Response, session, abort, send_file, stream_with_context, g
+from flask import Flask, render_template, jsonify, redirect, request, Response, session, abort, send_file, stream_with_context, g
 import migration
 import selftest
 import integrations
@@ -37,6 +37,7 @@ import vault_admin
 import owner_vault
 import member_escrow
 import mesh
+import names
 import nighttime
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -865,7 +866,7 @@ def inject_platform():
         product = {"product_name": "HomeBrain", "product_suffix": "Brain"}
     else:
         product = {"product_name": "HomeCloud", "product_suffix": "Cloud"}
-    return {"platform": product, "asset_v": ASSET_VERSION}
+    return {"platform": product, "asset_v": ASSET_VERSION, "names": names.NAMES}
 
 def get_factory_password():
     """Reads the factory password securely from config."""
@@ -1087,6 +1088,10 @@ sock = Sock(app)
 def security_middleware():
     # 1. Static Resources
     if request.endpoint == 'static' or request.path == '/favicon.ico':
+        return
+
+    # 1b. The short addresses: a redirect to a page with its own login.
+    if request.endpoint == 'go':
         return
     
     # 2. Universal Authentication Check
@@ -1433,14 +1438,23 @@ def get_lan_ip():
 
 
 def _is_lan_request():
-    """True when the browser reached the dashboard via a LAN address."""
+    """True when the browser reached the dashboard from the home network.
+
+    The browser writes the Host header and the private network passes it on
+    unchecked, so a home name proves nothing there. tailscaled hands requests
+    over on loopback and always sets X-Forwarded-For. Caddy, the home network's
+    way in, arrives over the Docker bridge, and the box's own tools forward
+    nothing.
+    """
     try:
         host = request.host.split(":", 1)[0].lower()
     except RuntimeError:
         return False
+    if request.remote_addr in ("127.0.0.1", "::1") and "X-Forwarded-For" in request.headers:
+        return False
     if host in ("localhost", "127.0.0.1", "[::1]"):
         return True
-    if host.endswith(".local"):
+    if host in names.HOME:
         return True
     if re.match(r"^10\.", host):
         return True
@@ -1794,8 +1808,8 @@ def index():
     # Names, not the request host: a raw IP is the dashboard only.
     lan_access = _is_lan_request()
     if local or lan_access:
-        nc_url = "https://nc-homebrain.local"
-        ha_url = "https://ha-homebrain.local"
+        nc_url = names.HOME_URLS["nextcloud"]
+        ha_url = names.HOME_URLS["homeassistant"]
     else:
         nc_url = f"https://{env.get('NEXTCLOUD_TRUSTED_DOMAINS', '')}"
         ha_url = f"https://{env.get('HA_TRUSTED_DOMAINS', '')}"
@@ -3034,13 +3048,25 @@ def point_mesh_at(dns_name):
     update_env_var("NEXTCLOUD_TRUSTED_DOMAINS", mesh.host_port(dns_name, "nextcloud") if on else "")
     update_env_var("HA_TRUSTED_DOMAINS", mesh.host_port(dns_name, "homeassistant") if on else "")
     update_env_var("VAULT_TRUSTED_DOMAINS", dns_name)
-    update_env_var("VAULT_DOMAIN", mesh.urls(dns_name)["vault"] if on else "https://vault-homebrain.local")
+    update_env_var("VAULT_DOMAIN", mesh.urls(dns_name)["vault"] if on else names.HOME_URLS["vault"])
 
 
 def _redeploy_for_mesh(task_name):
     subprocess.run(["chmod", "+x", SCRIPT_REDEPLOY])
     cmd = f"bash {SCRIPT_REDEPLOY} >> {LOG_FILES['setup']} 2>&1"
     return start_background_task(task_name, cmd, "setup")
+
+
+@app.route("/go/", defaults={"word": ""})
+@app.route("/go/<word>")
+def go(word):
+    """http://homebrain/nc/ as Caddy hands it over: on to the app's address.
+
+    An unknown word is the dashboard. In local mode a bare name can still
+    arrive, from a router that hands out device names.
+    """
+    urls = names.HOME_URLS if is_local_mode() else mesh.urls(get_env_config()["MESH_DOMAIN"])
+    return redirect(urls[names.SHORT.get(word.lower(), "dashboard")])
 
 
 @app.route("/api/mesh/status")
@@ -4309,13 +4335,13 @@ def _vault_public_url():
     env = get_env_config()
     if not is_local_mode() and not _is_lan_request():
         return env.get("VAULT_DOMAIN", "")
-    return "https://vault-homebrain.local"
+    return names.HOME_URLS["vault"]
 
 
 def _ha_public_url():
     env = get_env_config()
     if is_local_mode() or _is_lan_request():
-        return "https://ha-homebrain.local"
+        return names.HOME_URLS["homeassistant"]
     domain = env.get("HA_TRUSTED_DOMAINS", "")
     return f"https://{domain}" if domain else ""
 
@@ -4477,7 +4503,7 @@ def _vault_bw_url():
     leaves the box. Talking to the away-from-home VAULT_DOMAIN would leave
     the box and present the wrong cert.
     """
-    return "https://vault-homebrain.local"
+    return names.HOME_URLS["vault"]
 
 
 def _vault_bw_executable():
@@ -4778,7 +4804,7 @@ def vault_docs_status():
         if info["e2ee_enabled"] and info["folder_exists"]:
             base = ""
             if is_local_mode():
-                base = "https://nc-homebrain.local"
+                base = names.HOME_URLS["nextcloud"]
             else:
                 base = f"https://{env.get('NEXTCLOUD_TRUSTED_DOMAINS', '')}"
             info["folder_url"] = f"{base}/apps/files/?dir=/Documents%20(Encrypted)"
@@ -5537,12 +5563,12 @@ def nc_client_url(env):
     about this box's certificate unless its CA has been installed."""
     if env.get("MESH_DOMAIN"):
         if env.get("DEPLOYMENT_MODE") == "local":
-            return "https://nc-homebrain.local", False
+            return names.HOME_URLS["nextcloud"], False
         return mesh.urls(env["MESH_DOMAIN"])["nextcloud"], True
     domains = env.get("NEXTCLOUD_TRUSTED_DOMAINS", "").split()
     if domains:
         return f"https://{domains[0]}", True
-    return "https://nc-homebrain.local", False
+    return names.HOME_URLS["nextcloud"], False
 
 
 # Nextcloud's built-in preview list, plus HEIC. Kept whole because setting the

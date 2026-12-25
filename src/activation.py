@@ -22,13 +22,6 @@ SKIP_OFFSITE = "offsite"
 SKIP_PHONE = "phone"
 SKIPPABLE = (SKIP_OFFSITE, SKIP_PHONE)
 
-LAN_NAMES = (
-    "homebrain.local",
-    "nc-homebrain.local",
-    "vault-homebrain.local",
-    "ha-homebrain.local",
-)
-
 # Consequence-first copy. Buttons are verbs that exist on the dashboard.
 STEPS = {
     "recovery": {
