@@ -1,4 +1,4 @@
-"""AI → Agent Integrations → Email: the box gets its agent an email address.
+"""AI -> What it can use -> Its own email address: the box gets its agent an email address.
 
 Real dashboard in Chromium, real email MCP tools; AgentMail's API and the mail
 servers are stand-ins. Run with requirements.txt, Playwright and its Chromium
@@ -82,20 +82,17 @@ def serve(route):
         route.fulfill(json={})
 
 
-def open_jobs():
-    return [s["id"] for s in client.get("/api/activation").json["remaining"]]
-
-
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     page = browser.new_page(viewport={"width": 375, "height": 812})
     page.set_default_timeout(5000)
     page.route("**/*", serve)
     page.goto("https://homebrain.local/")
-    page.locator("#activation-rows").get_by_text("Get an address", exact=True).click()
+    page.locator('[data-tab="ai"]').click()
     message = page.locator("#conn-msg")
 
-    page.get_by_text("Get an address…", exact=True).click()
+    assert not calls and "email" not in client.get("/api/activation").get_data(as_text=True), "nobody has to do it"
+    page.get_by_text("Its own email address…", exact=True).click()
     page.locator("#em-create-btn").click()
     expect(message).to_contain_text("Enter your own email address")
     assert not calls
@@ -107,13 +104,13 @@ with sync_playwright() as pw:
     assert address == calls[1][1]["username"] + "@agentmail.to"
     signup = Path(it.EMAIL_SIGNUP_FILE)
     assert signup.stat().st_mode & 0o777 == 0o600 and KEY not in signup.read_text()
-    assert not it._load_email_accounts() and "email" in open_jobs()
+    assert not it._load_email_accounts()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     # The code can take a while: the page still waits for it after a reload.
     page.reload()
     page.locator('[data-tab="ai"]').click()
-    page.get_by_text("Enter code…", exact=True).click()
+    page.get_by_text("Enter email code…", exact=True).click()
     expect(page.locator("#em-create-address")).to_have_text(address)
     page.locator("#em-create-code").fill("999999")
     page.locator("#em-create-confirm-btn").click()
@@ -123,12 +120,12 @@ with sync_playwright() as pw:
     page.locator("#em-create-confirm-btn").click()
     expect(message).to_contain_text(f"{address} is connected")
     expect(page.locator("#conn-rows")).to_contain_text("Agent mailbox")
-    expect(page.get_by_text("Get an address…", exact=True)).to_have_count(0)
+    expect(page.locator("#em-create-open")).to_be_hidden()
     browser.close()
 
 [account] = it._load_email_accounts()
 assert account["user"] == address and account["agent_mailbox"] and KEY not in json.dumps(account)
-assert it.owner_email() == OWNER and not signup.exists() and "email" not in open_jobs()
+assert it.owner_email() == OWNER and not signup.exists()
 assert it._load_email_channel() == {"enabled": True, "allow_from": [OWNER]}
 [(sender, password, mail)] = sent
 assert (sender["user"], password, mail["To"]) == (address, KEY, OWNER) and "Reply to this email" in mail.get_content()

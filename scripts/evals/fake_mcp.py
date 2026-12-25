@@ -223,10 +223,10 @@ def self_settings(w: dict, a: dict) -> dict:
     if set(values) - set(agent_settings.SETTINGS[name][3]):
         return err(f"{name} takes these values: {', '.join(agent_settings.SETTINGS[name][3]) or 'none'}.")
     w["self"].setdefault("settings", []).append({"name": name, "values": values})
-    if name == "telegram_pair":
-        return err("You are paired already. Connect other people in Household.")
     if name == "household_members":
         return ok(members=w["self"].get("members", []))
+    if name == "household_assistant_add" and str(values.get("owner")).lower() == "true":
+        return ok(status="connected", hint=f"Your files are now those of {values.get('user')} too.")
     if name == "household_assistant_add":
         if values.get("code") != w["self"].get("pairing_code"):
             return err("The bot does not know this code.")

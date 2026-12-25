@@ -430,19 +430,19 @@ def t_backup_schedule_set(args: dict) -> dict:
 
 def t_setup_skip(args: dict) -> dict:
     step = (args.get("step") or "").strip()
-    costs = {
-        "offsite": "If this box burns, the copy on it burns with it.",
-        "email": "The agent has no address of its own.",
-        "phone": "Phones will show a certificate warning and cannot back up photos.",
-    }
-    if step not in costs:
-        return err("step must be offsite, email or phone")
-    summary = f"HomeBrain: skip {step}. {costs[step]}"
+    if step not in ("offsite", "phone"):
+        return err("step must be offsite or phone")
+    cost = (
+        "If this box burns, the copy on it burns with it."
+        if step == "offsite"
+        else "Phones will show a certificate warning and cannot back up photos."
+    )
+    summary = f"HomeBrain: skip {step}. {cost}"
     gate, redeemed = _config_gate(args, summary, {"step": step})
     if gate is not None:
         return gate
     step = (redeemed or {}).get("step")
-    if step not in costs:
+    if step not in ("offsite", "phone"):
         return err("confirmation_token invalid or expired")
     code, body = _http("POST", "/api/integrations/self/skip", {"step": step})
     if code != 200:
@@ -537,11 +537,11 @@ TOOLS = [
                          "day_month": {"type": "string"},
                          "confirmation_token": {"type": "string"}}}},
     {"name": "homebrain.setup_skip",
-     "description": "Skip off-site, email or phone setup.",
+     "description": "Skip off-site or phone setup.",
      "inputSchema": {"type": "object",
                      "properties": {
                          "step": {"type": "string",
-                                  "description": "offsite, email or phone"},
+                                  "description": "offsite or phone"},
                          "confirmation_token": {"type": "string"}},
                      "required": ["step"]}},
     {"name": "homebrain.settings",
