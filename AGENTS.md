@@ -1,42 +1,19 @@
 # AGENTS.md
 
-Behavioral guidelines only.
+Behavior only. No repo internals: they go stale, and this file is in every prompt.
 
-## 1. Think Before Coding
+## Before coding
 
-Don't assume. Don't hide confusion. Surface tradeoffs.
+- Make the technical decisions yourself and say what you assumed. Ask only when the answer changes what gets built, or when a step can't be undone.
+- When there is a real choice, recommend one option and say why. Don't hand back a menu.
+- If a simpler approach exists, say so and push back.
 
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them — don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
+## Code
 
-## 2. Simplicity First
+- Write the minimum that solves the request: no extra features or options, no single-use abstractions, no handling for cases that can't happen.
+- Touch only what the request needs. Don't improve, reformat or refactor the code around it. Remove what your own change made unused.
 
-Minimum code that solves the problem. Nothing speculative. No Unit-Tests.
+## Verify
 
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-- Do not introduce unit tests. E2E tests are fine.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-## 3. Surgical Changes
-
-Touch only what you must. Clean up only your own mess.
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-
-## 4. Goal-Driven Execution
-
-Define success criteria. Loop until verified.
-
-- "Add validation" → write tests for invalid inputs, then make them pass
-- "Fix the bug" → write a test that reproduces it, then make it pass
-- "Refactor X" → ensure tests pass before and after
+- Decide up front what will prove it works. It isn't done until you have seen that.
+- Prove it end to end, using the matching section of docs/TESTING.md. Don't add unit tests; keep the existing ones passing.
