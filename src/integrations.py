@@ -1325,6 +1325,11 @@ def create_agent_address(owner: str) -> str:
         status, reply = _agentmail("agent/sign-up", {"username": name, "human_email": owner})
         if reply.get("code") != "resource_taken":
             break
+    if reply.get("code") == "already_exists":  # another box, or this one before a reset
+        return (f"{owner} already has an AgentMail account. To use its mailbox here, sign in at "
+                "console.agentmail.to, create an API key, and connect it with Add account: "
+                "imap.agentmail.to, smtp.agentmail.to, and the API key as the password. "
+                "Or enter another address of yours.")
     if status != 200 or not reply.get("api_key"):
         logging.warning("AgentMail sign-up: HTTP %s %s", status, reply)
         return f"AgentMail did not create the address: {reply.get('message') or status}"

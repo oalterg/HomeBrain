@@ -45,7 +45,9 @@ class AgentMail:
         path = url.removeprefix("https://api.agentmail.to/v0/")
         calls.append((path, json))
         reply, status = {"message": "Not found"}, 404
-        if path == "agent/sign-up" and len(calls) == 1:
+        if path == "agent/sign-up" and json["human_email"].startswith("reset"):
+            reply, status = {"code": "already_exists", "message": "Organization already exists"}, 403
+        elif path == "agent/sign-up" and len(calls) == 1:
             reply, status = {"code": "resource_taken", "message": "Inbox is taken"}, 403
         elif path == "agent/sign-up":
             reply, status = {"organization_id": "o", "inbox_id": json["username"] + "@agentmail.to", "api_key": KEY}, 200
@@ -136,4 +138,6 @@ listed = tools.t_list_accounts({})
 assert listed["accounts"] == [{"name": "Agent", "user": address, "role": "agent_mailbox"}] and listed["owner_email"] == OWNER
 assert "keeps no drafts" in tools.t_draft({"to": "x@example.org", "subject": "s", "body": "b"})["error"]
 assert client.post("/api/integrations/email/create/confirm", json={"code": CODE}).status_code == 400
+again = client.post("/api/integrations/email/create", json={"owner_email": "reset@example.org"})
+assert again.status_code == 400 and "create an API key" in again.json["error"] and not signup.exists()
 print("PASS agent address")

@@ -48,8 +48,12 @@ mailbox, saves the owner email and turns on prompts from it.
   and at most 3 new recipients in the first hour, 5 on the first day and 10 in
   the first week. Its Drafts folder always reads as empty, so `email.draft`
   refuses there.
-- Removing the account in HomeBrain leaves the mailbox at AgentMail. The owner
-  can sign in at console.agentmail.to with their address.
+- One account per owner address. Once confirmed, nobody can sign up with it
+  again, so a stranger cannot take the mailbox over. After a factory reset, or
+  for a second box, the owner makes an API key at console.agentmail.to and uses
+  **Add account**. Removing the account in HomeBrain leaves the mailbox there.
+- The inbox opens up to 5 minutes after the code (4.6 measured). For the first
+  hour the watcher looks every 30 seconds and does not skip what is already in it.
 
 ---
 
