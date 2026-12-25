@@ -434,7 +434,8 @@ On real hardware:
       a new password returns "Recovery accepted".
 - [ ] Log in with the **new** password. Old password no longer works.
 - [ ] Attempt recovery over the **private network** with `RECOVERY_ALLOW_REMOTE=false`
-      → refused (403). Set it `true` → allowed.
+      → refused (403), also when the request's Host header says `homebrain.local`.
+      Set it `true` → allowed. From the home network → allowed either way.
 - [ ] Exceed the rate limit (>5 attempts/hour) → throttled.
 
 **P3 — full-stack rotation** *(merge gate — verify on BOTH x86 and RPi)*
