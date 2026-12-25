@@ -178,7 +178,8 @@ def test_running_status_strips_the_trailing_dot_and_lists_waiting_devices():
         assert st["dns_name"] == NAME
         assert st["https_ready"] is True
         assert st["lock"] == {"enabled": True, "signed": True,
-                              "pending": [{"name": "phone.tail1234.ts.net", "nodekey": KEY}]}
+                              "pending": [{"name": "phone.tail1234.ts.net", "ip": "", "nodekey": KEY,
+                                           "denied": False}]}
         assert st["public"] is True
         assert st["published"] == {"9443": True, "4443": False, "8443": True, "10000": True}
     finally:

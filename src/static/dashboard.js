@@ -1485,10 +1485,23 @@ async function loadMesh() {
             `network; devices already in it stay approved.</span>` +
             `<div class="mt"><button class="btn-primary" onclick="meshLock()">Turn on the lock</button></div></div>`;
     }
-    (lock.pending || []).forEach((p) => {
-        html += `<div class="stat-item"><span>Waiting: <code>${escapeHtml(p.name || 'new device')}</code></span>` +
-            `<span><button onclick="meshSign('${escapeHtml(p.nodekey)}')">Approve</button></span></div>`;
+    const device = (p) => (p.name ? '' : 'a device of someone you share this box with, ') +
+        `<code>${escapeHtml(p.name || p.ip)}</code>`;
+    const approve = (p) => `<button onclick="meshSign('${escapeHtml(p.nodekey)}')">Approve</button>`;
+    const waiting = (lock.pending || []).filter(p => !p.denied);
+    const denied = (lock.pending || []).filter(p => p.denied);
+    waiting.forEach((p) => {
+        html += meshRow(`Waiting: ${device(p)}`, approve(p) +
+            ` <button onclick="meshDeny('${escapeHtml(p.nodekey)}')">Deny</button>`);
     });
+    if (waiting.some(p => !p.name)) {
+        html += `<p class="hint">Tailscale does not say whose device it is. Ask the person to compare the ` +
+            `address with the one in their Tailscale app. Until you approve it, it cannot reach this box.</p>`;
+    }
+    if (denied.length) {
+        html += `<details class="mt"><summary class="small">Denied devices (${denied.length})</summary>` +
+            denied.map(p => meshRow(device(p), approve(p))).join('') + `</details>`;
+    }
     html += `<div id="mesh-household" class="mt"></div>` +
         `<div class="inline-row mt">` +
         (st.public ? `<button onclick="meshPublish(false)">Make the apps private</button>` : '') +
@@ -1669,6 +1682,14 @@ async function meshSign(nodekey) {
     if (!d) return;
     if (!d._ok) { meshMsg(d.error || 'Could not approve that device.', true); return; }
     hbToast('Device approved.');
+    loadMesh();
+}
+
+async function meshDeny(nodekey) {
+    const d = await meshPost('/api/mesh/deny', { nodekey });
+    if (!d) return;
+    if (!d._ok) { meshMsg(d.error || 'Could not deny that device.', true); return; }
+    hbToast('Device denied. It stays blocked.');
     loadMesh();
 }
 
