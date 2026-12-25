@@ -447,6 +447,17 @@ names neither the shared device (`device-of-shared-to-user`) nor its user,
 so names come from the netmap's profiles. Not yet walked: the apps from that
 person's phone on mobile data.
 
+**Shared devices need no approval (2026-12-25).** The lock blocks every new
+device, also the second phone of someone who has accepted a share. The owner
+could not tell whose it was, so the approval checked nothing. Now
+`mesh.approve_shared()` signs a waiting device within 15 seconds when the rules
+let its address reach the three app ports and nothing else. The owner's own new
+devices still wait: they reach every port. So does everything when the rule is
+not pasted. The cost: Tailscale could add a device as a shared one, and the box
+would sign it. It would then stand before the sign-in pages of the apps.
+Rejected: a second approval per person, because the box does not learn whose
+waiting device it is.
+
 Not in scope: Tailscale's declarative sharing (alpha, three networks at most,
 both sides edit their policy).
 
@@ -491,7 +502,8 @@ does not come from there.
   Firefox do not try HTTPS first on one; Safari may, and WebKit gives up after
   at most 3 seconds. From their sources, not measured on a phone.
 - **The last slash matters.** Without it Chrome treats `homebrain/nc` as a
-  search until the address is in its history.
+  search until the address is in its history. Firefox on Android searches for
+  both: it wants a dot, a colon or `http://` (`UrlStringUtils.isURLLike`).
 - **The owner's devices only.** Someone the box is shared with knows it by its
   full name, and the access rule does not give them port 80.
 - **Phone apps keep the full address.** They store one URL, and it has to be the

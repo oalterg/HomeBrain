@@ -99,8 +99,7 @@
                         <div class="row-main">
                             <strong>Integrations</strong>
                             <span class="row-meta">
-                                <span id="sys-integrations-meta">What the agent can reach</span> ·
-                                <a href="#" onclick="return goTo('ai', 'integrations-card')">manage</a>
+                                <span id="sys-integrations-meta">What the agent can reach</span>
                             </span>
                         </div>
                         <span id="sys-integrations-status" class="skeleton sk-wide"></span>
@@ -240,111 +239,6 @@
                     </div>
                     <small class="hint">Write to the agent address from one of these personal addresses — not from the agent mailbox itself. A reply to a healthcheck alert from an allowlisted address also wakes the agent. HomeBrain does not send the reply; the agent drafts (or sends, if you enabled that).</small>
                 </div>
-            </section>
-
-            <section class="section" id="integrations-card">
-                <h3>What it can use</h3>
-                <p class="lede">HomeBrain connects its own services by itself. The vault stays locked until you unlock it.</p>
-                <div id="conn-rows" class="row-list"></div>
-                <small id="conn-msg" class="hint" style="min-height:1em;"></small>
-
-                <div class="inline-row mt">
-                    <span class="small muted">Something else:</span>
-                    <button onclick="openDetails('details-email','em-name')">Mailbox…</button>
-                    <button onclick="openDetails('details-nc','nc-name')">Another Nextcloud…</button>
-                    <button onclick="openDetails('details-ha','ha-name')">Another Home Assistant…</button>
-                </div>
-
-                <div hidden id="details-ha" class="conn-form">
-                    <div class="form-grid fields-2">
-                        <input type="text" id="ha-name" placeholder="Label (e.g. Home, Cabin)">
-                        <input type="text" id="ha-base-url" placeholder="https://ha.example.com">
-                    </div>
-                    <input type="text" id="ha-token-input" class="mt" placeholder="Long-lived access token"
-                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); connHaAdd(); }">
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connHaAdd()">Add</button>
-                        <button onclick="closeForm('details-ha')">Cancel</button>
-                    </div>
-                    <small id="ha-local-hint" class="hint" style="display:none; color:var(--accent);"></small>
-                    <small class="hint">In each Home Assistant instance: Profile → Security → Long-lived access
-                        tokens → Create. Add one row per house; the agent picks the right one with the
-                        <code>account</code> parameter.</small>
-                </div>
-
-                <div hidden id="details-nc" class="conn-form">
-                    <div class="form-grid fields-2">
-                        <input type="text" id="nc-name" placeholder="Label (e.g. Personal)">
-                        <input type="text" id="nc-base-url" placeholder="https://nc.example.com">
-                        <input type="text" id="nc-user" placeholder="Username">
-                        <input type="password" id="nc-token" placeholder="App password">
-                    </div>
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connNcAdd()">Add</button>
-                        <button onclick="closeForm('details-nc')">Cancel</button>
-                    </div>
-                    <small class="hint">In that Nextcloud: Settings → Security → Create new app password.</small>
-                </div>
-
-                <div hidden id="details-email" class="conn-form">
-                    <div class="form-grid fields-2">
-                        <input type="text"     id="em-name"      placeholder="Label (e.g. Agent)">
-                        <input type="email"    id="em-user"      placeholder="agent@example.com">
-                        <input type="text"     id="em-imap-host" placeholder="IMAP host">
-                        <input type="number"   id="em-imap-port" placeholder="IMAP port (993)">
-                        <input type="text"     id="em-smtp-host" placeholder="SMTP host">
-                        <input type="number"   id="em-smtp-port" placeholder="SMTP port (587)">
-                    </div>
-                    <input type="password" id="em-pass" class="mt" placeholder="App password">
-                    <label class="check small muted mt">
-                        <input type="checkbox" id="em-agent-mailbox" checked>
-                        This mailbox belongs exclusively to the agent
-                    </label>
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connEmailAdd()">Add</button>
-                        <button onclick="closeForm('details-email')">Cancel</button>
-                        <label class="check small muted">
-                            <input type="checkbox" id="em-send-direct" onchange="connEmailSendDirect(this.checked)">
-                            Allow the agent to send mail directly (off = drafts only)
-                        </label>
-                    </div>
-                    <small class="hint">The agent will treat a flagged mailbox as its own. Leave the box off if this is a personal inbox it may only read and draft. For Protonmail, run Proton Bridge and use 127.0.0.1:12143 IMAP /
-                        127.0.0.1:12025 SMTP. For Gmail, iCloud or Fastmail use an app-specific password.</small>
-                </div>
-
-                <div hidden id="vault-mcp" class="conn-form">
-                    <p class="small muted">The agent only sees metadata until you explicitly approve a reveal.
-                        <span id="vault-mcp-cli-wrap" style="display:none;">Bitwarden CLI:
-                            <span id="vault-mcp-cli" class="status-badge status-unknown">…</span></span>
-                        <span id="vault-mcp-wired" hidden></span>
-                        <span id="vault-mcp-state" hidden></span>
-                    </p>
-                    <div id="vault-mcp-wire-row" class="form-actions" style="display:none;">
-                        <button id="vault-mcp-wire-btn" onclick="vaultMcpWireToggle()">Enable for agent</button>
-                        <button onclick="closeForm('vault-mcp')">Cancel</button>
-                    </div>
-                    <div id="vault-mcp-unlock-row" class="form-actions" style="display:none;">
-                        <input type="email" id="vault-mcp-email" placeholder="Vault account email" style="display:none;"
-                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('vault-mcp-pw').focus(); }">
-                        <input type="password" id="vault-mcp-pw" class="grow" placeholder="Vault master password"
-                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); vaultMcpUnlock(); }">
-                        <button class="btn-primary" onclick="vaultMcpUnlock()">Unlock</button>
-                        <button onclick="closeForm('vault-mcp')">Cancel</button>
-                    </div>
-                    <div id="vault-mcp-lock-row" class="form-actions" style="display:none;">
-                        <button onclick="vaultMcpLock()">Lock</button>
-                        <button onclick="closeForm('vault-mcp')">Cancel</button>
-                    </div>
-                    <small id="vault-mcp-msg" class="hint"></small>
-                </div>
-
-                <details class="mt">
-                    <summary class="small muted">Troubleshoot</summary>
-                    <div class="form-actions">
-                        <button onclick="connTest()">Test connections</button>
-                        <button onclick="connReconcile()" id="conn-reconcile-btn">Connect everything again</button>
-                    </div>
-                </details>
             </section>
 
             <section class="section" id="media-delivery-card" style="display:none;">
@@ -804,6 +698,38 @@
                     <button class="btn-primary" onclick="ownerEmailSave()">Save &amp; send test</button>
                 </div>
                 <small id="owner-email-msg" class="hint"></small>
+
+                <h4 class="mt">Mailboxes</h4>
+                <p class="lede">Your agent and HomeBrain send from here.</p>
+                <div id="em-accounts"></div>
+                <button class="mt" onclick="openDetails('details-email','em-name')">Add a mailbox…</button>
+                <small id="em-msg" class="hint"></small>
+
+                <div hidden id="details-email" class="conn-form">
+                    <div class="form-grid fields-2">
+                        <input type="text"     id="em-name"      placeholder="Label (e.g. Agent)">
+                        <input type="email"    id="em-user"      placeholder="agent@example.com">
+                        <input type="text"     id="em-imap-host" placeholder="IMAP host">
+                        <input type="number"   id="em-imap-port" placeholder="IMAP port (993)">
+                        <input type="text"     id="em-smtp-host" placeholder="SMTP host">
+                        <input type="number"   id="em-smtp-port" placeholder="SMTP port (587)">
+                    </div>
+                    <input type="password" id="em-pass" class="mt" placeholder="App password">
+                    <label class="check small muted mt">
+                        <input type="checkbox" id="em-agent-mailbox" checked>
+                        This mailbox belongs exclusively to the agent
+                    </label>
+                    <div class="form-actions">
+                        <button class="btn-primary" onclick="connEmailAdd()">Add</button>
+                        <button onclick="closeForm('details-email')">Cancel</button>
+                        <label class="check small muted">
+                            <input type="checkbox" id="em-send-direct" onchange="connEmailSendDirect(this.checked)">
+                            Allow the agent to send mail directly (off = drafts only)
+                        </label>
+                    </div>
+                    <small class="hint">The agent will treat a flagged mailbox as its own. Leave the box off if this is a personal inbox it may only read and draft. For Protonmail, run Proton Bridge and use 127.0.0.1:12143 IMAP /
+                        127.0.0.1:12025 SMTP. For Gmail, iCloud or Fastmail use an app-specific password.</small>
+                </div>
             </section>
             {% endif %}
 
@@ -902,6 +828,24 @@
                 </div>
 
                 <hr>
+
+                {% if has_gpu %}
+                <h4>Your agent</h4>
+                <p class="lede" style="margin-top:4px;">It can use the vault while it is unlocked here. Do not send the
+                    password in a chat.</p>
+                <div class="stat-item"><span>Vault for the agent</span> <span id="vault-mcp-state" class="skeleton sk-mid"></span></div>
+                <div id="vault-mcp-unlock-row" class="inline-row mt" style="display:none;">
+                    <input type="email" id="vault-mcp-email" placeholder="Vault account email" style="display:none; flex-basis:100%;"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('vault-mcp-pw').focus(); }">
+                    <input type="password" id="vault-mcp-pw" class="grow" placeholder="Vault master password"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); vaultMcpUnlock(); }">
+                    <button class="btn-primary" onclick="vaultMcpUnlock()">Unlock</button>
+                </div>
+                <button id="vault-mcp-lock" class="mt" onclick="vaultMcpLock()" style="display:none;">Lock</button>
+                <small id="vault-mcp-msg" class="hint"></small>
+
+                <hr>
+                {% endif %}
 
                 <h4>Encrypted documents</h4>
                 <p class="lede" style="margin-top:4px;">Nextcloud end-to-end encryption for large secret files —

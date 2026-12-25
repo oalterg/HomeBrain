@@ -123,18 +123,18 @@ def test_ai_tab_holds_the_assistant_and_stays_off_a_pi():
     start = html.index('<div id="ai" class="tab-content')
     end = html.index('<div id="household" class="tab-content')
     panel = html[start:end]
-    for marker in ("picture-card", "video-card", "integrations-card", "channels-card",
+    for marker in ("picture-card", "video-card", "channels-card",
                    "ai-model-select", "Personal AI Assistant"):
         assert marker in panel, marker
     # Picture and Video come straight after the assistant row; the model
     # picker and the downloaded-models list sit below everything else.
     order = [panel.index(m) for m in ("Personal AI Assistant", 'id="picture-card"',
-                                      'id="video-card"', 'id="integrations-card"',
+                                      'id="video-card"', 'id="channels-card"',
                                       'id="model-card"', 'id="ai-model-select"',
                                       'id="models-on-disk"')]
     assert order == sorted(order), order
     settings = html[html.index('<div id="settings" class="tab-content'):]
-    for marker in ("picture-card", "video-card", "integrations-card", "channels-card"):
+    for marker in ("picture-card", "video-card", "channels-card"):
         assert marker not in settings, marker
 
     js = open(DASHBOARD_JS, encoding="utf-8").read()

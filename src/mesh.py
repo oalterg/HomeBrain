@@ -27,11 +27,14 @@ replace. See scripts/tests/test_mesh.py.
 """
 from __future__ import annotations
 
+import fcntl
 import ipaddress
 import json
+import logging
 import os
 import re
 import subprocess
+import time
 
 from names import NAMES
 
@@ -421,6 +424,59 @@ def lock_deny(nodekey):
     with open(DENIED_FILE, "w") as f:
         json.dump(keep + [nodekey], f)
     return {"ok": True}
+
+
+def _apps_only(rules, ips):
+    """True when the access rules let these addresses in, to the three apps
+    and nothing else. That is a device of someone the box is shared with: the
+    owner's own devices reach every port. Fails closed."""
+    apps = {port for port, _t in APPS.values()}
+    try:
+        ips = [ipaddress.ip_address(ip) for ip in ips]
+        allowed = set()
+        for rule in rules or []:
+            sources = [ipaddress.ip_network(src, strict=False) for src in rule["SrcIPs"]]
+            hit = [ip for ip in ips if any(ip in net for net in sources)]
+            if not hit:
+                continue
+            for dst in rule["DstPorts"]:
+                if dst["Ports"]["First"] != dst["Ports"]["Last"] or dst["Ports"]["First"] not in apps:
+                    return False
+            allowed.update(hit)
+    except (ValueError, KeyError, TypeError):
+        return False
+    return bool(ips) and allowed == set(ips)
+
+
+def approve_shared():
+    """Approve the waiting devices of people the box is shared with. They
+    accepted the owner's invitation, so a new phone of theirs needs no second
+    approval. The owner's own new devices, which reach everything, still wait.
+    Returns how many were approved."""
+    lock = _json(["lock", "status", "--json"]) or {}
+    denied = _denied()
+    waiting = [p for p in lock.get("FilteredPeers") or []
+               if lock.get("NodeKeySigned") and p.get("NodeKey") not in denied]
+    if not waiting:
+        return 0
+    rules = (_json(["debug", "netmap"], timeout=30) or {}).get("PacketFilterRules")
+    return sum("ok" in lock_sign(p.get("NodeKey")) for p in waiting
+               if _apps_only(rules, p.get("TailscaleIPs") or []))
+
+
+def watch_shared():
+    """approve_shared() every 15 seconds, in one of the dashboard's workers."""
+    with open("/tmp/homebrain-mesh-approve.lock", "w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if count := approve_shared():
+                    logging.info("private network: approved %d shared device(s)", count)
+            except BlockingIOError:
+                pass  # another worker does it
+            except Exception as e:
+                logging.warning("private network: could not approve shared devices: %s", e)
+            time.sleep(15)
 
 
 def disconnect():
