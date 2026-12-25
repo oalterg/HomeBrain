@@ -60,9 +60,11 @@ Dim the living room. Fetch the latest invoice from Nextcloud. Find something on 
 
 ---
 
-**Settings → Morning briefing** sends one daily update to your paired Telegram chat or owner email. It starts off. Choose a destination and time zone to receive backup status and a storage forecast on the first health check between 08:00 and noon. The forecast needs a week of readings and estimates time remaining when the files disk could fill within 90 days.
+**Settings → Morning briefing** sends one daily update to your paired Telegram chat or owner email. It starts off. Choose a destination and time zone to receive backup status and a storage forecast at 08:00, or on a late start before noon. The forecast needs a week of readings and estimates time remaining when the files disk could fill within 90 days.
 
 You can include the last five Home Assistant watcher alerts recorded since 20:00 and check one connected inbox for possible invoices. HomeBrain scans the newest 100 unread subjects for English or German invoice terms and explicit due dates such as `2027-01-15` or `15.01.2027`. It leaves mail unread and skips bodies and attachments. The delivery provider sees the briefing, including any device names, event states, invoice counts and dates you choose to include.
+
+On AI boxes, **Let local AI decide when to notify me** replaces the daily message with reviews at 07:30 and 18:00. You can ask the assistant to change your notification preferences. Quiet days stay silent. The model sees invoice counts and dates only. HomeBrain writes the message and sends it to your selected destination. Health and watcher alerts continue independently. If the morning review cannot finish, the full briefing goes out from 08:30 until noon. See [Proactive updates](docs/plans/PROACTIVE_AGENT.md).
 
 ## The model is a setting
 

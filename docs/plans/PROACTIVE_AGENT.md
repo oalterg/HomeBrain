@@ -1,7 +1,39 @@
-# Proactive agent: the house tells you before you ask
+# Proactive updates
 
-**Status:** proposal. Nothing built. The owner decided §7 questions 1–3 on 2026-12-20. The fixed morning briefing script is PR #335 (open, off by default).
-**Date:** 2026-12-20
+**Implementation as of 2026-12-25** — opt-in under Settings → Morning briefing.
+The briefing from #335 is included here. The original OpenClaw proposal below
+describes the research and the simulated evals. The implementation uses a
+single local decision request with no tools. The proposal's eval scores
+do not measure this implementation.
+
+- `homebrain-briefing.timer` checks every five minutes without waking the box.
+  No configuration means no worker. The fixed briefing runs once from 08:00
+  until noon. AI mode replaces it with reviews starting at 07:30 and 18:00 in
+  the chosen zone. Nighttime defines quiet hours when enabled, otherwise
+  22:00–07:00. Health alerts and HA watcher pings always take their direct paths.
+- `scripts/briefing.py` reads the latest backup and off-site checks, samples the
+  files disk once per day for the forecast, and optionally considers up to five
+  recent watcher pings and invoice counts and dates. The selected mailbox is
+  read-only. Raw subjects, message bodies, attachments, watcher messages and
+  pictures stay out of the model request. The model cannot query other sources.
+- `scripts/attention.py` checks the local llama slot before inference. No new
+  facts means no turn. A busy slot defers the review. The model selects drop,
+  digest, now, ask or later and a reason from a fixed list for each fact.
+  HomeBrain validates the whole response and formats messages itself. A later
+  decision gets a fresh check after two hours. Resolved warnings fall away.
+  Three messages outside the morning digest are allowed per day. Excess items
+  wait for morning. Unchanged facts are suppressed for up to seven days.
+- Morning reviews still outstanding at 08:30 use the fixed briefing, including
+  on late boot before noon. It uses the owner's selected sources and bypasses
+  AI preferences. The date is reserved before delivery because a timeout can
+  mean a message arrived. A disconnected destination pauses delivery.
+- `homebrain.settings` exposes `briefing` and `briefing_set` for recent
+  messages and owner preferences. The dashboard and worker use mode 0600
+  files `briefing.json` and `briefing_state.json` in `/var/lib/homebrain`.
+  Switching off clears both. No live household trial has been run.
+
+## Original design proposal, 2026-12-20
+
 **Essence:** Sensors are code, judgment is the model, delivery is policy. HomeBrain services write small structured observations to one local queue. A short, isolated agent turn reads only the new ones and decides what matters to the owner: drop, save for the digest, tell now, ask, or check again later. HomeBrain code applies quiet hours, caps and dedupe, and sends. When the model is unavailable, the fixed briefing from #335 goes out instead.
 
 Related: [`HA_WATCHERS.md`](HA_WATCHERS.md) (ping is the floor, wake is extra), [`AGENT_EMAIL.md`](AGENT_EMAIL.md), [`INBOUND_AGENT_CONTENT.md`](INBOUND_AGENT_CONTENT.md) (untrusted text is data), [`UPDATE_AND_HEALTH.md`](UPDATE_AND_HEALTH.md), [`REMOTE_ACCESS.md`](REMOTE_ACCESS.md) §7 (Telegram is a stated exception), `scripts/healthcheck.py`, `scripts/ha_watch.py`, `scripts/mcp-homebrain.py`, `config/openclaw-workspace/heartbeat.*`.

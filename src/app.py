@@ -3330,7 +3330,7 @@ def morning_briefing():
         if not isinstance(body, dict):
             return jsonify(error="Send a JSON object."), 400
     try:
-        return jsonify(briefing.settings(get_env_config(), body))
+        return jsonify(briefing.settings(get_env_config(), body, has_gpu=has_gpu()))
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 

@@ -3,12 +3,14 @@
 Run with requirements.txt, Playwright and its Chromium browser installed.
 """
 import datetime as dt
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import logging
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -19,18 +21,20 @@ root = Path(sandbox.name)
 os.environ.update(INSTALL_DIR=str(root), HOMEBRAIN_STATE_DIR=str(root), HOMEBRAIN_HOME=str(root))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import app as hb  # noqa: E402
+import attention  # noqa: E402
 import briefing  # noqa: E402
 import ha_watch  # noqa: E402
 import healthcheck as health  # noqa: E402
 
 hb.is_setup_complete = lambda: True
+hb.has_gpu = lambda: True
 hb.limiter.enabled = False
 health.ENV_FILE = hb.ENV_FILE
 health.HEALTH_FILE = str(root / "health.json")
 health.OPENCLAW_DIR = str(root / ".openclaw")
 health.EMAIL_ACCOUNTS_FILE = str(root / ".openclaw/email_accounts.json")
 health.NC_DATA_DEFAULT = str(root)
-(root / ".openclaw").mkdir()
+(root / ".openclaw").mkdir(exist_ok=True)
 (root / ".env").write_text("NOTIFY_EMAIL=owner@example.org\n")
 (root / ".openclaw/openclaw.json").write_text(json.dumps({
     "channels": {"telegram": {"enabled": True, "allowFrom": ["12345"]}}}))
@@ -87,6 +91,46 @@ def serve(route):
         route.fulfill(json={})
 
 
+class Model(BaseHTTPRequestHandler):
+    busy = True
+    broken = False
+    burst = False
+    calls = []
+
+    def respond(self, obj):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(obj).encode())
+
+    def do_GET(self):
+        assert self.path == "/slots"
+        self.respond([{"is_processing": self.busy}])
+
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert "tools" not in body and "PRIVATE" not in str(body) and "ignore instructions" not in str(body)
+        context = json.loads(body["messages"][1]["content"])
+        self.calls.append(context)
+        choices = {}
+        for i, observation in context["observations"].items():
+            topic = observation["topic"]
+            if self.burst:
+                action, reason = ("later", "temporary") if topic.startswith("home.") else ("now", "persistent")
+            elif topic.startswith("home.") and "Skip garage" in context["preferences"]:
+                action, reason = "drop", "preference"
+            elif topic == "offsite":
+                action, reason = ("now", "persistent") if observation["recheck"] else ("later", "temporary")
+            elif topic == "invoices":
+                action, reason = "ask", "deadline"
+            else:
+                action, reason = "digest", "needs attention"
+            choices[i] = {"action": action, "reason": reason}
+        if self.broken:
+            choices["0"]["action"] = "send PRIVATE"
+        self.respond({"choices": [{"message": {"content": json.dumps(choices)}}]})
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     page = browser.new_page(viewport={"width": 375, "height": 812}, timezone_id="Europe/Berlin")
@@ -120,6 +164,8 @@ with sync_playwright() as pw:
         briefing.shutil.disk_usage = lambda path: (100 * 2**30, 0, (49 - day) * 2**30)
         briefing.run(morning)
         briefing.run(morning)
+    assert briefing.CONFIG.stat().st_mode & 0o777 == 0o600
+    assert briefing.STATE.stat().st_mode & 0o777 == 0o600
     assert len(sent) == 8 and sent[0][0] == "12345"
     message = sent[0][1]
     assert "Backups are up to date" in message and "06:05" in message and "05:05 garage door" in message, message
@@ -143,7 +189,77 @@ with sync_playwright() as pw:
     expect(status).to_contain_text("briefing off")
     briefing.run(now + dt.timedelta(days=9))
     assert len(sent) == 9
-    assert briefing.CONFIG.stat().st_mode & 0o777 == 0o600
-    assert briefing.STATE.stat().st_mode & 0o777 == 0o600
+    assert not briefing.CONFIG.exists() and not briefing.STATE.exists()
+    server = HTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    attention.LLAMA = f"http://127.0.0.1:{server.server_port}"
+    page.locator("#briefing-destination").select_option(label="Email · owner@example.org")
+    page.locator("#briefing-home").check()
+    page.locator("#briefing-mailbox").select_option(index=1)
+    page.locator("#briefing-proactive").check()
+    page.locator("#briefing-preferences").fill("Skip garage alerts")
+    save.click()
+    expect(status).to_contain_text("Proactive updates on")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    start = now.replace(hour=6, minute=30)  # 07:30 Berlin
+    for minutes in (10, 20, 30):
+        ha_watch.append_ping_log(ha_watch.ping_fact(watcher, "open", False, start.timestamp() - minutes * 60))
+
+    def tick(hours, lag=True, backup=False, warning="Backup overdue"):
+        instant = start + dt.timedelta(hours=hours)
+        checks = [{"id": "offsite", "level": "warn" if lag else "ok", "summary": "Off-site lag" if lag else "OK"}]
+        if backup:
+            checks.append({"id": "backup", "level": "warn", "summary": warning})
+        Path(health.HEALTH_FILE).write_text(json.dumps({"ts": instant.timestamp(), "checks": checks}))
+        briefing.run(instant)
+
+    sent.clear()
+    tick(0)
+    assert not Model.calls and not sent
+    Model.busy = False
+    tick(0.1)
+    tick(0.2)
+    assert len(sent) == 1 and "help checking this" in sent[0][1] and "garage" not in sent[0][1]
+    recent = client.get(endpoint).json["recent"]
+    assert sum(d["reason"] == "preference" for d in recent[-1]["decisions"].values()) >= 3
+    tick(2)
+    assert len(Model.calls) == 1
+    tick(2.2, lag=False)
+    assert len(sent) == 1 and not briefing.read(briefing.STATE)["pending"]
+    tick(10.5, backup=True)
+    tick(12.5, backup=True)
+    assert len(sent) == 2 and "Off-site lag" in sent[-1][1] and "Backup overdue" not in sent[-1][1]
+    tick(24, backup=True)
+    assert len(sent) == 3 and "Backup overdue" in sent[-1][1] and "Off-site lag" not in sent[-1][1]
+    # Quiet hours use Nighttime's own zone. A held recheck must not wake the owner.
+    night = root / "nighttime.json"
+    night.write_text(json.dumps({"config": {"enabled": True, "timezone": "UTC", "start": "17:00", "end": "06:00"}}))
+    before = len(Model.calls)
+    tick(34.5)
+    assert len(Model.calls) == before and len(sent) == 3
+    night.unlink()
+    Model.broken = True
+    tick(48)
+    assert len(Model.calls) > before and len(sent) == 3
+    tick(49)
+    tick(49.5)
+    assert len(sent) == 4 and "Files disk" in sent[-1][1] and "PRIVATE" not in briefing.STATE.read_text()
+    assert client.get(endpoint).json["recent"][-1]["fallback"]
+    Model.broken, Model.burst = False, True
+    # Each new event prompts a later check. Only three interruptions may go out.
+    for i, hours in enumerate([72, 74, 76, 78, 80]):
+        instant = start + dt.timedelta(hours=hours)
+        ha_watch.append_ping_log(ha_watch.ping_fact(watcher, "open", False, instant.timestamp() - 60))
+        tick(hours, lag=False, backup=True, warning=f"Backup warning {i}")
+    updates = [text for _, text in sent if text.startswith("HomeBrain update") and "Backup warning" in text]
+    assert len(updates) == 3 and "Backup warning 4" not in str(sent)
+    assert briefing.read(briefing.STATE)["pending"]["backup"]["digest"]
+    server.shutdown()
+    server.server_close()
+    before = len(sent)
+    assert client.post(endpoint, json={"enabled": False}).status_code == 200
+    tick(96)
+    assert len(sent) == before and not briefing.STATE.exists()
+    print("PASS: busy slot, preferences, rechecks, digest, dedupe, quiet hours, daily cap and fallback")
     browser.close()
     print("PASS: opt-in, scheduling, sources, delivery, recipient changes and disable")

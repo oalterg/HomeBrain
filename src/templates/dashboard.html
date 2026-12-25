@@ -845,8 +845,7 @@
 
             <section class="section" id="briefing-card">
                 <h3>Morning briefing</h3>
-                <p class="lede">Get backup status and free space on the disk that holds your files.
-                    After a week, HomeBrain can estimate when space may run out.</p>
+                <p class="lede">Get backup status and free disk space. After a week, HomeBrain can estimate when space may run out.</p>
                 <form id="briefing-form" hidden onsubmit="briefingSettings(event)">
                     <div class="fields fields-2">
                         <div style="min-width:0">
@@ -858,14 +857,25 @@
                             <input id="briefing-zone" type="text" placeholder="Europe/Berlin">
                         </div>
                     </div>
-                    <p class="hint">Sent once on the first health check from 08:00 until noon, usually by 08:35.</p>
+                    <p id="briefing-time" class="hint">Sent at 08:00 or when the box wakes before noon.</p>
                     <label class="mt"><input id="briefing-home" type="checkbox">
-                        Include Home Assistant watcher alerts since 20:00 yesterday</label>
+                        Include Home Assistant watcher alerts</label>
                     <label class="mt" for="briefing-mailbox">Check unread invoices in</label>
                     <select id="briefing-mailbox"></select>
-                    <p class="hint">Checks up to 100 unread subjects for English or German invoice terms and due dates.
-                        Messages stay unread. Only counts and dates appear in the briefing.</p>
+                    <p class="hint">Checks up to 100 unread subjects in English or German. Mail stays unread. Only counts and dates appear.</p>
                     <p class="hint">The selected provider can read the briefing. Home alerts include device names and states.</p>
+                    {% if has_gpu %}
+                    <label class="mt"><input id="briefing-proactive" type="checkbox">
+                        Let local AI decide when to notify me</label>
+                    <div id="briefing-rules" hidden>
+                        <p class="hint">HomeBrain checks at 07:30 and 18:00 and can check again two hours later.
+                            Quiet days stay silent. Direct alerts continue.</p>
+                        <label class="mt" for="briefing-preferences">Notification preferences</label>
+                        <textarea id="briefing-preferences" rows="2" maxlength="500"
+                            placeholder="Skip driveway animals. Tell me about invoices due within three days."></textarea>
+                        <p class="hint">If AI is unavailable, you get the full briefing at 08:30. Preferences apply only to AI decisions.</p>
+                    </div>
+                    {% endif %}
                     <button class="btn-primary mt" type="submit">Save briefing</button>
                 </form>
                 <p id="briefing-status" role="status" class="small mt">Loading briefing settings…</p>

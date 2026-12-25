@@ -392,6 +392,7 @@ install_python_venv_deps
 # It ensures the active systemd units match the repository versions exactly.
 UNITS_CHANGED=false
 for UNIT in homebrain-manager.service homebrain-health.service homebrain-health.timer \
+            homebrain-briefing.service homebrain-briefing.timer \
             homebrain-nighttime.service homebrain-nighttime.timer \
             homebrain-offsite.service homebrain-offsite.timer \
             homebrain-ha-watch.service homebrain-email-watch.service \
@@ -431,6 +432,7 @@ fi
 # enable it (idempotent). smartmontools is a provision-time dep; install it
 # here once so pre-existing boxes get SMART monitoring too (best-effort).
 systemctl enable --now homebrain-health.timer 2>/dev/null || true
+systemctl enable --now homebrain-briefing.timer || log_warn "Failed to enable briefing timer."
 chmod +x "$INSTALL_DIR/scripts/recover_gpu.sh" 2>/dev/null || true
 # HomeCloud has no llama-server unit. Enabling the timer there logs a skipped
 # condition every minute and never has anything to recover.

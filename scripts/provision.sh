@@ -198,10 +198,13 @@ systemctl enable --now inhibit-sleep.service 2>/dev/null \
 # Deploy and enable the health check timer (proactive owner notifications)
 cp "${SCRIPT_DIR}/../config/homebrain-health.service" /etc/systemd/system/
 cp "${SCRIPT_DIR}/../config/homebrain-health.timer" /etc/systemd/system/
+cp "${SCRIPT_DIR}/../config/homebrain-briefing."{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now homebrain-health.timer 2>/dev/null \
     && log_info "Health check timer enabled." \
     || log_warn "Failed to enable health check timer."
+
+systemctl enable --now homebrain-briefing.timer || log_warn "Failed to enable briefing timer."
 
 # Rebind a wedged Arc and restart llama-server. Enable only once llama-server
 # exists; setup_llama_server enables it on a first AI install. Leaving the

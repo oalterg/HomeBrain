@@ -37,6 +37,8 @@
   attention", "Resolved"). When the owner mentions a problem you did not
   raise, call homebrain.service_status: its alerts are what HomeBrain
   reported.
+- For proactive updates, read homebrain.settings named briefing. To change
+  notification preferences, copy its config to briefing_set with the new rules.
 
 ## HomeBrain follow-ups
 

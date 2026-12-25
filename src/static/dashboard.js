@@ -1700,12 +1700,15 @@ async function briefingSettings(event) {
     const home = document.getElementById('briefing-home');
     const mailbox = document.getElementById('briefing-mailbox');
     const status = document.getElementById('briefing-status');
+    const proactive = document.getElementById('briefing-proactive');
+    const preferences = document.getElementById('briefing-preferences');
     form.querySelector('button').disabled = true;
     try {
         const response = await fetch('/api/system/briefing', event ? {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled: !!destination.value, destination: destination.value,
-                timezone: zone.value.trim(), home: home.checked, mailbox: mailbox.value }),
+                timezone: zone.value.trim(), home: home.checked, mailbox: mailbox.value,
+                proactive: !!proactive?.checked, preferences: preferences?.value }),
         } : {});
         const data = await response.json();
         if (!response.ok) throw new Error(data.error);
@@ -1719,8 +1722,18 @@ async function briefingSettings(event) {
         choices(mailbox, mailboxes, config.mailbox);
         zone.value = config.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
         home.checked = !!config.home;
+        if (proactive) {
+            proactive.checked = !!config.proactive;
+            preferences.value = config.preferences || '';
+            proactive.onchange = () => {
+                document.getElementById('briefing-time').hidden = proactive.checked;
+                document.getElementById('briefing-rules').hidden = !proactive.checked;
+            };
+            proactive.onchange();
+        }
         form.hidden = false;
         let message = config.enabled ? 'Morning briefing on.' : 'Morning briefing off.';
+        if (config.proactive) message = 'Proactive updates on.';
         if (config.enabled && !destinations.includes(config.destination)) {
             message = 'Delivery paused. Reconnect or choose another destination.';
         } else if (!destinations.length) {
