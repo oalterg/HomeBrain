@@ -711,7 +711,7 @@ ensure_homebrain_user() {
 # root. That gap bought no safety and pushed the agent toward the escape hatch.
 #
 # Make it explicit instead. The real boundary is the Telegram allowFrom pairing
-# and the loopback-bound gateway — see the trust-boundary note in AGENTS.md.
+# and the loopback-bound gateway — see docs/plans/INBOUND_AGENT_CONTENT.md.
 ensure_homebrain_sudo() {
     local dest="/etc/sudoers.d/homebrain"
     local tmp
