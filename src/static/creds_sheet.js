@@ -153,8 +153,8 @@ function buildPhoneSheet({ name, urls, short, home, isPublic, lockOn, date }) {
         '   account, then opens the share link the owner sends and accepts.',
     ];
     if (lockOn) join.push(
-        '3. The owner approves the phone: Dashboard, Connectivity, Remote',
-        '   access, Approve. Until then the phone reaches nothing.',
+        "3. A phone on the owner's own account: approve it in the Dashboard,",
+        '   Connectivity, Remote access, Approve. Other people skip this step.',
         '4. Leave Tailscale switched on.');
     else join.push('3. Leave Tailscale switched on.');
     if (isPublic) {

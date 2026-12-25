@@ -7197,3 +7197,5 @@ def resume_incomplete_setup():
 
 # Start resume check in background on app load
 threading.Thread(target=resume_incomplete_setup, daemon=True).start()
+if os.path.basename(sys.argv[0]) == "gunicorn":  # not in tests: it changes the real network
+    threading.Thread(target=mesh.watch_shared, daemon=True).start()

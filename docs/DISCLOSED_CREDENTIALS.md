@@ -77,9 +77,9 @@ as it was rather than half-rotated.
 - The old password is rejected everywhere.
 
 ### 3. Home Assistant long-lived token
-Dashboard → **AI → What it can use → Home Assistant** → **Disconnect**, then **Connect**. HomeBrain
-deletes its old token "HomeBrain assistant" and creates a new one. For a token that you made
-yourself: Home Assistant → profile → **Security → Long-lived access tokens** → delete it.
+In Home Assistant: profile → **Security → Long-lived access tokens** → delete the token. If it is
+"HomeBrain assistant", then tell your agent to disconnect Home Assistant and to connect everything
+again. HomeBrain creates a new token.
 
 **Verify:** the old token returns `401` from `GET /api/` on the HA base URL, and the new one
 returns `200`. A revoked HA token fails immediately — there is no cache to wait out.
