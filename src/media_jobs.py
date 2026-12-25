@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 import activation
+import household_agents
 import picture
 
 ACTIVE = ("accepted", "starting", "running")
@@ -187,6 +188,11 @@ def telegram_targets():
         return sorted({str(v) for v in allow if re.fullmatch(r"[1-9][0-9]{0,19}", str(v))})
     except (OSError, ValueError, TypeError):
         return []
+
+
+def member_targets():
+    """{sign-in name: chat} of the household members with an assistant."""
+    return household_agents.chats(os.path.join(picture.home(), ".openclaw"))
 
 
 def delivery_target():

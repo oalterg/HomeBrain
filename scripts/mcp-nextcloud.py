@@ -11,7 +11,7 @@ Privacy posture (see INTEGRATIONS_PLAN.md §3.2):
   * `nc.files_list` / `nc.files_search` return paths and sizes only,
     never contents. Search is filename LIKE, not full text. Lists cap.
   * `nc.files_download` is REVEAL tier — capped at 20 MB and audited.
-    It writes the file onto THIS HomeBrain under the OpenClaw workspace
+    It writes the file onto THIS HomeBrain under OpenClaw's media folder
     and returns a `media` path for the message tool. The envelope never
     carries base64 or file bytes (except small UTF-8 text ≤ TEXT_INGEST_MAX).
   * `nc.files_upload` / `mkdir` / `move` / `delete` are ACT tier.
@@ -28,7 +28,7 @@ Environment:
                                HOMEBRAIN_INTEGRATIONS_KEY).
   HOMEBRAIN_INTEGRATIONS_KEY   Fernet key for at-rest decryption.
   HOMEBRAIN_NC_MEDIA_DIR       where downloads land
-                               (default ~/.openclaw/workspace/media/nextcloud).
+                               (default ~/.openclaw/media/nextcloud).
   HOMEBRAIN_OPENCLAW_WORKSPACE OpenClaw workspace root
                                (default ~/.openclaw/workspace); used to
                                make the returned `media` path relative.
@@ -280,7 +280,7 @@ def _is_text_mime(mime: str) -> bool:
 def _media_dir() -> str:
     return os.environ.get(
         "HOMEBRAIN_NC_MEDIA_DIR",
-        os.path.expanduser("~/.openclaw/workspace/media/nextcloud"),
+        os.path.expanduser("~/.openclaw/media/nextcloud"),
     )
 
 
@@ -1590,7 +1590,7 @@ TOOLS = [
                      "properties": {
                          "local_path": {
                              "type": "string",
-                             "description": "Inbound MediaPath or workspace path.",
+                             "description": "Inbound MediaPath or absolute path.",
                          },
                          "dest": {
                              "type": "string",

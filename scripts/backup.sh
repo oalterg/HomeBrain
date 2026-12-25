@@ -422,6 +422,12 @@ if [[ "${HAS_GPU:-false}" == "true" ]]; then
             mkdir -p "${STAGING_DIR}/openclaw_workspace"
             rsync -a --quiet "${RSYNC_EXCLUDES[@]}" \
                 "${OPENCLAW_DIR}/workspace/" "${STAGING_DIR}/openclaw_workspace/"
+            # The household members' agents (src/household_agents.py).
+            for ws in "${OPENCLAW_DIR}"/workspace-member-*/; do
+                [[ -d "$ws" ]] || continue
+                mkdir -p "${STAGING_DIR}/openclaw_members"
+                rsync -a --quiet "${RSYNC_EXCLUDES[@]}" "${ws%/}" "${STAGING_DIR}/openclaw_members/"
+            done
             log_info "OpenClaw workspace backed up (${WS_SIZE:-unknown} MB)."
         else
             log_warn "OpenClaw workspace directory not found — skipping."

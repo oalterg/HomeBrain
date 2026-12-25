@@ -44,7 +44,7 @@ Away from home, the apps travel over a private network on your own Tailscale acc
 
 There are no tunnels. Pangolin and Cloudflare both decrypted your traffic on a machine that is not the box, so they were removed.
 
-With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Telegram's servers can read a bot chat; it is optional. Mail from an address you allow to the agent's own mailbox starts a task too, and your mail provider can read that mail.
+With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Everyone else in the household gets an assistant of their own under **Household**, with its own memory and their files. Telegram's servers can read a bot chat; it is optional. Mail from an address you allow to the agent's own mailbox starts a task too, and your mail provider can read that mail.
 
 ---
 

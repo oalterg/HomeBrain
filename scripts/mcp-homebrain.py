@@ -78,8 +78,8 @@ def t_media_capabilities(_args: dict) -> dict:
 
 
 def t_media_generate(args: dict) -> dict:
-    if set(args) - {"kind", "model", "prompt", "request_id"}:
-        return err("Only kind, model, prompt and request_id are accepted.")
+    if set(args) - {"kind", "model", "prompt", "request_id", "person"}:
+        return err("Only kind, model, prompt, request_id and person are accepted.")
     code, body = _http("POST", "/api/integrations/self/media/generate", args)
     if code in (200, 202) and isinstance(body, dict):
         audit("homebrain", "media_generate", id=body.get("id"), model=body.get("model"))
@@ -216,6 +216,8 @@ def t_watcher_set(args: dict) -> dict:
     watcher, nerr = ha_watch.normalize_watcher(raw)
     if nerr:
         return err(nerr)
+    if (person := watcher.get("person")) and not ha_watch.resolve_push_target(person=person):
+        return err(f"{person} has no assistant. person is a sign-in name, or left out for the owner.")
     watcher = ha_watch.assign_id(watcher)
     accounts = _ha_accounts()
     account = ha_watch.pick_account(accounts, watcher["ha_account"])
@@ -330,11 +332,11 @@ def t_ca_info(_args: dict) -> dict:
     if code == 0:
         return unavailable("dashboard unreachable")
     if isinstance(body, dict) and body.get("pem"):
-        path = os.path.expanduser("~/.openclaw/workspace/media/homebrain-ca.pem")
+        path = os.path.expanduser("~/.openclaw/media/homebrain-ca.pem")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(body.pop("pem"))
-        body["media"] = "media/homebrain-ca.pem"
+        body["media"] = path
     return _body(code, body, fail="CA unavailable")
 
 
@@ -449,6 +451,9 @@ def t_setup_skip(args: dict) -> dict:
     return _body(code, body)
 
 
+PERSON = {"type": "string",
+          "description": "Sign-in name of the household member who asked. Leave out for the owner."}
+
 TOOLS = [
     {"name": "homebrain.service_status",
      "description": "HomeBrain service health (Nextcloud, HA, Vault), plus "
@@ -486,7 +491,7 @@ TOOLS = [
      "inputSchema": {"type": "object",
                      "properties": {
                          "id": {"type": "string",
-                                "description": "Optional. Same account+entity replaces."},
+                                "description": "Optional. Same account+entity+person replaces."},
                          "ha_account": {"type": "string",
                                         "description": "Name from ha.list_accounts."},
                          "entity_id": {"type": "string",
@@ -499,6 +504,7 @@ TOOLS = [
                                               "description": "Optional still on ping."},
                          "wake": {"type": "boolean",
                                   "description": "Only if the owner asked to wake you. Default false."},
+                         "person": PERSON,
                          "confirmation_token": {"type": "string"}},
                      "required": ["ha_account", "entity_id"]}},
     {"name": "homebrain.watcher_delete",
@@ -539,12 +545,12 @@ TOOLS = [
                          "confirmation_token": {"type": "string"}},
                      "required": ["step"]}},
     {"name": "homebrain.settings",
-     "description": "Everything on the HomeBrain dashboard: pairing codes, people, backups, email, "
+     "description": "Everything on the HomeBrain dashboard: people, pairing codes, backups, email, "
                     "remote access, updates, AI model. Without a name, lists the names and values.",
      "inputSchema": {"type": "object",
                      "properties": {
-                         "name": {"type": "string", "description": "e.g. telegram_pair"},
-                         "values": {"type": "object", "description": "e.g. {\"code\": \"AB12CD34\"}"}}}},
+                         "name": {"type": "string", "description": "e.g. household_assistant_add"},
+                         "values": {"type": "object", "description": "e.g. {\"user\": \"sam\", \"code\": \"AB12CD34\"}"}}}},
 ]
 
 
@@ -600,7 +606,8 @@ TOOLS.extend([
                          "kind": {"type": "string", "enum": ["picture", "video"]},
                          "model": {"type": "string", "enum": ["krea2", "qwen-image-2.1", "minimax-h3"]},
                          "prompt": {"type": "string", "minLength": 1, "maxLength": 500},
-                         "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,100}$"}},
+                         "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,100}$"},
+                         "person": PERSON},
                      "required": ["kind", "prompt", "request_id"]}},
     {"name": "homebrain.media_job_status",
      "description": "Check a media job when the user asks. Completion delivery is automatic; do not poll.",

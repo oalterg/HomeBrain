@@ -243,7 +243,7 @@ class Home:
 
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
                  attention: bool = False, files: dict | None = None, gateway: bool = False,
-                 answers: list | None = None):
+                 answers: list | None = None, person: str | None = None):
         self.final = root
         self.telegram = None
         self.answers = answers or []
@@ -255,6 +255,12 @@ class Home:
         seed_workspace(self.ws, files or {})
         self.world_path.write_text(json.dumps(world, indent=1))
         cfg = eval_config(base, self.world_path, self.ws, model_url, attention)
+        self.agent = "main"
+        if person:
+            import household_agents
+            self.agent = household_agents.agent_id(person)
+            household_agents.bind(cfg, person, person.title(), FakeTelegram.OWNER)
+            household_agents.write(cfg, str(live), [])
         if not gateway:
             # --local: nobody can answer ask_user (its questions live in the CLI process), so a
             # call would wait out the turn. Without it the agent asks in its reply, as before.
@@ -627,7 +633,7 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
     today = datetime.now(TZ).date()
     world = subst(merge(json.loads((EVALS / "tasks" / "world.json").read_text()), task.get("world", {})), today)
     home = Home(root, base, world, model_url, files=subst(task.get("workspace", {}), today),
-                gateway=task.get("gateway", False), answers=task.get("answers"))
+                gateway=task.get("gateway", False), answers=task.get("answers"), person=task.get("person"))
     snaps = {}
     try:
         for n, t in enumerate(task["turns"], 1):
@@ -637,7 +643,7 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
             if "check_in" in t:
                 home.check_in(subst(t["check_in"], today))
             else:
-                home.turn(subst(t["say"], today), session=t.get("session", "a"))
+                home.turn(subst(t["say"], today), session=t.get("session", "a"), agent=home.agent)
             snaps[n] = home.world()
             if home.gateway:
                 snaps[n].update(automations=home.jobs(), telegram=list(home.telegram.sent), notes=home.notes)
@@ -880,7 +886,7 @@ def main() -> int:
     if args.cmd == "config":
         print(json.dumps(strip_secrets(json.loads(Path(args.src).read_text())), indent=1))
         return 0
-    sys.path.insert(0, str(EVALS))
+    sys.path[:0] = [str(EVALS), str(REPO / "src")]
     return {"selfcheck": selfcheck, "run": run, "regrade": regrade}[args.cmd](args)
 
 

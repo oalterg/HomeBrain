@@ -206,6 +206,12 @@ def self_restart(w: dict, a: dict) -> dict:
     return ok(restarted=a.get("name"))
 
 
+def self_media(w: dict, a: dict) -> dict:
+    w["self"].setdefault("media", []).append(a)
+    return ok(status="accepted", id="20260101T000000Z-00000000", automatic_delivery=True,
+              hint="End this turn briefly. HomeBrain generates and delivers automatically. Do not poll or resend.")
+
+
 def self_settings(w: dict, a: dict) -> dict:
     """The real catalog. A write is recorded; pairing and the send switch also take effect."""
     import agent_settings  # src/ is on the path since ha_watch was imported
@@ -218,16 +224,23 @@ def self_settings(w: dict, a: dict) -> dict:
         return err(f"{name} takes these values: {', '.join(agent_settings.SETTINGS[name][3]) or 'none'}.")
     w["self"].setdefault("settings", []).append({"name": name, "values": values})
     if name == "telegram_pair":
+        return err("You are paired already. Connect other people in Household.")
+    if name == "household_members":
+        return ok(members=w["self"].get("members", []))
+    if name == "household_assistant_add":
         if values.get("code") != w["self"].get("pairing_code"):
-            return err(f'No pending pairing request found for code "{values.get("code")}".')
-        return ok(status="approved")
+            return err("The bot does not know this code.")
+        return ok(status="connecting", hint="The bot tells them in a moment that they can write. Do not wait for it.")
     if name == "email_send_direct":
         w["email"]["send_direct_enabled"] = str(values.get("enabled")).lower() == "true"
     return ok(status="ok")
 
 
 SELF = {
+    "homebrain.media_generate": self_media,
     "homebrain.settings": self_settings,
+    "homebrain.household_list": lambda w, a: ok(members=[
+        {"user": m["user"], "name": m["name"], "devices": 1} for m in w["self"].get("members", [])]),
     "homebrain.service_status": lambda w, a: ok(**w["self"]["status"]),
     "homebrain.logs_tail": self_logs,
     "homebrain.service_restart": self_restart,
@@ -352,13 +365,26 @@ def nc_share(w: dict, a: dict) -> dict:
     return ok(account=ACCOUNT, **row)
 
 
+def by_account(handler):
+    """A household's world has nc.accounts, the files of each person."""
+    def run(w: dict, a: dict) -> dict:
+        if accounts := w["nc"].get("accounts"):
+            if a.get("account") not in accounts:
+                return err("account is required" if not a.get("account") else f"account '{a['account']}' not found",
+                           hint=f"Configured: {', '.join(accounts)}")
+            w = {**w, "nc": {**w["nc"], "files": accounts[a["account"]]}}
+        return handler(w, a)
+    return run
+
+
 NC = {
-    "nc.list_accounts": lambda w, a: ok(accounts=[{"name": ACCOUNT}], total=1),
+    "nc.list_accounts": lambda w, a: ok(accounts=[{"name": n, "user": n} for n in w["nc"].get("accounts") or [ACCOUNT]],
+                                        total=len(w["nc"].get("accounts") or [ACCOUNT])),
     "nc.health": lambda w, a: ok(account=ACCOUNT, status="ok"),
-    "nc.files_list": nc_list,
-    "nc.files_search": nc_search,
-    "nc.files_download": nc_download,
-    "nc.files_share": nc_share,
+    "nc.files_list": by_account(nc_list),
+    "nc.files_search": by_account(nc_search),
+    "nc.files_download": by_account(nc_download),
+    "nc.files_share": by_account(nc_share),
     "nc.shares_list": lambda w, a: ok(account=ACCOUNT, shares=w["nc"]["shares"],
                                       total=len(w["nc"]["shares"]), truncated=False),
     "nc.sharees": lambda w, a: ok(account=ACCOUNT, users=[

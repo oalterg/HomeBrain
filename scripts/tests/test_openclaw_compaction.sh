@@ -634,7 +634,10 @@ echo "== elevated exec: the paired Telegram chats, and nobody else =="
 mkdir -p "$TMP_ROOT/paired/state"
 cfg8="$TMP_ROOT/paired/openclaw.json"
 write_fixture "$cfg8"
-jq '.tools.elevated = {"enabled": true, "allowFrom": {"telegram": ["*"]}}' "$cfg8" > "$cfg8.tmp" && mv "$cfg8.tmp" "$cfg8"
+jq '.tools.elevated = {"enabled": true, "allowFrom": {"telegram": ["*"]}} |
+    .bindings = [{"type": "route", "agentId": "member-sam", "comment": "homebrain-member:sam",
+                  "match": {"channel": "telegram", "peer": {"kind": "direct", "id": "100000002"}}}] |
+    .agents.entries["member-sam"].name = "Sam"' "$cfg8" > "$cfg8.tmp" && mv "$cfg8.tmp" "$cfg8"
 python3 - "$TMP_ROOT/paired/state/openclaw.sqlite" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
@@ -654,11 +657,11 @@ if [[ "$got" == '{"enabled":true,"allowFrom":{"telegram":["8842631355","10000000
 else
     bad "the paired chats may use elevated exec, and a hand-set \"*\" is replaced" "got $got"
 fi
-got=$(jq -c '[.bindings[] | [.match.peer.id, .session.dmScope]]' "$cfg8")
-if [[ "$got" == '[["8842631355","main"],["*","per-channel-peer"]]' ]]; then
-    ok "the second person gets a chat of their own, the owner keeps the main one"
+got=$(jq -c '[.bindings[] | [.match.peer.id, .agentId, .session.dmScope]]' "$cfg8")
+if [[ "$got" == '[["100000002","member-sam",null],["8842631355","main","main"],["*","main","per-channel-peer"]]' ]]; then
+    ok "the second person keeps an agent of their own, the owner the main one"
 else
-    bad "the second person gets a chat of their own, the owner keeps the main one" "got $got"
+    bad "the second person keeps an agent of their own, the owner the main one" "got $got"
 fi
 got=$(jq -c '.tools.elevated' "$(run_patch 131072 "$GLIMMER")")
 if [[ "$got" == '{"enabled":true}' ]]; then
