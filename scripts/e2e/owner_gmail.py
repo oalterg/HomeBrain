@@ -41,6 +41,7 @@ def mail(sender, subject, body, message_id):
 
 
 class Gmail:
+    user, password = OWNER, APP_PASSWORD
     # uid: [mail, flags, labels]. Mail 7 was archived long ago.
     mails = {7: [mail("Anna <anna@example.org>", "Boiler invoice", "240 euros", "<seven@example.org>"), {r"\Seen"}, set()],
              9: [mail("Bert <bert@example.org>", "Dinner?", "Friday at 7?", "<nine@example.org>"), set(), {r"\Inbox"}]}
@@ -59,10 +60,16 @@ class Gmail:
         return " ".join(map(str, sorted(uids)))
 
 
+class Work(Gmail):
+    user, password = "owner.work@gmail.com", "ponmlkjihgfedcba"
+    mails = {9: [mail("Cleo <cleo@example.org>", "Boiler offer", "300 euros", "<work@example.org>"), set(), {r"\Inbox"}]}
+    drafts, searches = [], []
+
+
 class Imap(socketserver.StreamRequestHandler):
     def handle(self):
         self.wfile.write(b"* OK Gimap ready\r\n")
-        selected = None
+        selected = box = None
         while line := self.rfile.readline():
             literal = b""
             if size := re.search(rb"\{(\d+)\}\r\n$", line):
@@ -72,11 +79,12 @@ class Imap(socketserver.StreamRequestHandler):
             tag, command = line.decode().rstrip().split(" ", 1)
             reply, out = "OK", b""
             number = re.match(r"UID (?:FETCH|STORE) (\d+) ", command)
-            uid = Gmail.mails.get(int(number[1])) if number else None
+            uid = box.mails.get(int(number[1])) if number else None
             if command == "CAPABILITY":
                 out = b"* CAPABILITY IMAP4REV1 X-GM-EXT-1 UIDPLUS MOVE\r\n"
             elif command.startswith("LOGIN"):
-                if command != f'LOGIN {OWNER} "{APP_PASSWORD}"':
+                box = next((b for b in (Gmail, Work) if command == f'LOGIN {b.user} "{b.password}"'), None)
+                if not box:
                     reply = "NO [AUTHENTICATIONFAILED] Invalid credentials"
             elif command.startswith("LIST"):
                 out = (f'* LIST (\\HasNoChildren) "/" "INBOX"\r\n* LIST (\\All \\HasNoChildren) "/" {ALL}\r\n'
@@ -84,15 +92,15 @@ class Imap(socketserver.StreamRequestHandler):
             elif command in (f"SELECT {ALL}", f"EXAMINE {ALL}"):
                 selected, out = ALL, b"* 2 EXISTS\r\n"
             elif command.startswith(f"APPEND {DRAFTS} "):
-                Gmail.drafts.append(email.message_from_bytes(literal))
+                box.drafts.append(email.message_from_bytes(literal))
             elif command == "LOGOUT":
                 out = b"* BYE\r\n"
             elif selected != ALL:
                 reply = "BAD wrong folder"
             elif m := re.fullmatch(r'UID SEARCH X-GM-RAW "(.*)"', command):
-                out = f"* SEARCH {Gmail.search(m[1])}\r\n".encode()
+                out = f"* SEARCH {box.search(m[1])}\r\n".encode()
             elif re.fullmatch(r"UID SEARCH CHARSET UTF-8 X-GM-RAW \{\d+\}", command):
-                out = f"* SEARCH {Gmail.search(literal.decode())}\r\n".encode()
+                out = f"* SEARCH {box.search(literal.decode())}\r\n".encode()
             elif number and not uid:
                 pass  # Gmail answers OK, without a message
             elif uid and "BODY.PEEK[" in command:
@@ -164,15 +172,23 @@ with sync_playwright() as pw:
     expect(page.locator("#em-msg")).to_contain_text(f"{OWNER} is connected. Your agent can send mail from it.")
     expect(page.locator("#em-accounts")).to_contain_text("Owner inbox")
     expect(page.get_by_text("An address for your agent…", exact=True)).to_be_visible()
-    browser.close()
+    [account] = it._load_email_accounts()
+    assert account["agent_mailbox"] is False and APP_PASSWORD not in json.dumps(account)
 
-[account] = it._load_email_accounts()
-assert account["agent_mailbox"] is False and APP_PASSWORD not in json.dumps(account)
+    page.get_by_text("Your Gmail…", exact=True).click()
+    expect(page.locator("#em-gmail-user")).to_have_value("")
+    page.locator("#em-gmail-user").fill(Work.user)
+    page.locator("#em-gmail-pass").fill(Work.password)
+    page.locator("#em-gmail-btn").click()
+    expect(page.locator("#em-msg")).to_contain_text(f"{Work.user} is connected")
+    expect(page.locator("#em-accounts")).to_contain_text(Work.user)
+    expect(page.locator("#em-accounts")).to_contain_text(OWNER)
+    browser.close()
 
 # The agent connects one in chat and does not say whose it is: the owner's.
 it._save_email_accounts([])
 added = client.post("/api/integrations/email/add", json={
-    "name": "Gmail", "user": OWNER, "password": APP_PASSWORD, "imap_host": "imap.gmail.com", "smtp_host": "smtp.gmail.com"})
+    "user": OWNER, "password": APP_PASSWORD})
 assert added.status_code == 200 and it._load_email_accounts()[0]["agent_mailbox"] is False
 
 os.environ.update(it._spec_email()["env"])
@@ -191,7 +207,7 @@ def call(name, **args):
     return result
 
 
-assert call("list_accounts")["accounts"] == [{"name": "Gmail", "user": OWNER, "role": "owner_inbox"}]
+assert call("list_accounts")["accounts"] == [{"name": OWNER, "user": OWNER, "role": "owner_inbox"}]
 assert [m["id"] for m in call("list_unread")["messages"]] == ["9"]
 assert [m["id"] for m in call("search", query="from:anna boiler")["messages"]] == ["7"], "archived mail is found"
 assert call("search", query="Müller")["messages"] == [] and Gmail.searches[-1] == "Müller"
@@ -209,4 +225,23 @@ assert "required" in call("draft", body="to nobody")["error"]
 assert call("archive", id="9")["ok"] and call("flag", id="7")["ok"]
 assert Gmail.mails[9][1:] == [{r"\Seen"}, set()] and r"\Flagged" in Gmail.mails[7][1], Gmail.mails
 assert call("list_unread")["messages"] == []
+
+# A second Gmail. The agent looks into both, and has to say which one it writes from.
+assert client.post("/api/integrations/email/add", json={"user": Work.user, "password": Work.password}).status_code == 200
+assert [(m["account"], m["id"]) for m in call("list_unread")["messages"]] == [(Work.user, "9")]
+found = call("search", query="boiler")["messages"]
+assert [(m["account"], m["id"]) for m in found] == [(OWNER, "7"), (Work.user, "9")], found
+assert Work.user in call("fetch", id="9")["error"]
+assert call("fetch", account=Work.user.upper(), id="9")["body"].strip() == "300 euros"
+assert "which one" in call("draft", to="cleo@example.org", body="Hi")["hint"]
+assert call("send_direct", account=Work.user, reply_to_id="9", body="Too much.")["ok"]
+assert (sent[-1][1], sent[-1][2]["From"], sent[-1][2]["To"]) == (Work.password, Work.user, "Cleo <cleo@example.org>")
+
+# Google ends app passwords when the Google password changes. One mailbox out does not hide the other.
+Work.password = "zzzzyyyyxxxxwwww"
+half = call("search", query="boiler")
+assert [m["account"] for m in half["messages"]] == [OWNER] and half["could_not_read"] == [Work.user], half
+again = client.post("/api/integrations/email/add", json={"user": Work.user, "password": "zzzz yyyy xxxx wwww"})
+assert again.json == {"status": "updated"} and [a["user"] for a in it._load_email_accounts()] == [OWNER, Work.user]
+assert len(call("search", query="boiler")["messages"]) == 2
 print("PASS owner's Gmail")

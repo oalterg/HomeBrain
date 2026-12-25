@@ -1078,12 +1078,19 @@ def add_email_account(name: str, user: str, imap_host: str, imap_port: int,
     if not all([name, user, imap_host, smtp_host, password]):
         return False, "missing required fields"
     accounts = _all_email_accounts()
+    enc = _encrypt_secret(password)
+    for a in _of(accounts, person):
+        if (normalize_email(a.get("user", "")), a.get("imap_host")) == (normalize_email(user), imap_host):
+            # The same mailbox again, with its new password.
+            a.update(imap_port=int(imap_port or 993), smtp_host=smtp_host, smtp_port=int(smtp_port or 587),
+                     imap_password=enc, smtp_password=enc)
+            _save_email_accounts(accounts)
+            return True, "updated"
     if any(a.get("name") == name for a in _of(accounts, person)):
         return False, f"account '{name}' already exists"
     if agent_mailbox is None:
         flagged = bool(agent_mailbox_addrs(_of(accounts, person)))
         agent_mailbox = not flagged
-    enc = _encrypt_secret(password)
     accounts.append({
         "name": name,
         "user": user,
@@ -1115,8 +1122,8 @@ def _gmail_login_problem(user: str, password: str) -> str:
         return f"Could not reach Gmail: {e}"
     except imaplib.IMAP4.error:
         return ("Gmail refused this login. It needs an app password, not your normal password: "
-                "make one at https://myaccount.google.com/apppasswords. Google offers that only "
-                "when 2-Step Verification is on.")
+                "make one at https://myaccount.google.com/apppasswords, signed in to this account. "
+                "Google offers that only when 2-Step Verification is on.")
     return ""
 
 
@@ -2086,7 +2093,6 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         if not imap_host and normalize_email(user).endswith(("@gmail.com", "@googlemail.com")):
             imap_host = "imap.gmail.com"
         gmail = imap_host == "imap.gmail.com"
-        names_ = [a.get("name") for a in _load_email_accounts(person)]
         if gmail:
             password = "".join(password.split())  # Google shows it in groups of four
             flag = bool(flag)  # nobody said it is the agent's own: it is the owner's
@@ -2094,7 +2100,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
             if problem:
                 return jsonify({"error": problem}), 400
         ok_, msg = add_email_account(
-            name=body.get("name", "").strip() or ("Gmail" if gmail and "Gmail" not in names_ else user),
+            name=body.get("name", "").strip() or user,
             user=user,
             imap_host=imap_host,
             imap_port=int(body.get("imap_port") or 993),
@@ -2107,7 +2113,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         if not ok_:
             return jsonify({"error": msg}), 400
         _email_changed(person)
-        return jsonify({"status": "added"})
+        return jsonify({"status": msg})
 
     def email_remove():
         if not session.get("authenticated"):

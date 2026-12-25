@@ -56,7 +56,7 @@ SETTINGS = {
     "email_create_confirm": ("POST", "/api/integrations/email/create/confirm",
                              "Finish that. The owner can then write to you by email.", {"code": "the 6 digits", **_FOR}),
     "email_add": ("POST", "/api/integrations/email/add",
-                  "Connect a mailbox. For the owner's Gmail, user and password are enough. The password is an app "
+                  "Connect a mailbox, or give it its new password. For each Gmail of the owner, user and password are enough. The password is an app "
                   "password: they turn on 2-Step Verification, make it at myaccount.google.com/apppasswords, and "
                   "send it to you.",
                   {"name": "label", "user": "address", "password": "app password", "imap_host": "", "imap_port": "993",

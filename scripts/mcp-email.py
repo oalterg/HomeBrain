@@ -85,10 +85,8 @@ def _pick_account(name: str | None) -> dict | None:
         return None
     if not name:
         return accounts[0] if len(accounts) == 1 else None
-    for a in accounts:
-        if a.get("name") == name:
-            return a
-    return None
+    return next((a for key in ("name", "user") for a in accounts
+                 if (a.get(key) or "").lower() == name.lower()), None)
 
 
 def _account_or_err(args: dict) -> tuple[dict | None, dict | None]:
@@ -103,7 +101,7 @@ def _account_or_err(args: dict) -> tuple[dict | None, dict | None]:
         names = ", ".join(repr(x.get("name")) for x in accounts)
         return None, err(
             f"multiple email accounts configured; pass `account` (one of: {names})",
-            hint="Use email.list_accounts to see the configured set.",
+            hint="The mailbox the message is in. For a new mail, ask which one when it is not clear.",
         )
     return None, err(f"account '{name}' not found",
                      hint="Use email.list_accounts to see the configured set.")
@@ -322,56 +320,52 @@ def _list_from_imap(conn, uids: list) -> list[dict]:
     return out
 
 
-def t_list_unread(args: dict) -> dict:
-    acc, ebody = _account_or_err(args)
-    if ebody is not None:
-        return ebody
-    name = acc["name"]
-    limit = int(args.get("limit") or 20)
-    conn = _imap(acc)
-    if not conn:
-        return unavailable(f"could not connect to IMAP for '{name}'")
-    try:
-        gmail = _open(conn, acc, readonly=True)
-        uids = _find(conn, "X-GM-RAW", "in:inbox is:unread") if gmail else _uid_search(conn, "UNSEEN")
-        if not uids:
-            return ok(account=name, messages=[], total=0)
-        uids = uids[-limit:]
-        out = _list_from_imap(conn, uids)
-        return ok(account=name, messages=out, total=len(out))
-    finally:
+def _read_mailboxes(args: dict, limit: int, find) -> dict:
+    """The newest messages that `find` returns: of one mailbox, or of all when
+    the agent names none. Then every message says which mailbox it is in."""
+    accounts = _accounts()
+    several = len(accounts) > 1 and not (args.get("account") or "").strip()
+    if not several:
+        acc, ebody = _account_or_err(args)
+        if ebody is not None:
+            return ebody
+        accounts = [acc]
+    out, failed = [], []
+    for acc in accounts:
+        conn = _imap(acc)
+        if not conn:
+            failed.append(acc["name"])
+            continue
         try:
-            conn.logout()
-        except Exception:
-            pass
+            rows = _list_from_imap(conn, (find(conn, _open(conn, acc, readonly=True)) or [])[-limit:])
+            out += [{"account": acc["name"], **m} for m in rows] if several else rows
+        except (imaplib.IMAP4.error, OSError):
+            if not several:
+                raise
+            failed.append(acc["name"])
+        finally:
+            try:
+                conn.logout()
+            except Exception:
+                pass
+    if len(failed) == len(accounts):
+        return unavailable(f"could not connect to IMAP for {', '.join(map(repr, failed))}")
+    return ok(messages=out, total=len(out), **({} if several else {"account": accounts[0]["name"]}),
+              **({"could_not_read": failed} if failed else {}))
+
+
+def t_list_unread(args: dict) -> dict:
+    return _read_mailboxes(args, int(args.get("limit") or 20), lambda conn, gmail: (
+        _find(conn, "X-GM-RAW", "in:inbox is:unread") if gmail else _uid_search(conn, "UNSEEN")))
 
 
 def t_search(args: dict) -> dict:
-    acc, ebody = _account_or_err(args)
-    if ebody is not None:
-        return ebody
-    name = acc["name"]
     query = args.get("query") or ""
-    limit = int(args.get("limit") or 30)
     if not query:
         return err("query is required")
-    conn = _imap(acc)
-    if not conn:
-        return unavailable(f"could not connect to IMAP for '{name}'")
-    try:
-        gmail = _open(conn, acc, readonly=True)
-        # IMAP TEXT search — matches headers + body; returns UIDs only.
-        uids = _find(conn, "X-GM-RAW" if gmail else "TEXT", query)
-        if not uids:
-            return ok(account=name, messages=[], total=0)
-        uids = uids[-limit:]
-        out = _list_from_imap(conn, uids)
-        return ok(account=name, messages=out, total=len(out))
-    finally:
-        try:
-            conn.logout()
-        except Exception:
-            pass
+    # IMAP TEXT search — matches headers + body; returns UIDs only.
+    return _read_mailboxes(args, int(args.get("limit") or 30), lambda conn, gmail: (
+        _find(conn, "X-GM-RAW" if gmail else "TEXT", query)))
 
 
 def _decode_part_text(part) -> str:
@@ -941,7 +935,7 @@ def t_setup(args: dict) -> dict:
     if do == "connect" and not (address and args.get("password")):
         return err("address and password are required",
                    hint="Gmail needs an app password: they turn on 2-Step Verification, make one at "
-                        "https://myaccount.google.com/apppasswords and send it here. Other providers have "
+                        "https://myaccount.google.com/apppasswords and send it here. Each Gmail has its own. Other providers have "
                         "app passwords too, and also need imap_host and smtp_host.")
     if do == "connect" and not gmail and not (args.get("imap_host") and args.get("smtp_host")):
         return err("imap_host and smtp_host are required for this provider")
@@ -990,7 +984,7 @@ SETUP_TOOL = {
                     "properties": {
                         "do": {"type": "string",
                                "enum": ["connect", "disconnect", "allow_sending", "new_address", "code"],
-                               "description": "connect: their mailbox. new_address: one for you at AgentMail, a US "
+                               "description": "connect: a mailbox of theirs; they can have several. new_address: one for you at AgentMail, a US "
                                               "company that can read its mail, so tell them first; they get a "
                                               "6-digit code for `code`. allow_sending: else you only write drafts."},
                         "address": {"type": "string", "description": "their own email address"},
@@ -1013,16 +1007,16 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "email.list_unread",
      "description": (
-         "Unread headers by IMAP UID. Includes filenames; inline PDFs count. "
-         "Does not mark seen."
+         "Unread headers by IMAP UID, of all mailboxes or one account. "
+         "Includes filenames; inline PDFs count. Does not mark seen."
      ),
      "inputSchema": {"type": "object",
                      "properties": {"account": {"type": "string"},
                                     "limit": {"type": "integer"}}}},
     {"name": "email.search",
      "description": (
-         "Search; IMAP UID + filenames. Does not mark seen. The owner's Gmail: "
-         "archived mail too, and Gmail's words, like from:anna older_than:1y."
+         "Search all mailboxes or one account; IMAP UID + filenames. Not marked "
+         "seen. Gmail: archived mail too, and its words: from:anna older_than:1y."
      ),
      "inputSchema": {"type": "object",
                      "properties": {"account": {"type": "string"},

@@ -915,7 +915,8 @@ async function emailPost(btnId, busy, path, body) {
 function openEmailGmail() {
     const user = document.getElementById('em-gmail-user');
     const known = (window._emailStatus || {}).owner_email || '';
-    if (!user.value && /@(gmail|googlemail)\.com$/.test(known)) user.value = known;
+    const connected = ((window._emailStatus || {}).accounts || []).some(a => a.user === known);
+    if (!user.value && !connected && /@(gmail|googlemail)\.com$/.test(known)) user.value = known;
     document.getElementById('em-gmail-send').checked = !!(window._emailStatus || {}).send_direct_enabled;
     openDetails('details-email-gmail', user.value ? 'em-gmail-pass' : 'em-gmail-user');
 }
