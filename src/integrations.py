@@ -38,6 +38,9 @@ from typing import Any
 
 from flask import jsonify, request, session
 
+import activation
+import household_agents
+
 # ---------------------------------------------------------------------------
 # Constants — single source of truth for paths used by the MCP servers too.
 # ---------------------------------------------------------------------------
@@ -459,8 +462,9 @@ def _spec_nextcloud() -> dict | None:
             "HOMEBRAIN_AUDIT_DIR": LOG_DIR,
             "HOMEBRAIN_OPENCLAW_WORKSPACE": os.path.join(OPENCLAW_DIR, "workspace"),
             # NC MCP writes downloads here so the agent can send them with
-            # the message tool's media= parameter.
-            "HOMEBRAIN_NC_MEDIA_DIR": os.path.join(OPENCLAW_DIR, "workspace", "media", "nextcloud"),
+            # the message tool's media= parameter. OpenClaw lets every agent
+            # send from media/, but only `main` from workspace/.
+            "HOMEBRAIN_NC_MEDIA_DIR": os.path.join(OPENCLAW_DIR, "media", "nextcloud"),
             # Telegram inbound files land here (not under the workspace).
             # nc.files_upload reads from this allowlisted root.
             "HOMEBRAIN_OC_MEDIA_INBOUND": os.path.join(OPENCLAW_DIR, "media", "inbound"),
@@ -526,8 +530,7 @@ def _spec_email() -> dict | None:
             "HOMEBRAIN_OPENCLAW_WORKSPACE": os.path.join(OPENCLAW_DIR, "workspace"),
             # Email MCP writes attachments here so the agent can send them
             # with the message tool's media= parameter.
-            "HOMEBRAIN_EMAIL_MEDIA_DIR": os.path.join(
-                OPENCLAW_DIR, "workspace", "media", "email"),
+            "HOMEBRAIN_EMAIL_MEDIA_DIR": os.path.join(OPENCLAW_DIR, "media", "email"),
             **_mcp_consent_env(),
         },
     }
@@ -818,8 +821,7 @@ def list_local_nc_users() -> tuple[list[dict] | None, str]:
     except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
         return None, f"could not list users: {e}"
 
-    nc_port = env.get("NEXTCLOUD_PORT", "8080")
-    base = (env.get("NC_BASE_URL") or f"http://127.0.0.1:{nc_port}").rstrip("/")
+    base = _local_nc_base(env)
     taken = {(a.get("base_url", "").rstrip("/"), a.get("user"))
              for a in _load_nc_accounts()}
     users = [{"id": uid, "displayname": disp or uid,
@@ -829,13 +831,26 @@ def list_local_nc_users() -> tuple[list[dict] | None, str]:
     return users, ""
 
 
+def _local_nc_base(env: dict) -> str:
+    return (env.get("NC_BASE_URL")
+            or f"http://127.0.0.1:{env.get('NEXTCLOUD_PORT', '8080')}").rstrip("/")
+
+
+def _local_nc_accounts(user: str) -> list[dict]:
+    """The agent's accounts for this user of the box's own Nextcloud."""
+    base = _local_nc_base(_read_env())
+    return [a for a in _load_nc_accounts()
+            if a.get("base_url", "").rstrip("/") == base and a.get("user") == user]
+
+
 def bootstrap_local_nextcloud(user: str | None = None,
                               password: str | None = None) -> tuple[bool, str]:
     """Mint an app password on the on-device NC and store it as an account.
     `user` defaults to NEXTCLOUD_ADMIN_USER; `password` defaults to
-    NEXTCLOUD_ADMIN_PASSWORD when (and only when) targeting that admin —
-    every other user must supply their own NC login password, which is
-    used once to mint the app password and then discarded."""
+    NEXTCLOUD_ADMIN_PASSWORD when (and only when) targeting that admin.
+    It is used once to mint the app password and then discarded. For any
+    other user Nextcloud also mints one without it: their files work, only
+    what needs the login password itself does not."""
     env = _read_env()
     admin_user = env.get("NEXTCLOUD_ADMIN_USER", "")
     if not admin_user:
@@ -844,20 +859,15 @@ def bootstrap_local_nextcloud(user: str | None = None,
     if not target_user:
         return False, "user is required"
 
-    if password:
-        target_pass = password
-    elif target_user == admin_user:
+    target_pass = password
+    if not password and target_user == admin_user:
         target_pass = env.get("NEXTCLOUD_ADMIN_PASSWORD", "")
         if not target_pass:
             return False, "NEXTCLOUD_ADMIN_PASSWORD not in .env"
-    else:
-        return False, f"password is required for non-admin user '{target_user}'"
 
-    nc_port = env.get("NEXTCLOUD_PORT", "8080")
-    base = (env.get("NC_BASE_URL") or f"http://127.0.0.1:{nc_port}").rstrip("/")
+    base = _local_nc_base(env)
     existing = _load_nc_accounts()
-    if any((a.get("base_url", "").rstrip("/") == base
-            and a.get("user") == target_user) for a in existing):
+    if _local_nc_accounts(target_user):
         return False, f"local user '{target_user}' is already added"
 
     # Pick a unique account name. The username is the natural choice;
@@ -877,9 +887,9 @@ def bootstrap_local_nextcloud(user: str | None = None,
     try:
         proc = subprocess.run(
             ["docker", "exec", "-i", "-u", "www-data",
-             "-e", f"OC_PASS={target_pass}", nc_cid,
-             "php", "occ", "user:add-app-password",
-             target_user, "--password-from-env"],
+             "-e", f"OC_PASS={target_pass or ''}", nc_cid,
+             "php", "occ", "user:add-app-password", target_user,
+             "--password-from-env" if target_pass else "--no-interaction"],
             capture_output=True, text=True, timeout=20,
         )
         out = proc.stdout.strip().splitlines()
@@ -1428,7 +1438,6 @@ def _channel_status(channel_id: str) -> dict:
         "enabled": enabled,
     }
     if channel_id == "telegram" and configured:
-        import activation
         info["has_token"] = bool(ch.get("botToken"))
         info["paired"] = activation.telegram_is_paired(data, _OPENCLAW_CONFIG_PATH)
         info["ready"] = bool(enabled and info["has_token"] and info["paired"])
@@ -1455,6 +1464,11 @@ def _validate_telegram_token(token: str) -> dict:
             return {"ok": False, "error": f"HTTP {e.code}"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+def telegram_bot() -> dict:
+    channel = (_read_openclaw_config().get("channels") or {}).get("telegram") or {}
+    return _validate_telegram_token(channel.get("botToken", ""))
 
 
 def _clean_openclaw_error(stderr: str, stdout: str) -> str:
@@ -1507,27 +1521,85 @@ def _approve_pairing(channel: str, code: str) -> tuple[dict, int]:
 
 
 def _sync_paired_chats() -> None:
-    """Give a newly paired Telegram chat elevated exec and its own session.
+    """patch_openclaw_config writes the paired chats on every update; this
+    covers a pairing made in between."""
+    if config := _read_openclaw_config():
+        household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
 
-    OpenClaw 2026.9 refuses elevated exec unless the sender is listed in
-    tools.elevated.allowFrom.telegram, and puts every direct message into the
-    owner's session unless a binding says otherwise. patch_openclaw_config
-    writes both on every update; this covers a pairing made in between.
-    """
-    import activation
-    ids = activation.telegram_paired_ids(OPENCLAW_DIR)
-    data = _read_openclaw_config()
-    if not ids or not data:
-        return
-    elevated = (data.get("tools") or {}).get("elevated")
-    if isinstance(elevated, dict) and elevated.get("enabled") is True:
-        elevated.setdefault("allowFrom", {})["telegram"] = ids
-    others = [b for b in data.get("bindings") or [] if b.get("comment") != "homebrain-member"]
-    if bindings := others + activation.member_bindings(ids):
-        data["bindings"] = bindings
-    with open(_OPENCLAW_CONFIG_PATH, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
+
+def connect_member(user: str, name: str, code: str) -> tuple[dict, int]:
+    """Give a household member their own agent, and let in the Telegram chat
+    that got this pairing code. The bot tells them when they are in.
+    Returns (json_body, http_status)."""
+    paired = activation.telegram_paired_ids(OPENCLAW_DIR)
+    if not paired:
+        return {"error": "Pair your own Telegram first, in the AI tab."}, 409
+    others = household_agents.chats(OPENCLAW_DIR)
+    if user in others:
+        return {"error": f"{name} already has an assistant."}, 409
+    if household_agents.agent_id(user) in map(household_agents.agent_id, others):
+        return {"error": f"The sign-in name {user} is too close to another person's."}, 409
+    code = (code or "").strip().upper()
+    chat = household_agents.pending_chat(OPENCLAW_DIR, code)
+    if not chat:
+        return {"error": f"The bot does not know this code. If it is over an hour old, "
+                         f"{name} gets a new one by writing to the bot again."}, 400
+    if not _local_nc_accounts(user):
+        ok_, msg = bootstrap_local_nextcloud(user)
+        if not ok_:
+            return {"error": f"Could not connect {name}'s files: {msg}"}, 502
+    # Not reconcile_one: it skips a server that is wired already, and an older
+    # version told these two to save files where only the owner's agent may send from.
+    for key in ("nextcloud", "email"):
+        if spec := SPEC_BUILDERS[key]():
+            _openclaw_mcp_set(MCP_NAMES[key], spec)
+    config = _read_openclaw_config()
+    household_agents.bind(config, user, name, chat)
+    household_agents.write(config, OPENCLAW_DIR, [*paired, chat])
+    threading.Thread(target=_let_in, args=(user, code), daemon=True).start()
+    return {"status": "connecting", "hint": f"The bot tells {name} in a moment that they can write. Do not wait for it."}, 202
+
+
+def _let_in(user: str, code: str) -> None:
+    """Approve a member once the gateway knows their agent. It takes the new
+    openclaw.json only when no agent is answering, and the owner's is while
+    they connect somebody by chat. Until then the member's messages would
+    reach the owner's agent."""
+    agent = household_agents.agent_id(user)
+    for _ in range(100):
+        try:
+            running = _openclaw_cli(["gateway", "call", "agents.list", "--json"], timeout=30).stdout
+        except subprocess.TimeoutExpired:
+            continue
+        if f'"{agent}"' in running:
+            body, status = _approve_pairing("telegram", code)
+            if status == 200:
+                return
+            logging.warning("could not let %s in: %s", user, body)
+            break
+        time.sleep(2)
+    disconnect_member(user)
+
+
+def disconnect_member(user: str, forget: bool = False) -> None:
+    """End a member's Telegram chat. `forget` also deletes what their agent
+    knows; without it, a later connect_member finds it again."""
+    config = _read_openclaw_config()
+    if chat := household_agents.people(config).get(user):
+        household_agents.revoke(OPENCLAW_DIR, chat)
+        household_agents.unbind(config, user)
+        household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
+    for account in _local_nc_accounts(user):
+        remove_nc_account(account["name"])
+    agent = household_agents.agent_id(user)
+    if forget and os.path.isdir(os.path.join(OPENCLAW_DIR, f"workspace-{agent}")):
+        # OpenClaw's delete also ends their reminders. It moves files to a
+        # trash folder, so the files go first.
+        for folder in (f"workspace-{agent}", os.path.join("agents", agent)):
+            shutil.rmtree(os.path.join(OPENCLAW_DIR, folder), ignore_errors=True)
+        if not _openclaw_isolated():
+            _openclaw_cli(["agents", "delete", agent, "--force"], timeout=60)
+
 
 # ---------------------------------------------------------------------------
 # Flask routes
@@ -1630,6 +1702,8 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         body = request.get_json(silent=True) or {}
         user = (body.get("user") or "").strip() or None
         password = body.get("password") or None
+        if user and not password and user != _read_env().get("NEXTCLOUD_ADMIN_USER"):
+            return jsonify({"error": f"password is required for non-admin user '{user}'"}), 400
         ok_, msg = bootstrap_local_nextcloud(user=user, password=password)
         if not ok_:
             return jsonify({"error": msg}), 400
@@ -1994,7 +2068,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
             return jsonify({"error": "Send a generation request."}), 400
         body = dict(body)
         kind = body.pop("kind", "picture")
-        result, code = submit_media(body, kind, source="mcp")
+        result, code = submit_media(body, kind, source="mcp", person=body.pop("person", None))
         return jsonify(result), code
 
     def self_media_job(job_id):
@@ -2177,6 +2251,8 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
+        if activation.telegram_paired_ids(OPENCLAW_DIR):
+            return jsonify({"error": "You are paired already. Connect other people in Household."}), 409
         payload, status = _approve_pairing("telegram", body.get("code", ""))
         return jsonify(payload), status
 

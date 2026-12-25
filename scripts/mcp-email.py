@@ -482,7 +482,7 @@ def _sniff_mime(head: bytes, declared: str, filename: str) -> str:
 def _media_dir() -> str:
     return os.environ.get(
         "HOMEBRAIN_EMAIL_MEDIA_DIR",
-        os.path.expanduser("~/.openclaw/workspace/media/email"),
+        os.path.expanduser("~/.openclaw/media/email"),
     )
 
 

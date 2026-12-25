@@ -776,11 +776,8 @@ def main():
     BACKUP_DIR = env.get("BACKUP_MOUNTDIR", BACKUP_DIR)
     gpu = has_gpu(env)
     if gpu:
-        sweep_openclaw_daily_memory(
-            env,
-            os.path.join(OPENCLAW_DIR, "workspace", "memory"),
-            datetime.date.today(),
-        )
+        for memory in glob.glob(os.path.join(OPENCLAW_DIR, "workspace*", "memory")):
+            sweep_openclaw_daily_memory(env, memory, datetime.date.today())
     try:
         with open(STATE_FILE) as f:
             state = json.load(f)

@@ -256,8 +256,8 @@ def test_ca_info_saves_the_certificate_as_a_file_to_send(hb, monkeypatch, tmp_pa
     out = hb.dispatch("homebrain.ca_info", {})
     assert out.get("ok") is True
     assert "pem" not in out
-    assert out["media"] == "media/homebrain-ca.pem"
-    saved = tmp_path / ".openclaw" / "workspace" / out["media"]
+    saved = tmp_path / ".openclaw" / "media" / "homebrain-ca.pem"
+    assert out["media"] == str(saved)
     assert saved.read_text().startswith("-----BEGIN CERTIFICATE-----")
 
 

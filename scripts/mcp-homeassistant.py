@@ -58,7 +58,7 @@ LEGACY_TOKEN = os.environ.get("HA_TOKEN", "")
 # (GHSA-jjgj-cpp9-cvpv) and truncates live tool results at ~32–64k chars.
 # Embedding the JPEG as MCP image content therefore (a) looks like an error
 # after truncation, (b) is never sendPhoto'd, and (c) burns a long qwen turn
-# sanitising base64. Return a workspace path; the agent sends it with the
+# sanitising base64. Return a file path; the agent sends it with the
 # message tool. camera.snapshot is the other trap: its filename is on the
 # HA instance, so a remote house's camera dumps the JPEG on that other box.
 CAMERA_IMAGE_MAX_BYTES = 5 * 1024 * 1024
@@ -262,7 +262,7 @@ def _sanitize_attributes(attrs: Any) -> dict:
 def _media_dir() -> str:
     return os.environ.get(
         "HOMEBRAIN_HA_MEDIA_DIR",
-        os.path.expanduser("~/.openclaw/workspace/media"),
+        os.path.expanduser("~/.openclaw/media/homeassistant"),
     )
 
 

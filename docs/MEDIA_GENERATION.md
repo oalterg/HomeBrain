@@ -42,8 +42,9 @@ Only numeric DMs on OpenClaw's default Telegram account are supported for
 automatic delivery. The recipient is fixed in dashboard settings; it is not
 inferred from the last conversation. Dashboard generations stay in the gallery.
 Agent requests are delivered to that configured recipient even if initiated
-from another agent surface. This is an owner-appliance feature, not multi-user
-conversation routing or isolation from a privileged agent.
+from another agent surface. The agent of a household member passes `person`,
+their sign-in name, and the result goes to the chat that is connected to that
+person in Household. This is not isolation from a privileged agent.
 
 ## Job lifetime
 

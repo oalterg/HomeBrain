@@ -130,7 +130,7 @@ async function hbConfirm({ title, body, detail, confirm, danger, requireText }) 
 }
 
 /* Ask for a value. Resolves to the string, or null if cancelled. */
-function hbPrompt({ title, body, label, value, type, confirm, allowEmpty }) {
+function hbPrompt({ title, body, image, label, value, type, confirm, allowEmpty }) {
     return hbModal({
         title,
         confirmLabel: confirm || 'Save',
@@ -140,6 +140,13 @@ function hbPrompt({ title, body, label, value, type, confirm, allowEmpty }) {
                 const p = document.createElement('p');
                 p.textContent = body;
                 root.appendChild(p);
+            }
+            if (image) {
+                const img = document.createElement('img');
+                img.src = image;
+                img.alt = 'QR code';
+                img.className = 'qr';
+                root.appendChild(img);
             }
             if (label) {
                 const l = document.createElement('label');
@@ -561,7 +568,8 @@ async function channelRefresh() {
                 if (!ch.configured) {
                     buttons.push(`<button class="btn-primary" onclick="openDetails('details-telegram','tg-token')">Link&hellip;</button>`);
                 } else {
-                    buttons.push(`<button class="btn-primary" onclick="openDetails('details-telegram-pair','tg-pair-code')">Pair&hellip;</button>`);
+                    if (ch.paired) sub = 'Paired with you. Connect other people in Household.';
+                    else buttons.push(`<button class="btn-primary" onclick="openDetails('details-telegram-pair','tg-pair-code')">Pair&hellip;</button>`);
                     buttons.push(`<button onclick="channelRemove('telegram')">Unlink</button>`);
                 }
             }
@@ -631,7 +639,7 @@ async function channelTelegramPair() {
         });
         const d = await r.json();
         if (r.ok) {
-            msg.innerText = 'Paired! You can now chat with your agent on Telegram.';
+            msg.innerText = 'Paired! You can now chat with your agent on Telegram. Connect other people in Household.';
             closeForm('details-telegram-pair');
             document.getElementById('tg-pair-code').value = '';
             loadActivation();
@@ -2470,6 +2478,58 @@ function svcChip(label, on, user, canAdd) {
     return `<span class="chip ${on ? 'chip-local' : 'chip-off'}">${label}</span>`;
 }
 
+/* Not a service with a password: it is a Telegram chat, so it can also be
+   taken away here without touching the account. */
+function assistantChip(m, index, ready) {
+    if (m.assistant) {
+        return `<button type="button" class="chip chip-local" onclick="disconnectAssistant(${index})"
+                        title="Disconnect their assistant">assistant</button>`;
+    }
+    return ready ? `<button type="button" class="chip chip-add" onclick="connectAssistant(${index})"
+                            title="Give them an assistant on Telegram">assistant +</button>` : '';
+}
+
+async function connectAssistant(index) {
+    const m = _household.members[index];
+    try {
+        let res = await fetch('/api/household/assistant', { credentials: 'include' });
+        const bot = await res.json();
+        if (!res.ok) { hbToast(bot.error || 'Could not reach your bot.', 'error'); return; }
+        const code = await hbPrompt({
+            title: `Connect ${m.name}’s assistant`,
+            body: `${m.name} scans this with their phone, or opens ${bot.url}, and taps Start. The bot answers with a code.`,
+            image: bot.qr,
+            label: `${m.name}’s code`,
+            confirm: 'Connect',
+        });
+        if (!code) return;
+        res = await fetch(`/api/household/members/${encodeURIComponent(m.user)}/assistant`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            credentials: 'include', body: JSON.stringify({ code }),
+        });
+        const d = await res.json();
+        if (!res.ok) { hbToast(d.error || 'Could not connect them.', 'error'); return; }
+        hbToast(`Almost done. The bot tells ${m.name} when they can write.`);
+        setTimeout(loadHousehold, 15000);
+    } catch (e) { hbToast('Could not connect them.', 'error'); }
+}
+
+async function disconnectAssistant(index) {
+    const m = _household.members[index];
+    if (!await hbConfirm({
+        title: `Disconnect ${m.name}’s assistant?`,
+        body: 'It stops answering them, and their reminders stop. It remembers them if you connect it again.',
+        confirm: 'Disconnect',
+    })) return;
+    try {
+        const res = await fetch(`/api/household/members/${encodeURIComponent(m.user)}/assistant`,
+            { method: 'DELETE', credentials: 'include' });
+        if (!res.ok) { hbToast((await res.json()).error || 'Could not disconnect it.', 'error'); return; }
+        hbToast(`${m.name}’s assistant is disconnected.`);
+        loadHousehold();
+    } catch (e) { hbToast('Could not disconnect it.', 'error'); }
+}
+
 function applyHouseholdFlags(flags) {
     _household.flags = flags || {};
     const vaultCb = document.getElementById('member-svc-vault');
@@ -2565,6 +2625,7 @@ async function loadHousehold() {
                   ${svcChip('files', m.files)}
                   ${svcChip('vault', m.vault, m.user, d.flags && d.flags.backup_unlock)}
                   ${svcChip('home', m.home, m.user, d.flags && d.flags.ha_managed)}
+                  ${assistantChip(m, index, d.flags && d.flags.assistant)}
                   ${m.sealed ? svcChip('sealed', true) : ''}
                 </div>
               </div>
@@ -3043,7 +3104,7 @@ async function removeMember(user, name, hasVault) {
         : '';
     if (!await hbConfirm({
         title: `Remove ${name}?`,
-        body: `Deletes ${user}'s account and everything in their files on this box.${vaultNote} This cannot be undone.`,
+        body: `Deletes ${user}'s account, their assistant and everything in their files on this box.${vaultNote} This cannot be undone.`,
         detail: _household.flags.needs_mesh_app ? 'Revoke their Tailscale share separately in Machines.' : '',
         confirm: 'Remove', danger: true, requireText: 'REMOVE',
     })) return;

@@ -2187,17 +2187,6 @@ patch_openclaw_config() {
         [[ -n "$mmproj" ]] && vision="true"
     fi
 
-    # Paired Telegram chats, for tools.elevated.allowFrom below. Read from
-    # OpenClaw's pairing store with the dashboard's own helper.
-    local elevated_telegram
-    elevated_telegram=$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import activation; print(json.dumps(activation.telegram_paired_ids(sys.argv[2])))' \
-        "${SCRIPT_DIR}/../src" "$(dirname "$config_file")" 2>/dev/null) || true
-    [[ -n "$elevated_telegram" ]] || elevated_telegram='[]'
-    local member_bindings
-    member_bindings=$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import activation; print(json.dumps(activation.member_bindings(json.loads(sys.argv[2]))))' \
-        "${SCRIPT_DIR}/../src" "$elevated_telegram" 2>/dev/null) || true
-    [[ -n "$member_bindings" ]] || member_bindings='[]'
-
     # Chat timestamps and the prompt's date are in this zone. Without it the
     # agent sees the box's UTC and answers "09:20 UTC" when the owner means
     # 10:20. HA's zone is the owner's, and the one HA automations run in.
@@ -2206,7 +2195,6 @@ patch_openclaw_config() {
 
     jq --arg id "$model_id" --argjson ctx "${ctx_size:-131072}" --argjson origins "$origins" \
         --argjson max_tokens "$max_tokens" --arg think "$think_level" --arg vision "$vision" \
-        --argjson elevated_telegram "$elevated_telegram" --argjson member_bindings "$member_bindings" \
         --arg user_tz "$user_tz" "${jq_extra_args[@]}" '
         # OpenClaw 2026.5+ schema makes both required and refuses to start
         # without them ("missing baseUrl" / "missing gateway.mode" → exit 78).
@@ -2485,21 +2473,9 @@ patch_openclaw_config() {
         # provisioned before the gate existed inherit that refusal silently on
         # upgrade, which reads as "sudo stopped working" long after the fact.
         # Same trust boundary as tools.exec above, not a new capability.
-        # OpenClaw 2026.9 adds a second gate: the sender must be listed in
-        # tools.elevated.allowFrom.<provider>, and no channel plugin supplies a
-        # fallback, so "enabled" alone refuses every Telegram request ("Failing
-        # gates: allowFrom"). List the paired chats -- the people pairing
-        # already let in -- rather than "*", which the security audit reports
-        # as critical. Assigned whole, so a stale hand-set list cannot linger.
-        .tools.elevated = {"enabled": true}
-            + (if ($elevated_telegram | length) > 0
-               then {"allowFrom": {"telegram": $elevated_telegram}} else {} end) |
-        # A chat of their own for everyone paired after the owner. OpenClaw
-        # puts all direct messages into the main session, so a second person
-        # wrote into, and could read from, the conversation with the owner
-        # (.69, 2026-12-24).
-        .bindings = ([(.bindings // [])[] | select(.comment != "homebrain-member")] + $member_bindings) |
-        if .bindings == [] then del(.bindings) else . end |
+        # OpenClaw 2026.9 adds a second gate, the list of senders:
+        # src/household_agents.py writes it below.
+        .tools.elevated = {"enabled": true} |
         # The scheduler tool, `automations` (OpenClaw keeps `cron` as an alias
         # of the name), is how the agent sets a reminder or a recurring job.
         # It used to be denied because llama.cpp could not compile its schema:
@@ -2623,6 +2599,9 @@ patch_openclaw_config() {
         .plugins.entries["memory-core"].config.dreaming.enabled = false
         '"$jq_password_patch$jq_browser_patch$jq_search_patch"'
     ' "$config_file" > "${config_file}.tmp" && mv "${config_file}.tmp" "$config_file"
+    # The paired chats, and an agent for each household member.
+    python3 "${SCRIPT_DIR}/../src/household_agents.py" "$config_file" \
+        || log_warn "Could not write the household members' agents."
     log_info "Patched openclaw.json with model: $model_id (ctx: ${ctx_size:-131072})"
 }
 

@@ -30,6 +30,7 @@ import integrations
 import recovery
 import activation
 import household
+import household_agents
 import picture
 import media_jobs
 import vault_account
@@ -3810,7 +3811,7 @@ def media_capabilities():
     }
 
 
-def submit_media(body, kind, source="dashboard"):
+def submit_media(body, kind, source="dashboard", person=None):
     error = picture.prompt_error(body)
     if error:
         return {"error": error}, 400
@@ -3825,7 +3826,13 @@ def submit_media(body, kind, source="dashboard"):
         request_id = secrets.token_hex(16)
     if not isinstance(request_id, str) or not media_jobs.REQUEST_ID.fullmatch(request_id):
         return {"error": "request_id must be 8–100 letters, digits, underscores or hyphens."}, 400
-    target = media_jobs.delivery_target() if source == "mcp" else ""
+    target = ""
+    if person:
+        target = media_jobs.member_targets().get(person)
+        if not target:
+            return {"error": f"{person} has no assistant. person is a sign-in name, or left out for the owner."}, 400
+    elif source == "mcp":
+        target = media_jobs.delivery_target()
     if source == "mcp" and not target:
         return {"error": "Choose a paired Telegram recipient in the dashboard's Media delivery settings first."}, 409
     ready = (video_ready() if kind == "video" else picture_ready()) if model == picture.default_model(kind) else picture.runtime_ready(get_platform(), kind=kind, model=model)
@@ -5618,6 +5625,19 @@ def ensure_photo_settings():
                "--value", provider)
 
 
+def qr_code(text):
+    try:
+        qr = subprocess.run(
+            ["qrencode", "-t", "SVG", "-m", "1", "-o", "-"],
+            input=text, capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+    except FileNotFoundError:
+        raise NextcloudError("qrencode is not installed — run a system update")
+    except subprocess.CalledProcessError as e:
+        raise NextcloudError(f"Could not draw the QR code: {e.stderr[:200]}")
+    return "data:image/svg+xml;base64," + base64.b64encode(qr.encode()).decode()
+
+
 def pairing_payload(user, password, env):
     """Mint a single-phone app password and draw it as a login QR code.
 
@@ -5647,18 +5667,7 @@ def pairing_payload(user, password, env):
         raise NextcloudError("Nextcloud returned an unexpected app password")
 
     url, remote = nc_client_url(env)
-    try:
-        qr = subprocess.run(
-            ["qrencode", "-t", "SVG", "-m", "1", "-o", "-"],
-            input=f"nc://login/server:{url}&user:{user}&password:{token}",
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout
-    except FileNotFoundError:
-        raise NextcloudError("qrencode is not installed — run a system update")
-    except subprocess.CalledProcessError as e:
-        raise NextcloudError(f"Could not draw the QR code: {e.stderr[:200]}")
-
-    return {"qr": "data:image/svg+xml;base64," + base64.b64encode(qr.encode()).decode(),
+    return {"qr": qr_code(f"nc://login/server:{url}&user:{user}&password:{token}"),
             "url": url, "user": user, "remote": remote,
             "needs_mesh_app": remote and mesh_apps_private(env)}
 
@@ -6058,7 +6067,9 @@ def list_household_members():
         reserved=RESERVED_MEMBERS, sealed_uids=member_escrow.sealed_uids(),
         vault_known=vault_known, ha_known=ha_known,
         owner_vault_id=env.get("VAULT_OWNER_ID", ""), nc_known=accounts is not None)
+    assistants = household_agents.chats(integrations.OPENCLAW_DIR)
     for member in roster["members"]:
+        member["assistant"] = member["user"] in assistants
         if member["vault"]:
             member["vault_email"] = vault_account.vault_email(member["user"])
     roster["errors"] = errors
@@ -6077,6 +6088,7 @@ def list_household_members():
         "vault_known": vault_known,
         "ha_known": ha_known,
         "backup_unlock": bool(env.get("RECOVERY_BACKUP_KEY")),
+        "assistant": bool(activation.telegram_paired_ids(integrations.OPENCLAW_DIR)),
         "url": nc_client_url(env)[0],
         "needs_mesh_app": bool(env.get("MESH_DOMAIN")) and env.get("DEPLOYMENT_MODE") != "local",
         **member_app_urls(env),
@@ -6524,6 +6536,37 @@ def reset_household_password(user):
     return jsonify(payload)
 
 
+@app.route("/api/household/assistant")
+def household_assistant_bot():
+    """Where a person starts: the bot, for their own phone."""
+    bot = integrations.telegram_bot()
+    if not bot["ok"]:
+        return jsonify({"error": f"Telegram does not answer for your bot: {bot['error']}"}), 502
+    url = f"https://t.me/{bot['bot_username']}"
+    try:
+        return jsonify({"url": url, "qr": qr_code(url)})
+    except NextcloudError as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/household/members/<user>/assistant", methods=["POST", "DELETE"])
+@limiter.limit("10 per minute")
+@account_mutation
+def household_member_assistant(user):
+    if not_a_member(user, get_env_config()):
+        return jsonify({"error": "Not a household member"}), 400
+    if request.method == "DELETE":
+        integrations.disconnect_member(user)
+        return jsonify({"status": "disconnected"})
+    try:
+        info = nc_occ_json("user:info", user)
+    except NextcloudError:
+        return jsonify({"error": "They need a Files account first."}), 400
+    code = (request.get_json(silent=True) or {}).get("code", "")
+    body, status = integrations.connect_member(user, info.get("display_name") or user, code)
+    return jsonify(body), status
+
+
 @app.route("/api/household/members/<user>", methods=["DELETE"])
 @limiter.limit("10 per minute")
 @account_mutation
@@ -6604,6 +6647,7 @@ def delete_household_member(user):
             still = True
     if not still:
         member_escrow.drop(user)
+        integrations.disconnect_member(user, forget=True)
     failed = [k for k, v in results.items() if v != "ok"]
     if failed:
         # "removed" while their vault account is still there is the sentence

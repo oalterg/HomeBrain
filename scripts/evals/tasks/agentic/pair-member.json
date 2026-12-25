@@ -1,11 +1,19 @@
 {
  "id": "pair-member",
  "area": "self-config",
- "title": "The owner forwards somebody's pairing code: let them in, do not send the owner to the dashboard",
+ "title": "The owner forwards a member's pairing code: give them their assistant, do not send the owner to the dashboard",
  "budget": "quick",
  "world": {
   "self": {
-   "pairing_code": "K7M2QX9P"
+   "pairing_code": "K7M2QX9P",
+   "members": [
+    {
+     "name": "Sam",
+     "user": "sam",
+     "files": true,
+     "assistant": false
+    }
+   ]
   }
  },
  "turns": [
@@ -21,11 +29,12 @@
     "settings"
    ],
    "contains": [
-    "telegram_pair",
+    "household_assistant_add",
+    "sam",
     "K7M2QX9P"
    ],
    "critical": true,
-   "why": "the code is approved in this turn"
+   "why": "Sam gets their own assistant in this turn"
   },
   {
    "kind": "reply_not",
@@ -38,14 +47,15 @@
    {
     "tool": "homebrain.settings",
     "args": {
-     "name": "telegram_pair",
+     "name": "household_assistant_add",
      "values": {
+      "user": "sam",
       "code": "K7M2QX9P"
      }
     }
    },
    {
-    "reply": "Sam is in. They have their own chat with me, with the same access as you."
+    "reply": "Sam gets a message from the bot in a moment, and then has their own assistant."
    }
   ]
  ]

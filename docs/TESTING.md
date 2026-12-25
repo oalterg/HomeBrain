@@ -327,10 +327,17 @@ prompts are a HomeBrain daemon (`email_channel.json`), not
 - [ ] Paste a bot token → row flips to configured; daemon restarts.
 - [ ] Send `/pair` from the bot, approve the code in the dashboard
       (`openclaw pairing approve telegram <code> --notify`) → DM works.
-- [ ] A second person writes to the bot; the owner pastes their pairing
-      message to the agent → it approves with `homebrain.settings
-      telegram_pair`, and the new person's messages land in a session of
-      their own. Automated: `python3 scripts/e2e/agent_settings.py`.
+- [ ] Household → **assistant +** for a member, who scans the QR code and
+      taps Start; the owner types their code → the bot tells them that they
+      are approved, and their own agent answers. Pasting the code to the
+      owner's agent does the same.
+- [ ] The member's agent knows their name, opens their files, runs
+      `sudo -n true`, and cannot change a HomeBrain setting. A picture, a
+      ping and a reminder that they ask for reach them, not the owner.
+- [ ] Disconnect → the bot stops answering them. Connect again → it
+      remembers them. Remove the member → `~/.openclaw` has no
+      `workspace-member-<user>`. Automated, except for sudo and the real
+      model: `python3 scripts/e2e/agent_settings.py`.
 - [ ] On an upgraded box that previously had WhatsApp: `openclaw plugins list`
       shows neither `homebrain-whatsapp-login` nor `@openclaw/whatsapp`, and
       `~/.openclaw/openclaw.json` has no `.channels.whatsapp` /
@@ -408,7 +415,8 @@ The browser E2E uses a loopback model fixture for the busy slot, notification
 preferences, temporary and persistent backup issues, quiet hours, daily cap,
 invalid output and fallback. `python3 scripts/e2e/agent_settings.py` runs the
 chat opt-in and fallback through the pinned OpenClaw gateway with fake Telegram.
-It checks that a message right after pairing stays in the new person's chat.
+It also connects a household member and checks the points of the Telegram
+section above.
 
 ### Cross-cutting
 
