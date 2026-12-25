@@ -173,6 +173,13 @@ def cursor_for_scan(cursor: dict | None, uidvalidity: int,
     return "scan", cursor
 
 
+def just_made(account: dict) -> bool:
+    """HomeBrain made this mailbox within the hour. AgentMail opens the inbox
+    only some minutes after the owner's code, and their first mail may be in it
+    by then. Only for an hour: a restored box must not run old mail again."""
+    return time.time() - float(account.get("created_at") or 0) < 3600
+
+
 def should_wake(from_header: str, allow_from: list[str],
                 agent_addrs: list[str], headers: dict[str, str] | None = None
                 ) -> bool:
@@ -492,6 +499,8 @@ def poll_account(account: dict, channel: dict, agent_addrs: list[str],
         uidvalidity = _uidvalidity(conn) or 1
 
         action, cursor = cursor_for_scan(rec, uidvalidity, max_uid)
+        if action == "seed" and just_made(account):
+            action, cursor = "scan", seed_cursor(uidvalidity, 0)
         if action == "seed":
             state.setdefault("accounts", {})[name] = cursor
             log(f"[INFO] {name}: seed cursor uidvalidity={uidvalidity} "
@@ -575,7 +584,7 @@ def main() -> int:
                 except Exception as e:
                     streak = fail_streak.get(name, 0) + 1
                     fail_streak[name] = streak
-                    wait = auth_fail_wait(streak)
+                    wait = POLL_S if just_made(acc) else auth_fail_wait(streak)
                     next_try[name] = now + wait
                     log(f"[WARN] {name}: poll failed ({streak}), "
                         f"retry in {wait}s: {e}")

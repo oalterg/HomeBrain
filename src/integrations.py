@@ -979,7 +979,8 @@ def agent_mailbox_addrs(accounts: list[dict] | None = None) -> set[str]:
 
 def add_email_account(name: str, user: str, imap_host: str, imap_port: int,
                       smtp_host: str, smtp_port: int, password: str,
-                      agent_mailbox: bool | None = None) -> tuple[bool, str]:
+                      agent_mailbox: bool | None = None,
+                      created_at: float = 0) -> tuple[bool, str]:
     if not all([name, user, imap_host, smtp_host, password]):
         return False, "missing required fields"
     accounts = _load_email_accounts()
@@ -1001,6 +1002,7 @@ def add_email_account(name: str, user: str, imap_host: str, imap_port: int,
         "drafts_folder": "Drafts",
         "archive_folder": "Archive",
         "agent_mailbox": bool(agent_mailbox),
+        **({"created_at": created_at} if created_at else {}),
     })
     _save_email_accounts(accounts)
     return True, "added"
@@ -1350,7 +1352,7 @@ def confirm_agent_address(code: str) -> str:
     address = pending["address"]
     taken = any(a.get("name") == "Agent" for a in _load_email_accounts())
     add_email_account(address if taken else "Agent", address, "imap.agentmail.to", 993,
-                      "smtp.agentmail.to", 465, key, agent_mailbox=True)
+                      "smtp.agentmail.to", 465, key, agent_mailbox=True, created_at=time.time())
     channel = _load_email_channel()
     _save_email_channel({"enabled": True,
                          "allow_from": [*channel["allow_from"], pending["owner_email"]]})
