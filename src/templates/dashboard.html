@@ -843,6 +843,34 @@
             </section>
             {% endif %}
 
+            <section class="section" id="briefing-card">
+                <h3>Morning briefing</h3>
+                <p class="lede">Get backup status and free space on the disk that holds your files.
+                    After a week, HomeBrain can estimate when space may run out.</p>
+                <form id="briefing-form" hidden onsubmit="briefingSettings(event)">
+                    <div class="fields fields-2">
+                        <div style="min-width:0">
+                            <label for="briefing-destination">Send to</label>
+                            <select id="briefing-destination"></select>
+                        </div>
+                        <div>
+                            <label for="briefing-zone">Time zone</label>
+                            <input id="briefing-zone" type="text" placeholder="Europe/Berlin">
+                        </div>
+                    </div>
+                    <p class="hint">Sent once on the first health check from 08:00 until noon, usually by 08:35.</p>
+                    <label class="mt"><input id="briefing-home" type="checkbox">
+                        Include Home Assistant watcher alerts since 20:00 yesterday</label>
+                    <label class="mt" for="briefing-mailbox">Check unread invoices in</label>
+                    <select id="briefing-mailbox"></select>
+                    <p class="hint">Checks up to 100 unread subjects for English or German invoice terms and due dates.
+                        Messages stay unread. Only counts and dates appear in the briefing.</p>
+                    <p class="hint">The selected provider can read the briefing. Home alerts include device names and states.</p>
+                    <button class="btn-primary mt" type="submit">Save briefing</button>
+                </form>
+                <p id="briefing-status" role="status" class="small mt">Loading briefing settings…</p>
+            </section>
+
             <section class="section" id="nighttime-card">
                 <h3>Nighttime</h3>
                 <p class="lede">Turn the box off each night and start it again in the morning.

@@ -370,6 +370,7 @@ function openTab(id) {
     }
     if (id === 'settings') {
         loadSystemConfig();
+        briefingSettings();
         loadNighttime();
         loadSerialDevices();
     }
@@ -1690,6 +1691,52 @@ async function meshDisconnect() {
 /* =====================================================================
    System configuration
    ===================================================================== */
+
+async function briefingSettings(event) {
+    event?.preventDefault();
+    const form = document.getElementById('briefing-form');
+    const destination = document.getElementById('briefing-destination');
+    const zone = document.getElementById('briefing-zone');
+    const home = document.getElementById('briefing-home');
+    const mailbox = document.getElementById('briefing-mailbox');
+    const status = document.getElementById('briefing-status');
+    form.querySelector('button').disabled = true;
+    try {
+        const response = await fetch('/api/system/briefing', event ? {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !!destination.value, destination: destination.value,
+                timezone: zone.value.trim(), home: home.checked, mailbox: mailbox.value }),
+        } : {});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        const { config, destinations, mailboxes, last } = data;
+        function choices(select, names, current) {
+            select.replaceChildren(new Option('Off', ''), ...names.map(name => new Option(name, name)));
+            if (current && !names.includes(current)) select.add(new Option(current + ' (disconnected)', current));
+            select.value = current || '';
+        }
+        choices(destination, destinations, config.destination);
+        choices(mailbox, mailboxes, config.mailbox);
+        zone.value = config.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+        home.checked = !!config.home;
+        form.hidden = false;
+        let message = config.enabled ? 'Morning briefing on.' : 'Morning briefing off.';
+        if (config.enabled && !destinations.includes(config.destination)) {
+            message = 'Delivery paused. Reconnect or choose another destination.';
+        } else if (!destinations.length) {
+            message += ' Pair Telegram or connect a sending account and save your owner email.';
+        } else if (config.mailbox && !mailboxes.includes(config.mailbox)) {
+            message += ' Reconnect your invoice mailbox.';
+        }
+        if (config.enabled && last) message += ' ' + last.day + ' · ' + last.status;
+        status.textContent = message;
+        if (event) hbToast('Briefing settings saved.');
+    } catch (error) {
+        status.textContent = error.message || 'Could not load briefing settings.';
+    } finally {
+        form.querySelector('button').disabled = false;
+    }
+}
 
 let nighttimeDirty = false;
 let nighttimeState = null;

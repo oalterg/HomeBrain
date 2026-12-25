@@ -372,6 +372,28 @@ the agent mailbox (else the first connected account). Automated:
 - [ ] Remove the sending account → Nextcloud moves to the next account,
       or to `mail_smtpmode` `null` with no password left in config.
 
+### Morning briefing
+
+Run `python3 scripts/e2e/morning_briefing.py` with the web requirements, Playwright
+and Chromium installed. The browser test uses a simulated inbox, disk and
+delivery channels. On a test box with a consenting recipient:
+
+- [ ] Settings → Morning briefing starts off. Pick one destination and verify
+      the time zone. Leave the home and invoice options off for the first run.
+- [ ] Check that the first successful health run from 08:00 to before noon
+      delivers once, including after a late boot. Later checks that day do
+      not repeat it. Ordinary health alerts continue independently.
+- [ ] Verify the archive time against a data backup. After a week of daily
+      samples, compare the free-space trend with the files disk. A drive
+      change starts a new history.
+- [ ] Enable home alerts. Trigger a watcher after 20:00. Check that the next
+      briefing shows the event's local time and state, without its message or photo.
+- [ ] Select an inbox containing unread subjects such as `Invoice due 2027-01-15`
+      and `Rechnung zahlbar bis 16.01.2027`. Check the counts and dates.
+      The subjects stay private and the messages stay unread.
+- [ ] Disconnect the destination. Delivery pauses without switching channels.
+      Select Off and save. No further briefing is sent.
+
 ### Cross-cutting
 
 - [ ] All `*.token`, `vault.session`, `email_accounts.json` are mode 0600

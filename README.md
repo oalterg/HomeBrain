@@ -60,6 +60,10 @@ Dim the living room. Fetch the latest invoice from Nextcloud. Find something on 
 
 ---
 
+**Settings → Morning briefing** sends one daily update to your paired Telegram chat or owner email. It starts off. Choose a destination and time zone to receive backup status and a storage forecast on the first health check between 08:00 and noon. The forecast needs a week of readings and estimates time remaining when the files disk could fill within 90 days.
+
+You can include the last five Home Assistant watcher alerts recorded since 20:00 and check one connected inbox for possible invoices. HomeBrain scans the newest 100 unread subjects for English or German invoice terms and explicit due dates such as `2027-01-15` or `15.01.2027`. It leaves mail unread and skips bodies and attachments. The delivery provider sees the briefing, including any device names, event states, invoice counts and dates you choose to include.
+
 ## The model is a setting
 
 <p align="center">

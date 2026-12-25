@@ -233,7 +233,7 @@ def check_backup(env, now):
     if age > interval + 12 * 3600:
         return {"id": "backup", "level": "warn",
                 "summary": f"Last backup is {days} days old (schedule looks overdue)"}
-    return {"id": "backup", "level": "ok", "summary": "Backups are up to date"}
+    return {"id": "backup", "level": "ok", "summary": "Backups are up to date", "archive_ts": int(newest)}
 
 
 def offsite_is_syncing():
@@ -853,6 +853,7 @@ def main():
     atomic_write_json(HEALTH_FILE, {
         "ts": int(now),
         "overall": overall,
+        "archive_ts": next((c["archive_ts"] for c in checks if "archive_ts" in c), None),
         "checks": [{"id": c["id"], "level": c["level"], "summary": c["summary"]}
                    for c in checks],
         "push_channel": push[0] if push and push_enabled else None,

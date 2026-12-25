@@ -214,6 +214,7 @@ rm -f "$INSTALL_DIR/docker-compose.override.yml" 2>/dev/null || true
 rm -f "$INSTALL_DIR/.restoring" 2>/dev/null || true
 rm -f /var/lib/homebrain/member_escrow.json 2>/dev/null || true
 rm -f /var/lib/homebrain/member_escrow.wrap 2>/dev/null || true
+rm -f "${HOMEBRAIN_STATE_DIR:-/var/lib/homebrain}"/briefing{,_state}.json
 rm -f /var/lib/homebrain/activation.json 2>/dev/null || true
 rm -f /var/lib/homebrain/mesh_identity.state 2>/dev/null || true
 rm -f /var/lib/tailscale/tailscaled.state.before-resume 2>/dev/null || true
