@@ -82,8 +82,8 @@ STEPS = {
         "tab": "ai",
         "card": "integrations-card",
         "skip": SKIP_EMAIL,
-        "skip_cta": "Skip — my agent needs no email",
-        "skip_cost": "Your agent cannot send or receive email.",
+        "skip_cta": "Skip — my agent needs no address",
+        "skip_cost": "Your agent has no address of its own. You can still connect your own mailbox.",
     },
     "phone": {
         "id": "phone",

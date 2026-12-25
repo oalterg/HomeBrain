@@ -49,14 +49,17 @@ SETTINGS = {
 
     # Accounts you work with
     "email_create": ("POST", "/api/integrations/email/create",
-                     "Get an email address of your own. AgentMail hosts it and can read its mail. "
-                     "It emails the owner a 6-digit code: ask them for it, then email_create_confirm.",
+                     "Get an email address of your own. Only when the owner wants one: AgentMail, a US "
+                     "company, gets their address and can read your mail, so tell them that first. "
+                     "It emails them a 6-digit code: ask them for it, then email_create_confirm.",
                      {"owner_email": "the owner's own address; the saved one when left out"}),
     "email_create_confirm": ("POST", "/api/integrations/email/create/confirm",
                              "Finish that. The owner can then write to you by email.", {"code": "the 6 digits"}),
-    "email_add": ("POST", "/api/integrations/email/add", "Connect a mailbox.",
+    "email_add": ("POST", "/api/integrations/email/add",
+                  "Connect a mailbox. The owner's Gmail: imap.gmail.com, smtp.gmail.com, and an app password "
+                  "they make at myaccount.google.com/apppasswords.",
                   {"name": "label", "user": "address", "password": "app password", "imap_host": "", "imap_port": "993",
-                   "smtp_host": "", "smtp_port": "587", "agent_mailbox": "true if it is your own mailbox"}),
+                   "smtp_host": "", "smtp_port": "587", "agent_mailbox": "true if it is your own mailbox, false if it is the owner's"}),
     "email_remove": ("POST", "/api/integrations/email/remove", "Disconnect a mailbox.", {"name": "label"}),
     "email_send_direct": ("POST", "/api/integrations/email/send-direct-toggle", "Whether email.send_direct may send to anyone, or only drafts are made.",
                           {"enabled": "true or false"}),

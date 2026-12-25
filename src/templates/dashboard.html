@@ -300,6 +300,28 @@
                     </div>
                 </div>
 
+                <div hidden id="details-email-gmail" class="conn-form">
+                    <label for="em-gmail-user">Your Gmail address</label>
+                    <input type="email" id="em-gmail-user" placeholder="you@gmail.com">
+                    <label for="em-gmail-pass">App password</label>
+                    <input type="password" id="em-gmail-pass" autocomplete="off" placeholder="abcd efgh ijkl mnop"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailGmail(); }">
+                    <small class="hint">Your normal password does not work here. Make an app password at
+                        <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>.
+                        Google offers it only with 2-Step Verification on, and not on every work or school account.</small>
+                    <label class="check small muted mt">
+                        <input type="checkbox" id="em-gmail-send">
+                        Let the agent send mail by itself, from every connected mailbox (off = it writes drafts, you send them)
+                    </label>
+                    <div class="form-actions">
+                        <button class="btn-primary" id="em-gmail-btn" onclick="connEmailGmail()">Connect</button>
+                        <button onclick="closeForm('details-email-gmail')">Cancel</button>
+                    </div>
+                    <small class="hint">Your agent can then search and read all mail in this account, answer it in your
+                        name and archive it. Anyone with an assistant on this HomeBrain can use the mailbox through
+                        theirs too. Mail goes directly between Google and this box.</small>
+                </div>
+
                 <div hidden id="details-email" class="conn-form">
                     <div class="form-grid fields-2">
                         <input type="text"     id="em-name"      placeholder="Label (e.g. Agent)">

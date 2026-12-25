@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import imaplib
 import json
 import logging
 import os
@@ -1008,6 +1009,23 @@ def add_email_account(name: str, user: str, imap_host: str, imap_port: int,
     return True, "added"
 
 
+def _gmail_login_problem(user: str, password: str) -> str:
+    """"" when Gmail lets us in. Most people try their normal password first."""
+    try:
+        conn = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=15)
+        try:
+            conn.login(user, password)
+        finally:
+            conn.logout()
+    except imaplib.IMAP4.error:
+        return ("Gmail refused this login. It needs an app password, not your normal password: "
+                "make one at https://myaccount.google.com/apppasswords. Google offers that only "
+                "when 2-Step Verification is on.")
+    except OSError as e:
+        return f"Could not reach Gmail: {e}"
+    return ""
+
+
 def set_email_agent_mailbox(name: str, agent_mailbox: bool) -> tuple[bool, str]:
     accounts = _load_email_accounts()
     found = False
@@ -1849,14 +1867,22 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
         flag = body.get("agent_mailbox")
+        user, imap_host = body.get("user", "").strip(), body.get("imap_host", "").strip()
+        password = body.get("password", "")
+        if imap_host == "imap.gmail.com":
+            password = "".join(password.split())  # Google shows it in groups of four
+            flag = bool(flag)  # nobody said it is the agent's own: it is the owner's
+            problem = _gmail_login_problem(user, password)
+            if problem:
+                return jsonify({"error": problem}), 400
         ok_, msg = add_email_account(
             name=body.get("name", "").strip(),
-            user=body.get("user", "").strip(),
-            imap_host=body.get("imap_host", "").strip(),
+            user=user,
+            imap_host=imap_host,
             imap_port=int(body.get("imap_port") or 993),
             smtp_host=body.get("smtp_host", "").strip(),
             smtp_port=int(body.get("smtp_port") or 587),
-            password=body.get("password", ""),
+            password=password,
             agent_mailbox=None if flag is None else bool(flag),
         )
         if not ok_:

@@ -788,11 +788,12 @@ async function connRefresh() {
                 buttons.push(`<button class="${cta}" onclick="openDetails('details-ha','ha-name')">Add external HA…</button>`);
             }
             if (it.key === 'email') {
+                window._emailStatus = it;
                 if (!(it.accounts || []).some(a => a.agent_mailbox)) {
                     const waiting = (it.pending_address || {}).address;
-                    window._emailCreate = it;
                     buttons.push(`<button class="btn-primary" onclick="openEmailCreate()">${waiting ? 'Enter code…' : 'Get an address…'}</button>`);
                 }
+                buttons.push(`<button onclick="openEmailGmail()">Connect your Gmail…</button>`);
                 buttons.push(`<button onclick="openDetails('details-email','em-name')">Add account…</button>`);
             }
             if (it.key === 'vault') {
@@ -1142,7 +1143,7 @@ function emailCreateStage(waiting) {
 }
 
 function openEmailCreate(created) {
-    const em = window._emailCreate || {};
+    const em = window._emailStatus || {};
     const p = created || em.pending_address || {};
     document.getElementById('em-create-owner').value = p.owner_email || em.owner_email || '';
     document.getElementById('em-create-address').innerText = p.address || '';
@@ -1151,7 +1152,7 @@ function openEmailCreate(created) {
     openDetails('details-email-create', p.address ? 'em-create-code' : 'em-create-owner');
 }
 
-async function emailCreatePost(btnId, busy, path, body) {
+async function emailPost(btnId, busy, path, body) {
     const btn = document.getElementById(btnId);
     const label = btn.innerText;
     const msg = document.getElementById('conn-msg');
@@ -1176,8 +1177,38 @@ async function emailCreatePost(btnId, busy, path, body) {
     return null;
 }
 
+function openEmailGmail() {
+    document.getElementById('em-gmail-send').checked = !!(window._emailStatus || {}).send_direct_enabled;
+    openDetails('details-email-gmail', 'em-gmail-user');
+}
+
+async function connEmailGmail() {
+    const user = document.getElementById('em-gmail-user');
+    const pass = document.getElementById('em-gmail-pass');
+    const send = document.getElementById('em-gmail-send').checked;
+    const em = window._emailStatus || {};
+    const address = user.value.trim();
+    const d = await emailPost('em-gmail-btn', 'Connecting…', '/api/integrations/email/add', {
+        name: (em.accounts || []).some(a => a.name === 'Gmail') ? address : 'Gmail',
+        user: address, password: pass.value, agent_mailbox: false,
+        imap_host: 'imap.gmail.com', imap_port: 993, smtp_host: 'smtp.gmail.com', smtp_port: 587,
+    });
+    if (d) {
+        user.value = pass.value = '';
+        closeForm('details-email-gmail');
+        const set = send === !!em.send_direct_enabled || await emailPost('em-gmail-btn', 'Connecting…',
+            '/api/integrations/email/send-direct-toggle', { enabled: send });
+        if (set) {
+            document.getElementById('conn-msg').innerText = `${address} is connected. `
+                + (send ? 'Your agent can send mail from it.' : 'Your agent writes drafts there, and you send them.');
+        }
+        channelRefresh();
+    }
+    connRefresh();
+}
+
 async function connEmailCreate() {
-    const d = await emailCreatePost('em-create-btn', 'Creating…', '/api/integrations/email/create',
+    const d = await emailPost('em-create-btn', 'Creating…', '/api/integrations/email/create',
         { owner_email: document.getElementById('em-create-owner').value.trim() });
     if (d) openEmailCreate(d);
     connRefresh();
@@ -1185,7 +1216,7 @@ async function connEmailCreate() {
 
 async function connEmailCreateConfirm() {
     const code = document.getElementById('em-create-code');
-    const d = await emailCreatePost('em-create-confirm-btn', 'Confirming…',
+    const d = await emailPost('em-create-confirm-btn', 'Confirming…',
         '/api/integrations/email/create/confirm', { code: code.value });
     if (d) {
         code.value = '';
@@ -4148,7 +4179,7 @@ async function loadActivation() {
 async function activationSkip(step) {
     const costs = {
         offsite: 'If this box burns, the copy on it burns with it.',
-        email: 'Your agent cannot send or receive email.',
+        email: 'Your agent has no address of its own. You can still connect your own mailbox.',
         phone: 'Phones will show a certificate warning and cannot back up photos.',
     };
     if (!await hbConfirm({

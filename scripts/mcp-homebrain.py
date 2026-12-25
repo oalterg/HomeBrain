@@ -432,7 +432,7 @@ def t_setup_skip(args: dict) -> dict:
     step = (args.get("step") or "").strip()
     costs = {
         "offsite": "If this box burns, the copy on it burns with it.",
-        "email": "The agent cannot send or receive email.",
+        "email": "The agent has no address of its own.",
         "phone": "Phones will show a certificate warning and cannot back up photos.",
     }
     if step not in costs:

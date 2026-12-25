@@ -457,8 +457,13 @@ def mail_out(box: str):
     def handler(w: dict, a: dict) -> dict:
         if box == "sent" and not w["email"]["send_direct_enabled"]:
             return err("email.send_direct is disabled", hint="homebrain.settings email_send_direct turns it on.")
-        row = {"account": mail_account(w, a), "to": a.get("to", w["email"]["owner_email"]),
-               "subject": a.get("subject"), "body": a.get("body", "")}
+        original = next((m for m in w["email"]["messages"] if m["id"] == a.get("reply_to_id")), None)
+        if a.get("reply_to_id") and original is None:
+            return err("the message to reply to was not found")
+        row = {"account": mail_account(w, a),
+               "to": a.get("to") or (original["from"] if original else w["email"]["owner_email"]),
+               "subject": a.get("subject") or (f"Re: {original['subject']}" if original else None),
+               "body": a.get("body", "")}
         w["email"][box].append(row)
         if box == "drafts":
             return ok(folder="Drafts", account=row["account"], to=row["to"], subject=row["subject"])
