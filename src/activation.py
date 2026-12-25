@@ -129,11 +129,15 @@ def telegram_paired_ids(openclaw_dir: str) -> list[str]:
 
 
 def member_bindings(ids: list[str]) -> list[dict]:
-    """OpenClaw routes that give everyone paired after the owner (the first
-    entry) a chat of their own instead of the owner's session."""
+    """Approval notifies the new sender before the gateway reloads the file.
+    Route future DMs separately as soon as the owner is known. The wildcard
+    selects a session only. Pairing still controls who can write."""
+    if not ids:
+        return []
     return [{"type": "route", "agentId": "main", "comment": "homebrain-member",
              "match": {"channel": "telegram", "peer": {"kind": "direct", "id": chat}},
-             "session": {"dmScope": "per-channel-peer"}} for chat in ids[1:]]
+             "session": {"dmScope": scope}}
+            for chat, scope in ((ids[0], "main"), ("*", "per-channel-peer"))]
 
 
 def telegram_is_paired(config: dict | None = None, config_path: str | None = None) -> bool:

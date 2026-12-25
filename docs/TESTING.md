@@ -374,6 +374,42 @@ the agent mailbox (else the first connected account). Automated:
 - [ ] Remove the sending account → Nextcloud moves to the next account,
       or to `mail_smtpmode` `null` with no password left in config.
 
+### Morning briefing
+
+Run `python3 scripts/e2e/morning_briefing.py` with the web requirements, Playwright
+and Chromium installed. The browser test uses a simulated inbox, disk and
+delivery channels. On a test box with a consenting recipient:
+
+- [ ] Settings → Morning briefing starts off. Pick one destination and verify
+      the time zone. Leave the home and invoice options off for the first run.
+- [ ] Check that the first briefing timer tick from 08:00 to before noon
+      delivers once, including after a late boot. Later checks that day do
+      not repeat it. Ordinary health alerts continue independently.
+- [ ] Verify the archive time against a data backup. After a week of daily
+      samples, compare the free-space trend with the files disk. A drive
+      change starts a new history.
+- [ ] Enable home alerts. Trigger a watcher after 20:00. Check that the next
+      briefing shows the event's local time and state, without its message or photo.
+- [ ] Select an inbox containing unread subjects such as `Invoice due 2027-01-15`
+      and `Rechnung zahlbar bis 16.01.2027`. Check the counts and dates.
+      The subjects stay private and the messages stay unread.
+- [ ] Disconnect the destination. Delivery pauses without switching channels.
+      Select Off and save. No further briefing is sent.
+- [ ] On an AI test box, enable proactive updates. Verify the timer with
+      `systemctl list-timers homebrain-briefing.timer`. Check the 07:30 and
+      18:00 decisions in `briefing_state.json` against the actual health report,
+      watcher events and invoice dates. Confirm the reasoning model completes
+      within the 60-second request timeout while owner chat stays usable.
+- [ ] With an outstanding warning and the model unavailable, verify the
+      fallback arrives once, an hour after the first morning check. Confirm direct alerts still work, and
+      verify the recipient again after a reboot.
+
+The browser E2E uses a loopback model fixture for the busy slot, notification
+preferences, temporary and persistent backup issues, quiet hours, daily cap,
+invalid output and fallback. `python3 scripts/e2e/agent_settings.py` runs the
+chat opt-in and fallback through the pinned OpenClaw gateway with fake Telegram.
+It checks that a message right after pairing stays in the new person's chat.
+
 ### Cross-cutting
 
 - [ ] All `*.token`, `vault.session`, `email_accounts.json` are mode 0600

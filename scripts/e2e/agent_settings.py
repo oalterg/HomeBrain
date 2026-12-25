@@ -7,6 +7,7 @@ OPENCLAW_BIN), jq, and requirements.txt installed:
 
     python3 scripts/e2e/agent_settings.py
 """
+import datetime as dt
 import json
 import logging
 import os
@@ -28,8 +29,8 @@ OWNER, MEMBER = 100000001, 100000002
 STATE = ROOT / "home" / ".openclaw"
 (STATE / "workspace").mkdir(parents=True)
 (ROOT / "bin").mkdir()
-# The dashboard runs OpenClaw as `sudo -u homebrain openclaw`; here we are that user.
-(ROOT / "bin" / "sudo").write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
+# Drop sudo -u homebrain, or sudo -H -u homebrain timeout 45 for delivery.
+(ROOT / "bin" / "sudo").write_text('#!/bin/sh\nif [ "$1" = "-H" ]; then shift 5; else shift 2; fi\nexec "$@"\n')
 (ROOT / "bin" / "sudo").chmod(0o755)
 (ROOT / "bin" / "openclaw").symlink_to(OPENCLAW)
 (STATE / "homebrain.token").write_text("tok")
@@ -143,6 +144,8 @@ _, model_port = serve(oracle_model.Handler)
 shutil.copy(REPO / "config" / "openclaw.json", STATE / "openclaw.json")
 model = json.loads((STATE / "openclaw.json").read_text())["agents"]["defaults"]["model"]["primary"].split("/", 1)[1]
 PATCH = r"""
+INSTALL_DIR="$1"
+eval "$(grep '^name_of()' "$1/scripts/common.sh")"
 for fn in openclaw_origins patch_openclaw_config; do
     eval "$(awk -v fn="$fn" '$0 == fn "() {" {p = 1} p {print} p && $0 == "}" {exit}' "$1/scripts/utilities.sh")"
 done
@@ -156,6 +159,7 @@ patch_openclaw_config "$2" "$3" 131072
 def patch():
     subprocess.run(["bash", "-c", PATCH, "_", str(REPO), str(STATE / "openclaw.json"), model], check=True)
     cfg = json.loads((STATE / "openclaw.json").read_text())
+    assert "https://homebrain.local" in cfg["gateway"]["controlUi"]["allowedOrigins"]
     cfg["models"]["providers"]["llamacpp"]["baseUrl"] = f"http://127.0.0.1:{model_port}/v1"
     cfg["agents"]["defaults"]["workspace"] = str(STATE / "workspace")
     cfg["gateway"] = {"mode": "local", "port": evals.GATEWAY_PORT, "bind": "loopback",
@@ -183,8 +187,33 @@ try:
     body, status = hb.integrations._approve_pairing("telegram", code)
     check(status == 200, "the owner's code is accepted", body)
     cfg = json.loads((STATE / "openclaw.json").read_text())
-    check("bindings" not in cfg, "the owner alone keeps the main session", cfg.get("bindings"))
+    routes = [(b["match"]["peer"]["id"], b["session"]["dmScope"]) for b in cfg.get("bindings", [])]
+    check(routes == [(str(OWNER), "main"), ("*", "per-channel-peer")],
+          "new senders are isolated before a second person is approved", routes)
     check("Hi" in write(OWNER, "hello", "Hi", [{"reply": "Hi, owner."}]), "the owner can chat")
+
+    print("== a briefing configured in chat reaches the owner ==")
+    import briefing
+    hb.has_gpu = lambda: True
+    health = briefing.health
+    health.ENV_FILE = ROOT / ".env"
+    health.ENV_FILE.write_text("")
+    health.HEALTH_FILE = ROOT / "health.json"
+    health.OPENCLAW_DIR = str(STATE)
+    health.EMAIL_ACCOUNTS_FILE = str(STATE / "email_accounts.json")
+    health.NC_DATA_DEFAULT = str(ROOT)
+    config = {"enabled": True, "timezone": "UTC", "destination": f"Telegram · {OWNER}",
+              "proactive": True, "preferences": "Tell me about backups"}
+    reply = write(OWNER, "Turn on proactive updates about backups", "Enabled", [
+        {"tool": "homebrain.settings", "args": {"name": "briefing_set", "values": config}},
+        {"reply": "Enabled."}])
+    check(reply and briefing.read(briefing.CONFIG).get("proactive"), "chat opts in via MCP and the dashboard")
+    # An hour without a review goes to the fixed fallback without contacting a model.
+    morning = dt.datetime.now(dt.timezone.utc).replace(hour=9)
+    health.atomic_write_json(briefing.STATE, {"due": morning.timestamp() - 3600}, mode=0o600)
+    briefing.run(morning)
+    check(any(to == OWNER and "Good morning" in text for to, text in Telegram.sent),
+          "OpenClaw delivers the fallback to the owner's chat", Telegram.sent[-3:])
 
     print("== the owner forwards somebody's code to the agent ==")
     pasted = write(MEMBER, "hello", "airing code")
@@ -198,8 +227,6 @@ try:
     check(any(to == MEMBER and "approved" in text.lower() for to, text in Telegram.sent),
           "the new person is told", Telegram.sent)
     cfg = json.loads((STATE / "openclaw.json").read_text())
-    check([b["match"]["peer"]["id"] for b in cfg.get("bindings", [])] == [str(MEMBER)],
-          "the new person gets a chat of their own", cfg.get("bindings"))
     check(cfg["tools"]["elevated"]["allowFrom"]["telegram"] == [str(OWNER), str(MEMBER)],
           "and the same access", cfg["tools"]["elevated"])
     check(write(MEMBER, "hello again", "Hello Sam", [{"reply": "Hello Sam."}]), "the new person can chat",

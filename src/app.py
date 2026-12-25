@@ -3346,6 +3346,21 @@ def trigger_upgrade():
     return jsonify({"status": "started"})
 
 
+@app.route("/api/system/briefing", methods=["GET", "POST"])
+@limiter.limit("30 per minute")
+def morning_briefing():
+    import briefing
+    body = None
+    if request.method == "POST":
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Send a JSON object."), 400
+    try:
+        return jsonify(briefing.settings(get_env_config(), body, has_gpu=has_gpu()))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
 @app.route("/api/system/nighttime", methods=["GET", "POST"])
 @limiter.limit("30 per minute")
 def nighttime_config():
