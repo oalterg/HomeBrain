@@ -400,6 +400,8 @@ def check_local_backup(env, now, storage_dir):
                       "Reconnect the drive from the Backup card, or switch on "
                       "no-drive mode if you meant to keep backups internally.")
     newest = newest_archive(storage_dir)
+    if newest is None and env.get("OFFSITE_ONLY", "false") == "true":
+        return result("Local backup", SKIP, "Backups are kept off-site only.")
     if newest is None:
         return result("Local backup", FAIL, f"No backup archive found in {storage_dir}.",
                       "Run a backup from the Backup card.")

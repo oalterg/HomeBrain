@@ -207,6 +207,8 @@ def check_backup(env, now):
                 glob.glob(f"{BACKUP_DIR}/nextcloud_backup*.tar.gz*")
                 if "_system_" not in os.path.basename(a)]
     newest = max((os.path.getmtime(a) for a in archives), default=0)
+    if env.get("OFFSITE_ONLY", "false").lower() == "true":
+        newest = max(newest, offsite_newest())
 
     # A run that started after the last success and isn't recent is a failure.
     try:
@@ -234,6 +236,15 @@ def check_backup(env, now):
         return {"id": "backup", "level": "warn",
                 "summary": f"Last backup is {days} days old (schedule looks overdue)"}
     return {"id": "backup", "level": "ok", "summary": "Backups are up to date", "archive_ts": int(newest)}
+
+
+def offsite_newest():
+    """mtime of the newest full archive the last mirror run saw off-site, or 0."""
+    try:
+        with open(OFFSITE_STATE) as f:
+            return datetime.datetime.fromisoformat(json.load(f)["inventory"]["newest"]).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
 
 
 def offsite_is_syncing():
