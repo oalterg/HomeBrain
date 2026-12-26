@@ -2330,7 +2330,8 @@ ensure_rclone() {
     if ! curl -fsSL --retry 3 -o "$tmp/rclone.zip" "$url"; then
         rm -rf "$tmp"; log_warn "Could not download rclone from $url"; return 1
     fi
-    if ! unzip -q -o "$tmp/rclone.zip" -d "$tmp"; then
+    # python3 is always here; unzip is not on a fresh Ubuntu or Debian.
+    if ! python3 -m zipfile -e "$tmp/rclone.zip" "$tmp"; then
         rm -rf "$tmp"; log_warn "Could not unpack the rclone download."; return 1
     fi
     local bin
@@ -2539,6 +2540,7 @@ offsite_mirror() {
         rm -f "$OFFSITE_RUN_FILE" 2>/dev/null || true
         offsite_state_write true
         log_info "Off-site mirror complete."
+        if [[ "${OFFSITE_ONLY:-false}" == "true" ]]; then offsite_drop_local; fi
         return 0
     fi
     rm -f "$OFFSITE_RUN_FILE" 2>/dev/null || true
@@ -2547,7 +2549,28 @@ offsite_mirror() {
     return 1
 }
 
-# What is actually sitting on the remote, as {"fulls":N,"snapshots":N,"bytes":N}
+# OFFSITE_ONLY: delete each local full archive that the remote holds under the
+# same name with the same size. Anything the remote cannot confirm stays.
+# Under the backup lock: restore.sh holds it while it reads an archive that it
+# fetched into this same directory. A busy lock leaves the job to the next run.
+offsite_drop_local() {
+    local listing size name
+    exec 202>"${HOMEBRAIN_BACKUP_LOCK:-/var/run/homebrain-backup.lock}"
+    flock -n 202 || { exec 202>&-; return 0; }
+    listing=$(offsite_list 2>/dev/null) || listing="[]"
+    while read -r size name; do
+        jq -e --arg n "$name" --argjson s "$size" \
+            'any(.[]; .Name == $n and .Size == $s)' <<<"$listing" >/dev/null 2>&1 || continue
+        rm -f -- "$BACKUP_MOUNTDIR/$name"
+        log_info "Removed the local copy of $name: it is off-site."
+    done < <(find "$BACKUP_MOUNTDIR" -maxdepth 1 -type f \
+        \( -name 'homebrain_backup*.tar.gz*' -o -name 'nextcloud_backup*.tar.gz*' \) \
+        ! -name 'homebrain_backup_system_*' -printf '%s %f\n')
+    exec 202>&-
+}
+
+# What is actually sitting on the remote, as
+# {"fulls":N,"snapshots":N,"bytes":N,"newest":ModTime of the newest full}
 # — or empty when the remote cannot be listed.
 #
 # Counted here rather than in the dashboard because /api/backup/offsite/status
@@ -2561,7 +2584,8 @@ offsite_inventory() {
     jq -c '{
         fulls:     ([.[] | select(.Name | contains("_system_") | not)] | length),
         snapshots: ([.[] | select(.Name | contains("_system_"))]       | length),
-        bytes:     ([.[].Size] | add // 0)
+        bytes:     ([.[].Size] | add // 0),
+        newest:    ([.[] | select(.Name | contains("_system_") | not) | .ModTime] | max)
     }' <<<"$listing" 2>/dev/null
 }
 
