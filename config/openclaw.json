@@ -9,8 +9,8 @@
         "timeoutSeconds": 1800,
         "models": [
           {
-            "id": "Muse-Glimmer-30B-UD-Q4_K_XL",
-            "name": "Muse-Glimmer-30B-UD-Q4_K_XL",
+            "id": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
+            "name": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
             "reasoning": true,
             "compat": {
               "thinkingFormat": "deepseek",
@@ -43,11 +43,11 @@
   "agents": {
     "defaults": {
       "model": {
-        "primary": "llamacpp/Muse-Glimmer-30B-UD-Q4_K_XL"
+        "primary": "llamacpp/Muse-Glimmer-1.5-30B-UD-Q5_K_M"
       },
       "modelPolicy": {
         "allow": [
-          "llamacpp/Muse-Glimmer-30B-UD-Q4_K_XL"
+          "llamacpp/Muse-Glimmer-1.5-30B-UD-Q5_K_M"
         ]
       },
       "workspace": "/home/homebrain/.openclaw/workspace",
