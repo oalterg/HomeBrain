@@ -109,7 +109,8 @@ if [[ -z "${VAULT_DOMAIN:-}" ]]; then
         # LAN HTTPS via Caddy. Bitwarden clients require TLS.
         # This VAULT_DOMAIN is the canonical URL Vaultwarden uses internally
         # (Send links, password-reset emails, etc.).
-        update_env_var "VAULT_DOMAIN" "https://vault-homebrain.local"
+        vault_name=$(name_of vault home)
+        update_env_var "VAULT_DOMAIN" "https://$vault_name"
     fi
 fi
 

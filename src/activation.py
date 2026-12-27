@@ -22,13 +22,6 @@ SKIP_OFFSITE = "offsite"
 SKIP_PHONE = "phone"
 SKIPPABLE = (SKIP_OFFSITE, SKIP_PHONE)
 
-LAN_NAMES = (
-    "homebrain.local",
-    "nc-homebrain.local",
-    "vault-homebrain.local",
-    "ha-homebrain.local",
-)
-
 # Consequence-first copy. Buttons are verbs that exist on the dashboard.
 STEPS = {
     "recovery": {
@@ -133,6 +126,18 @@ def telegram_paired_ids(openclaw_dir: str) -> list[str]:
     except (OSError, ValueError):
         pass
     return ids
+
+
+def member_bindings(ids: list[str]) -> list[dict]:
+    """Approval notifies the new sender before the gateway reloads the file.
+    Route future DMs separately as soon as the owner is known. The wildcard
+    selects a session only. Pairing still controls who can write."""
+    if not ids:
+        return []
+    return [{"type": "route", "agentId": "main", "comment": "homebrain-member",
+             "match": {"channel": "telegram", "peer": {"kind": "direct", "id": chat}},
+             "session": {"dmScope": scope}}
+            for chat, scope in ((ids[0], "main"), ("*", "per-channel-peer"))]
 
 
 def telegram_is_paired(config: dict | None = None, config_path: str | None = None) -> bool:

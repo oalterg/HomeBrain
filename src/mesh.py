@@ -27,29 +27,38 @@ replace. See scripts/tests/test_mesh.py.
 """
 from __future__ import annotations
 
+import fcntl
 import ipaddress
 import json
+import logging
 import os
 import re
 import subprocess
+import time
+
+from names import NAMES
 
 TAILSCALE = "tailscale"
 HOSTNAME = "homebrain"
 
-# Published path -> (port on the box's name, local target). One owner for this
-# fact: app.py derives every away-from-home URL from urls() below.
+# Published path -> (port on the box's name, local target). app.py derives every
+# away-from-home URL from urls() below.
 APPS = {
-    "nextcloud": (9443, "http://127.0.0.1:8080"),
-    "vault": (8443, "http://127.0.0.1:8082"),
-    "homeassistant": (10000, "http://127.0.0.1:8123"),
+    "nextcloud": (NAMES["nextcloud"]["port"], "http://127.0.0.1:8080"),
+    "vault": (NAMES["vault"]["port"], "http://127.0.0.1:8082"),
+    "homeassistant": (NAMES["homeassistant"]["port"], "http://127.0.0.1:8123"),
 }
-DASHBOARD = (4443, "http://127.0.0.1:8000")
+DASHBOARD = (NAMES["dashboard"]["port"], "http://127.0.0.1:8000")
 
 # Where restore.sh stages the identity a backup carried (common.sh:
 # stage_mesh_identity). Present means "this box can resume as the device the
 # backup came from"; the owner decides, because two live boxes on one key
 # knock each other off the network.
 IDENTITY_FILE = "/var/lib/homebrain/mesh_identity.state"
+
+# Device keys the owner turned down. The lock already blocks them; this only
+# keeps them from asking again. A device that signs in anew gets a new key.
+DENIED_FILE = "/var/lib/homebrain/mesh_denied.json"
 
 # Printed when a feature is switched off for the owner's network. The CLI then
 # either waits or exits 0 (cmd/tailscale/cli enableFeatureInteractive), so the
@@ -104,6 +113,18 @@ def urls(dns_name):
         out[app] = f"https://{dns_name}:{port}"
     out["dashboard"] = f"https://{dns_name}:{DASHBOARD[0]}"
     return out
+
+
+def short_urls(dns_name):
+    """The addresses short enough to type, dashboard first. http://homebrain/nc/
+    redirects to the one in urls() (config/Caddyfile, app.py: go).
+
+    Only the owner's own devices know the box by its bare name; someone the
+    box is shared with has to use the full one. The last slash matters: without
+    it Chrome searches for the words instead.
+    """
+    host = dns_name.split(".")[0]
+    return [f"http://{host}/" + (f"{n['short']}/" if n["short"] else "") for n in NAMES.values()]
 
 
 def host_port(dns_name, app):
@@ -163,14 +184,19 @@ def status():
         return out
 
     lock = _json(["lock", "status", "--json"]) or {}
+    denied = _denied()
     out["lock"] = {
         "enabled": bool(lock.get("Enabled")),
         # This box's own key is signed. False on a locked network means the
         # box is locked out and must be signed from a trusted device.
         "signed": bool(lock.get("NodeKeySigned")),
         "pending": [
+            # No name means the device of someone the box is shared with:
+            # Tailscale hides those names from the sharer.
             {"name": (p.get("DNSName") or "").rstrip("."),
-             "nodekey": p.get("NodeKey") or ""}
+             "ip": (p.get("TailscaleIPs") or [""])[0],
+             "nodekey": p.get("NodeKey") or "",
+             "denied": p.get("NodeKey") in denied}
             for p in (lock.get("FilteredPeers") or [])
             if _NODEKEY.match(p.get("NodeKey") or "")
         ],
@@ -179,6 +205,7 @@ def status():
     out["published"] = {str(p): pub for p, pub in sorted(published.items())}
     out["public"] = any(published.get(port) for port, _ in APPS.values())
     out["urls"] = urls(dns_name)
+    out["short_urls"] = short_urls(dns_name)
     return out
 
 
@@ -376,6 +403,80 @@ def lock_sign(nodekey):
     if rc != 0:
         return {"error": ((out or "").strip().splitlines() or ["failed"])[-1][:200]}
     return {"ok": True}
+
+
+def _denied():
+    try:
+        with open(DENIED_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def lock_deny(nodekey):
+    """Turn down one waiting device. It stays blocked, and lock_sign still works."""
+    lock = _json(["lock", "status", "--json"]) or {}
+    waiting = [p.get("NodeKey") for p in (lock.get("FilteredPeers") or [])]
+    if nodekey not in waiting:
+        return {"error": "That device is no longer waiting."}
+    # Keys that are no longer waiting drop out here, so the list cannot grow.
+    keep = [k for k in _denied() if k in waiting and k != nodekey]
+    with open(DENIED_FILE, "w") as f:
+        json.dump(keep + [nodekey], f)
+    return {"ok": True}
+
+
+def _apps_only(rules, ips):
+    """True when the access rules let these addresses in, to the three apps
+    and nothing else. That is a device of someone the box is shared with: the
+    owner's own devices reach every port. Fails closed."""
+    apps = {port for port, _t in APPS.values()}
+    try:
+        ips = [ipaddress.ip_address(ip) for ip in ips]
+        allowed = set()
+        for rule in rules or []:
+            sources = [ipaddress.ip_network(src, strict=False) for src in rule["SrcIPs"]]
+            hit = [ip for ip in ips if any(ip in net for net in sources)]
+            if not hit:
+                continue
+            for dst in rule["DstPorts"]:
+                if dst["Ports"]["First"] != dst["Ports"]["Last"] or dst["Ports"]["First"] not in apps:
+                    return False
+            allowed.update(hit)
+    except (ValueError, KeyError, TypeError):
+        return False
+    return bool(ips) and allowed == set(ips)
+
+
+def approve_shared():
+    """Approve the waiting devices of people the box is shared with. They
+    accepted the owner's invitation, so a new phone of theirs needs no second
+    approval. The owner's own new devices, which reach everything, still wait.
+    Returns how many were approved."""
+    lock = _json(["lock", "status", "--json"]) or {}
+    denied = _denied()
+    waiting = [p for p in lock.get("FilteredPeers") or []
+               if lock.get("NodeKeySigned") and p.get("NodeKey") not in denied]
+    if not waiting:
+        return 0
+    rules = (_json(["debug", "netmap"], timeout=30) or {}).get("PacketFilterRules")
+    return sum("ok" in lock_sign(p.get("NodeKey")) for p in waiting
+               if _apps_only(rules, p.get("TailscaleIPs") or []))
+
+
+def watch_shared():
+    """approve_shared() every 15 seconds, in one of the dashboard's workers."""
+    with open("/tmp/homebrain-mesh-approve.lock", "w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if count := approve_shared():
+                    logging.info("private network: approved %d shared device(s)", count)
+            except BlockingIOError:
+                pass  # another worker does it
+            except Exception as e:
+                logging.warning("private network: could not approve shared devices: %s", e)
+            time.sleep(15)
 
 
 def disconnect():

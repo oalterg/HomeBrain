@@ -247,6 +247,11 @@ get_system_config_status() {
     if [[ -f "${INSTALL_DIR}/.ai_setup_state" ]]; then
         ai_setup_state=$(tr -d '[:space:]' < "${INSTALL_DIR}/.ai_setup_state" 2>/dev/null || true)
     fi
+    # A reboot ends the setup unit and leaves "running" behind. Reported as
+    # installing, the dashboard keeps its button disabled for good.
+    if [[ "$ai_setup_state" == "running" ]] && ! systemctl is-active -q homebrain-ai-setup 2>/dev/null; then
+        ai_setup_state="failed"
+    fi
     case "$ai_setup_state" in
         running)
             llama_status="installing"
@@ -1261,49 +1266,17 @@ setup_llama_server() {
     local MODEL_URL="${AI_MODEL_URL:-}"
     local MODELS_FILE="${SCRIPT_DIR}/../config/platform_models.json"
 
-    # Unsloth withdrew Qwen3.8-27B-IQ4_XS.gguf on 2026-08-19 (404) and replaced
-    # it with Dynamic V3 UD-IQ4_XS at the same bit-width. Rewrite .env onto the
-    # new catalog id so the next download does not chase a dead URL.
-    if [[ "${AI_MODEL_ID:-}" == "Qwen3.8-27B-IQ4_XS" ]] && [[ -f "$MODELS_FILE" ]]; then
-        local _new_id="Qwen3.8-27B-UD-IQ4_XS"
-        local _nf _nu _nm
-        _nf=$(jq -r --arg id "$_new_id" '.models[] | select(.id == $id) | .filename // empty' "$MODELS_FILE" 2>/dev/null)
-        _nu=$(jq -r --arg id "$_new_id" '.models[] | select(.id == $id) | .url // empty' "$MODELS_FILE" 2>/dev/null)
-        _nm=$(jq -r --arg id "$_new_id" '.models[] | select(.id == $id) | .min_size_bytes // empty' "$MODELS_FILE" 2>/dev/null)
-        if [[ -n "$_nf" && -n "$_nu" ]]; then
-            log_info "Qwen3.8-27B-IQ4_XS was withdrawn; remapping to $_new_id (Unsloth Dynamic V3)."
-            update_env_var "AI_MODEL_ID" "$_new_id"
-            update_env_var "AI_MODEL_FILENAME" "$_nf"
-            update_env_var "AI_MODEL_URL" "$_nu"
-            update_env_var "AI_MODEL_MIN_SIZE" "${_nm:-14000000000}"
-            export AI_MODEL_ID="$_new_id" AI_MODEL_FILENAME="$_nf" AI_MODEL_URL="$_nu" AI_MODEL_MIN_SIZE="${_nm:-14000000000}"
-            MODEL_NAME="$_nf"
-            MODEL_URL="$_nu"
-        fi
-    fi
-
-    # Qwen Q5_K_XL was the Arc placeholder and moves to Glimmer UD-Q5_K_XL.
-    # Glimmer UD-Q5_K_M stays selectable: at ctx 131072 the B60 has room for
-    # its vision projector. Leave any other explicit selection alone.
-    if [[ "${HB_PLATFORM_TAG:-}" == "x86_64-sycl" && "${HB_GPU_DRIVER:-}" == "xe" \
-        && "${AI_MODEL_ID:-}" == "Qwen3.8-27B-UD-Q5_K_XL" ]] && [[ -f "$MODELS_FILE" ]]; then
-        local _arc_from="${AI_MODEL_ID}"
-        local _arc_id="Muse-Glimmer-30B-UD-Q5_K_XL"
-        local _af _au _am
-        _af=$(jq -r --arg id "$_arc_id" '.models[] | select(.id == $id) | .filename // empty' "$MODELS_FILE" 2>/dev/null)
-        _au=$(jq -r --arg id "$_arc_id" '.models[] | select(.id == $id) | .url // empty' "$MODELS_FILE" 2>/dev/null)
-        _am=$(jq -r --arg id "$_arc_id" '.models[] | select(.id == $id) | .min_size_bytes // empty' "$MODELS_FILE" 2>/dev/null)
-        if [[ -n "$_af" && -n "$_au" ]]; then
-            log_info "Arc standard model is $_arc_id; moving off ${_arc_from}."
-            update_env_var "AI_MODEL_ID" "$_arc_id"
-            update_env_var "AI_MODEL_FILENAME" "$_af"
-            update_env_var "AI_MODEL_URL" "$_au"
-            update_env_var "AI_MODEL_MIN_SIZE" "${_am:-21000000000}"
-            export AI_MODEL_ID="$_arc_id" AI_MODEL_FILENAME="$_af" AI_MODEL_URL="$_au" AI_MODEL_MIN_SIZE="${_am:-21000000000}"
-            MODEL_NAME="$_af"
-            MODEL_URL="$_au"
-        fi
-    fi
+    # Models that left the catalog took their profile with them, and the generic
+    # flags fit no card here. Clear the selection so the lookup below picks this
+    # platform's default. Any other id may be the owner's own, so leave it alone.
+    case "${AI_MODEL_ID:-}" in
+        Qwen3.6-35B-A3B-UD-Q5_K_XL|Qwen3.8-27B-IQ4_XS|Qwen3.8-27B-UD-IQ4_XS|Qwen3.8-27B-UD-Q[45]_K_XL|Qwen3.8-27B-UD-Q5_K_M|\
+        Muse-Glimmer-30B-UD-Q[45]_K_XL|Muse-Glimmer-30B-UD-Q5_K_M|NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB|flint-UD-Q[34]_K_XL)
+            log_info "${AI_MODEL_ID} is no longer offered; moving to this platform's default model."
+            unset AI_MODEL_ID
+            MODEL_NAME="" MODEL_URL=""
+            ;;
+    esac
 
     # Self-heal: when the dashboard's "Start AI" path fires without first POSTing
     # /api/ai/model (e.g. binary present but service was 'disabled' after a system
@@ -2032,17 +2005,19 @@ openclaw_origins() {
     # doesn't help here because the check fires inside the user's browser.
     # Cover every way the dashboard is reachable: loopback, LAN IP, mDNS
     # name, and (when remote access is on) the private-network address.
-    local lan_ip
+    local lan_ip box_name port
     lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    box_name=$(name_of dashboard home)
+    port=$(name_of dashboard port)
     local origins_jq='['
     origins_jq+='"http://localhost","http://127.0.0.1",'
-    origins_jq+='"https://homebrain.local","https://homebrain.local:443",'
+    origins_jq+="\"https://${box_name}\",\"https://${box_name}:443\","
     if [[ -n "${lan_ip:-}" ]]; then
         origins_jq+="\"https://${lan_ip}\",\"https://${lan_ip}:443\","
     fi
-    # The dashboard's private-network address (src/mesh.py DASHBOARD port).
+    # The dashboard's private-network address.
     if [[ -n "${MESH_DOMAIN:-}" ]]; then
-        origins_jq+="\"https://${MESH_DOMAIN}:4443\","
+        origins_jq+="\"https://${MESH_DOMAIN}:${port}\","
     fi
     origins_jq="${origins_jq%,}]"
     printf '%s\n' "$origins_jq"
@@ -2102,17 +2077,6 @@ patch_openclaw_config() {
         jq_browser_patch+=' then .agents.entries.main.tools.alsoAllow -= ["browser"] else . end)'
     fi
 
-    # Heartbeat prompt is a workspace-adjacent template so the jq program
-    # does not have to embed a multi-line string. Empty means leave the
-    # OpenClaw default (missing file only — the compaction test asserts
-    # the patched prompt matches this template).
-    local hb_prompt=""
-    local hb_prompt_file="${SCRIPT_DIR}/../config/openclaw-workspace/heartbeat.prompt"
-    if [[ -f "$hb_prompt_file" ]]; then
-        hb_prompt=$(cat "$hb_prompt_file")
-    fi
-    jq_extra_args+=(--arg hb_prompt "$hb_prompt")
-
     # Per-generation token ceiling, resolved from the catalog the same way
     # every other per-model value is (profiles[<platform tag>] first, then the
     # model's top-level key). Unlike contextWindow — which is read back from
@@ -2134,21 +2098,23 @@ patch_openclaw_config() {
     # OpenClaw's own thinking level, mirrored from the model's server-side
     # reasoning knob so the two layers cannot disagree.
     #
-    # They are genuinely separate: llama-server takes the level as a chat
+    # They are separate transports: llama-server takes the level as a chat
     # template kwarg (--chat-template-kwargs), while OpenClaw sends its
     # thinkingDefault as the OpenAI-style `reasoning_effort` request field.
-    # Measured on .58 2026-08-15 against Glimmer: that request field is INERT
-    # here -- reasoning_effort low/medium/xhigh all returned byte-identical
-    # completions (244 tokens, 691 reasoning chars), while moving the template
-    # kwarg reasoning_strength low->xhigh moved it 91 -> 244 tokens. So this
-    # assignment is display correctness today, not behaviour: left unset,
-    # OpenClaw reports its schema default and the dashboard says
-    # "thinking=medium" for a model actually running xhigh, which is exactly
-    # the kind of two-layer disagreement that wastes an afternoon.
+    # Whether the request field matters depends on the kwarg's name:
+    # - Glimmer 1.0 reads reasoning_strength. On .58 (2026-08-15) the request
+    #   field changed nothing: low/medium/xhigh gave byte-identical replies,
+    #   while the kwarg moved the reasoning from 91 to 244 tokens.
+    # - Glimmer 1.5 and the Qwen 27B read reasoning_effort (#176), and
+    #   llama-server writes the request field over that kwarg. For them
+    #   thinkingDefault IS the level: on .69 (2026-12-21) /apply-template gave
+    #   "Reasoning strength: 8." for low and 256 for high, whatever the kwarg.
+    # Mirroring keeps both cases right: the model runs the catalog level, and
+    # the dashboard does not report "thinking=medium" for a model running
+    # something else.
     #
-    # Derived rather than hardcoded because the kwarg NAME is per model
-    # (Glimmer reads reasoning_strength, the Qwen 27B reads reasoning_effort --
-    # see #176) and the level travels with it. Models that pin no level at all
+    # Derived rather than hardcoded because the kwarg name is per model and
+    # the level travels with it. Models that pin no level at all
     # (the 35B-A3B caps thinking with --reasoning-budget instead) yield empty,
     # and the key is then deleted so OpenClaw applies its own default rather
     # than inheriting a stale value from a previously selected model.
@@ -2189,24 +2155,6 @@ patch_openclaw_config() {
         [[ -n "$mmproj" ]] && vision="true"
     fi
 
-    # Compaction by transcript size (see the jq program). The transport
-    # estimates a request at chars / 3.2 and caps the reply at window minus
-    # that, so compact while (transcript + fixed part + next message) / 3.2
-    # still leaves a full max_tokens reply. The fixed part is the system
-    # prompt and tool schemas, measured at 122k chars on .69 (budgeted 128k),
-    # plus 48k for the next message and its tool results. 131072 / 16384
-    # gives 191000 bytes; the 81920 Qwen slots get ~34k, a much shorter chat
-    # between compactions, which is what that window holds under 2026.8.
-    local transcript_bytes=$(( (${ctx_size:-131072} - max_tokens) * 16 / 5 - 176000 ))
-    (( transcript_bytes >= 32768 )) || transcript_bytes=32768
-
-    # Paired Telegram chats, for tools.elevated.allowFrom below. Read from
-    # OpenClaw's pairing store with the dashboard's own helper.
-    local elevated_telegram
-    elevated_telegram=$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import activation; print(json.dumps(activation.telegram_paired_ids(sys.argv[2])))' \
-        "${SCRIPT_DIR}/../src" "$(dirname "$config_file")" 2>/dev/null) || true
-    [[ -n "$elevated_telegram" ]] || elevated_telegram='[]'
-
     # Chat timestamps and the prompt's date are in this zone. Without it the
     # agent sees the box's UTC and answers "09:20 UTC" when the owner means
     # 10:20. HA's zone is the owner's, and the one HA automations run in.
@@ -2215,7 +2163,6 @@ patch_openclaw_config() {
 
     jq --arg id "$model_id" --argjson ctx "${ctx_size:-131072}" --argjson origins "$origins" \
         --argjson max_tokens "$max_tokens" --arg think "$think_level" --arg vision "$vision" \
-        --argjson transcript_bytes "$transcript_bytes" --argjson elevated_telegram "$elevated_telegram" \
         --arg user_tz "$user_tz" "${jq_extra_args[@]}" '
         # OpenClaw 2026.5+ schema makes both required and refuses to start
         # without them ("missing baseUrl" / "missing gateway.mode" → exit 78).
@@ -2289,6 +2236,18 @@ patch_openclaw_config() {
         # thinking-capable so the Control UI and /reasoning actually render it.
         .models.providers.llamacpp.models[0].reasoning = true |
         .models.providers.llamacpp.models[0].compat.thinkingFormat = "deepseek" |
+        # llama-server compiles every tool schema into a GBNF grammar, and one
+        # schema it cannot compile fails the whole request with 400 "JSON
+        # schema conversion failed" -- every turn, not just the turn that
+        # would use that tool. OpenClaw cleans the schemas for that when the
+        # model declares the llamacpp profile: it drops `pattern` and any
+        # maxLength of 2000 or more. Its built-in llama-cpp provider does this
+        # by itself; a custom provider id like ours has to ask. A guard, not a
+        # fix for a schema that fails today: on .69 (2026-12-21, OpenClaw
+        # 2026.10.35, llama.cpp 07fd344) the scheduler schema compiled with and
+        # without it. It costs nothing, and the next tool or MCP server that
+        # ships an unanchored regex no longer takes every turn down with it.
+        .models.providers.llamacpp.models[0].compat.toolSchemaProfile = "llamacpp" |
         # OpenClaw 2026.10 offers a custom model the levels off..high only. A
         # thinkingDefault above that is lowered on every turn, and the owner
         # gets a "Thinking level clamped to high" message after each reply.
@@ -2335,156 +2294,45 @@ patch_openclaw_config() {
         del(.agents.defaults.models) |
         .agents.defaults.modelPolicy.allow = [("llamacpp/" + $id)] |
         (if $user_tz == "" then . else .agents.defaults.userTimezone = $user_tz end) |
-        # The OpenClaw schema default is 30m. HomeBrain wakes the local GPU
-        # agent once an hour.
-        .agents.defaults.heartbeat.every = "1h" |
-        # A heartbeat turn must be able to absorb ONE compaction. Its session
-        # is isolated from the Telegram chat (see isolatedSession below), but
-        # it still accumulates a history of its own and so still trips the
-        # threshold on its own schedule.
+        # agents.defaults.heartbeat is left alone on purpose. OpenClaw 2026.11
+        # retired it: the hourly check is an ordinary automation job now, set
+        # up by configure_proactive_check. A box coming from an older version
+        # still carries the key, and `openclaw doctor --fix` reads it to
+        # convert the old monitor (isolated, silent, with its notes) before it
+        # removes it. Deleting it here first would turn that job into one that
+        # posts to the owner’s chat.
         #
-        # Left unset, resolveHeartbeatTimeoutOverrideSeconds falls back to the
-        # cadence capped at DEFAULT_HEARTBEAT_TIMEOUT_SECONDS, i.e. min(600,
-        # 3600) = 600 s — half the compaction ceiling directly above. Caught
-        # live on .58 2026-08-15 the moment compaction started succeeding
-        # instead of failing fast: the heartbeat spent its whole budget in a
-        # compaction, died on the lane deadline
-        # (CommandLaneTaskTimeoutError, 600000 + the 30 s
-        # EMBEDDED_RUN_LANE_TIMEOUT_GRACE_MS = the 630000 in the log), and
-        # took the owner’s queued Telegram message down with it — that
-        # message had been waiting 182 s behind it on the same lane.
-        #
-        # 3000 s clears the 1200 s compaction ceiling AND a full-length model
-        # call (1800 s) in the same turn, while staying under the 3600 s
-        # cadence so two heartbeats can never overlap. It was 1800 briefly,
-        # which exactly equalled the per-call provider timeout — a heartbeat
-        # that compacted and then made one slow call had no margin at all.
-        #
-        # The whole ordered set, innermost to outermost. Every one of these
-        # bounds an agent turn somewhere, and the shortest always wins:
-        #
-        #   compaction        1200 s   one compaction pass
-        #   provider          1800 s   ONE model call (HTTP)
-        #   heartbeat         3000 s   one heartbeat turn
-        #   telegram ingress 14400 s   one inbound update, i.e. a whole turn
-        #                              (env var; see write_openclaw_gateway_dropin)
-        #   agent run          48 h    schema default, deliberately untouched
-        #
-        # Twice now a fix here relocated the failure to the next-shortest
-        # deadline that contained it rather than removing it. Before changing
-        # any of these, walk the whole list.
-        .agents.defaults.heartbeat.timeoutSeconds = 3000 |
-        # Run heartbeats in their own session (<main>:heartbeat) rather than
-        # the owner’s chat session.
-        #
-        # Sharing one session turned every hourly heartbeat into a ~150 s
-        # window in which an owner message was silently swallowed.
-        # messages.queue.mode defaults to "steer", so a message arriving while
-        # a run is active is injected into THAT run instead of starting its
-        # own turn. When the active run was a heartbeat, the answer inherited
-        # the heartbeat’s delivery target — and heartbeat.target is unset,
-        # which resolves to "none" — so the reply was written to the
-        # transcript, where it is visible in the dashboard, and never sent to
-        # Telegram. Seen live on .58 2026-08-15: an owner question arrived 53 s
-        # into a heartbeat, the gateway logged "visible channel turn dispatched
-        # with no queued reply payloads", the agent answered at 20:01:54, and
-        # nothing ever reached the phone.
-        #
-        # The window was that wide because the heartbeat is the only turn that
-        # busts the prompt cache: it runs with senderIsOwner=false, which
-        # triggers an extra owner-only tools.deny (gateway, nodes). A different
-        # tool list is a different prompt prefix, so the entire 53-73k context
-        # re-prefilled every hour — cacheRead=0, ~147 s at ~360 t/s — while the
-        # owner’s own back-to-back turns hit the cache in under a second.
-        # Isolating the session fixes that too: the heartbeat now prefills its
-        # own small history instead of the whole chat, and stops evicting the
-        # chat’s KV cache on the way through.
-        #
-        # heartbeat.target is "none". That looks like a bug — no
-        # heartbeat reply has ever been delivered on .58, 0 of 67 — but it is
-        # correct here: the agent pings the user with the `message` tool
-        # (action=send, channel=telegram) when a heartbeat finds something
-        # worth interrupting for, which is a deliberate per-finding decision.
-        # Setting a target instead delivers the heartbeat’s FINAL TEXT, which
-        # is a full status summary every single hour. Tried live 2026-08-15 and
-        # reverted: the two routes are not redundant, they are additive, and
-        # the ackMaxChars/HEARTBEAT_OK suppression does not help because a real
-        # summary is neither. Unset used to mean "none"; since 2026.9 it
-        # means "owner", so it has to be written out.
-        .agents.defaults.heartbeat.target = "none" |
-        .agents.defaults.heartbeat.isolatedSession = true |
-        # Isolated heartbeats have no chat transcript. lightContext drops
-        # AGENTS.md / SOUL.md / MEMORY.md from the hourly prompt; the runner
-        # appends the monitor scratch either way. Continuity is that
-        # scratch, seeded by seed_heartbeat_scratch. Do not set lightContext
-        # without a non-empty scratch — headings-only skips the run.
-        .agents.defaults.heartbeat.lightContext = true |
-        (if $hb_prompt == "" then .
-         else .agents.defaults.heartbeat.prompt = $hb_prompt end) |
         # Mirror of the model catalog reasoning level; see the derivation
         # above. Empty means this model pins no level, in which case the key
         # is removed so OpenClaw falls back to its own default instead of
         # keeping whatever the previously selected model set.
         (if $think == "" then del(.agents.defaults.thinkingDefault)
          else .agents.defaults.thinkingDefault = $think end) |
-        # Compaction strategy. Asserted because leaving it unset produced an
-        # undeclared split: the seed template shipped "safeguard" from #2
-        # onward, nothing ever re-applied it, and an upgraded box (.58) ended
-        # up with no compaction block at all — i.e. running "default" while a
-        # fresh install ran "safeguard". Whichever is right, boxes disagreeing
-        # silently is not.
+        # Compaction. OpenClaw 2026.12 compacts before a request that would
+        # reach 85% of the window (or the window minus 20000 tokens), keeps the
+        # last 20000 tokens verbatim, and answers an over-full request with one
+        # compaction and a retry. mode and midTurnPrecheck are gone; it checks
+        # between tool rounds by itself.
         #
-        # "default" keeps the OpenClaw runtime auto-compaction that every
-        # measurement in this file was taken against. "safeguard" is a
-        # different pipeline: it disables that and substitutes its own, adding
-        # structured summaries, recentTurnsPreserve, and identifierPolicy
-        # (which is worth real money here — these transcripts are full of HA
-        # entity ids and Nextcloud paths a loose summary would round off),
-        # at up to 2x compaction wall time when its quality guard regenerates.
-        # Revisit once the budgets below have a week of clean data; enable it
-        # with qualityGuard.enabled=false to get the structure at 1x cost.
-        .agents.defaults.compaction.mode = "default" |
-        # --- Compaction budget -------------------------------------------
-        # Both numbers are sized against a local llama-server, which is one
-        # to two orders of magnitude slower than the hosted providers the
-        # OpenClaw schema defaults were chosen for. Left at the defaults, a
-        # long Telegram chat ends in "Auto-compaction could not recover this
-        # turn" and the session is stuck until the owner types /new.
-        #
-        # The reserve is the headroom kept free when OpenClaw decides whether
-        # the next turn still fits: preflight compaction fires at
-        # budget - reserve - 4000 (the memory-flush soft threshold), and the
-        # pre-dispatch precheck rejects a prompt above budget - reserve. At
-        # 20000 against a 131072 window that is a 107072 trigger and a 111072
-        # ceiling, only ~15% apart — narrow enough that one tool-heavy turn
-        # jumps the gap and overflows before compaction ever gets a chance.
-        # Measured on .58 2026-08-15: a turn estimated at 122552 tokens
-        # cleared the trigger and hit the ceiling in the same step
-        # (overflowTokens=11480, toolResultReducibleChars=0, so truncation had
-        # nothing to give back). 35000 above a 100k window fixed it.
-        #
-        # 2026.8 retired compaction.reserveTokensFloor (doctor deletes it) and
-        # pins the reserve at 20000. A second limit now binds first: for a
-        # self-hosted endpoint the transport caps each reply at
-        # contextTokens-or-window - (request chars / 3.2) - 1. That estimate
-        # runs ~40% above llama.cpp’s own count on prose, so on .69 a 93k-token
-        # turn went out with max_completion_tokens=1 and came back empty,
-        # while the token trigger still said it fitted. Capping contextTokens
-        # (tried first) only moved that ceiling down. So: no contextTokens,
-        # the transport gets the whole window, and compaction is triggered by
-        # transcript size, which is what the transport estimate counts
-        # ($transcript_bytes, derived below the jq program).
+        # maxActiveTranscriptBytes must go too, and nothing complains if it
+        # stays. Until 2026.10 it was our compaction trigger. Now it silently
+        # cuts the history sent to a local model: at the old 191001 bytes a
+        # long chat reached the model as its last exchange or two, with no
+        # compaction and no warning.
+        del(.agents.defaults.compaction.mode) |
+        del(.agents.defaults.compaction.midTurnPrecheck) |
+        del(.agents.defaults.compaction.maxActiveTranscriptBytes) |
         del(.agents.defaults.compaction.reserveTokensFloor) |
+        # No checkpoint in the background after a long chat goes idle. It is a
+        # full-window pass on the one llama slot, and the next message from the
+        # owner would wait behind it.
+        .agents.defaults.compaction.idle = false |
         # 2026.7 stamped meta.lastTouchedAt on every config write; 2026.8
         # rejects the key, and refuses even `daemon install` until it is gone.
         del(.meta.lastTouchedAt) |
         del(.models.providers.llamacpp.models[0].contextTokens) |
-        .agents.defaults.compaction.maxActiveTranscriptBytes = $transcript_bytes |
-        # The same overflow can also build up inside one turn, as tool results
-        # pile up between model calls. This re-checks the budget after each
-        # tool result and compacts before the next call instead of overflowing.
-        .agents.defaults.compaction.midTurnPrecheck.enabled = true |
-        # timeoutSeconds bounds ONE compaction pass, and the 180 s schema
+        # timeoutSeconds is how long a compaction request may go without
+        # output (2026.12; it used to bound the whole pass). The 180 s schema
         # default is unreachable here, which is what actually breaks the
         # turn: the overflow handler calls compact, the safety timeout fires
         # at 180043 ms, and "auto-compaction failed: Compaction timed out"
@@ -2593,36 +2441,30 @@ patch_openclaw_config() {
         # provisioned before the gate existed inherit that refusal silently on
         # upgrade, which reads as "sudo stopped working" long after the fact.
         # Same trust boundary as tools.exec above, not a new capability.
-        # OpenClaw 2026.9 adds a second gate: the sender must be listed in
-        # tools.elevated.allowFrom.<provider>, and no channel plugin supplies a
-        # fallback, so "enabled" alone refuses every Telegram request ("Failing
-        # gates: allowFrom"). List the paired chats -- the people pairing
-        # already let in -- rather than "*", which the security audit reports
-        # as critical. Assigned whole, so a stale hand-set list cannot linger.
-        .tools.elevated = {"enabled": true}
-            + (if ($elevated_telegram | length) > 0
-               then {"allowFrom": {"telegram": $elevated_telegram}} else {} end) |
-        # The cron tool ships a schema llama.cpp cannot compile. Its
-        # job.declarationKey carries an unanchored regex, and llama.cpp turns
-        # tool schemas into GBNF where a pattern must be anchored at BOTH ends,
-        # so it answers 400 "JSON schema conversion failed". One bad schema
-        # fails the WHOLE request, so every agent turn dies -- not just turns
-        # that would use cron.
-        #
-        # It only bites once the sender is a recognised owner (see
-        # commands.ownerAllowFrom), because that is what stops the owner-only
-        # policy from stripping cron. Proven on .58 against a captured live
-        # payload: the same 66 tools with cron removed answer 200, cron alone
-        # answers 400.
-        .tools.deny = ((.tools.deny // []) + ["cron"] | unique) |
+        # OpenClaw 2026.9 adds a second gate, the list of senders:
+        # src/household_agents.py writes it below.
+        .tools.elevated = {"enabled": true} |
+        # The scheduler tool, `automations` (OpenClaw keeps `cron` as an alias
+        # of the name), is how the agent sets a reminder or a recurring job.
+        # It used to be denied because llama.cpp could not compile its schema:
+        # job.declarationKey carried an unanchored regex, which failed every
+        # owner turn. OpenClaw 2026.10 dropped that regex, and the profile
+        # above covers what is left (trigger.script has maxLength 65536). With
+        # the tool denied, models fell back to `openclaw automations add`
+        # through exec: on .69 Glimmer 1.5 took 9 calls and 132 s to set a
+        # reminder that way, against 4 calls and 55 s with the tool. A model
+        # that did not think of the CLI told the owner it could not remind
+        # them. Earlier patches added the deny, so it is removed here, not just
+        # no longer added. The tool schema is ~4.6K prompt tokens.
+        .tools.deny = ((.tools.deny // []) - ["cron", "automations"]) |
         # Tools a HomeBrain box can never use: they drive a paired desktop or
         # phone node (computer, nodes, mobile_ui, file_*/dir_*, node_inference)
         # or the look and widgets of the OpenClaw web UI (theme, dashboard),
         # plus meeting capture (transcripts). Every schema rides along on every
         # request: these 11 are ~8.5k of the 43k-token prompt on .69 (Glimmer
         # template, 2026-11-19), none was ever called in its audit log, and a
-        # 30B model picks better from fewer tools. Additive like cron, so a
-        # hand-added deny survives updates.
+        # 30B model picks better from fewer tools. Additive, so a hand-added
+        # deny survives updates.
         .tools.deny = ((.tools.deny // []) + ["computer", "nodes", "mobile_ui",
             "file_write", "file_fetch", "dir_list", "dir_fetch", "node_inference",
             "theme", "dashboard", "transcripts"] | unique) |
@@ -2636,34 +2478,42 @@ patch_openclaw_config() {
         #   canvas, talk voice, and portal, which also publishes a local app;
         # - github_identity_status (coding), and image_generate, which has no
         #   model here: homebrain media_generate makes the box’s images;
-        # - openclaw, gateway, plugins: config, updates and plugins are
-        #   HomeBrain’s. A self-update moves OpenClaw off its pin, and this
-        #   patch rewrites the config anyway;
         # - presence lists gateway clients, not people at home (that is HA);
         #   secrets feeds an egress proxy and config SecretRefs, neither used.
-        # exec could still do all of it, so this steers rather than guards;
-        # the AGENTS.md "HomeBrain ownership" block says the rest.
+        # Only for prompt size: exec can still do all of it. Never deny a tool
+        # to limit what the agent may do. openclaw, gateway and plugins, its
+        # own configuration, were denied until 2026-12 and are given back.
         .tools.deny = ((.tools.deny // []) + ["sessions_spawn", "sessions_yield",
             "subagents", "agents_wait", "agents_list", "sessions_send", "sessions",
             "progress_card", "create_goal", "get_goal", "update_goal", "terminal",
             "portal", "canvas", "talk_voice", "github_identity_status",
-            "image_generate", "openclaw", "gateway", "plugins", "presence",
-            "secrets"] | unique) |
-        # Skills for OpenClaw development, its macOS and web UI, ClawHub
-        # installs, and channel or provider setup HomeBrain owns. Each one
-        # is a block in every system prompt (~0.8k together on Glimmer).
-        reduce ("add-model-provider", "canvas", "cloud-image-bake",
-                "configure-channel", "control-ui", "node-connect",
-                "node-inspect-debugger", "python-debugpy", "tmux", "spike",
-                "clawhub", "visualize") as $s
+            "image_generate", "presence", "secrets"]
+            - ["openclaw", "gateway", "plugins"] | unique) |
+        # New in 2026.12, ~4k tokens together: GitHub, research runs that spawn
+        # subagents, extra web-UI sessions and task cards, and a second skill
+        # store beside the workspace one.
+        .tools.deny = ((.tools.deny // []) + ["github_publish", "github_read",
+            "github_search", "deep_research", "sessions_create",
+            "session_project", "suggest_task", "dismiss_task", "screen",
+            "skill_library"] | unique) |
+        # Skills for OpenClaw development, its macOS and web UI. Each one is
+        # a block in every system prompt. configure-channel too: Telegram is
+        # the only channel, and homebrain.settings connects it. The other two
+        # that set up OpenClaw itself were off until 2026-12.
+        reduce ("canvas", "cloud-image-bake", "configure-channel",
+                "control-ui", "node-connect", "node-inspect-debugger",
+                "python-debugpy", "tmux", "spike", "visualize") as $s
             (.; .skills.entries[$s].enabled = false) |
+        del(.skills.entries["add-model-provider", "clawhub"]) |
         # No background skill review. Skill Workshop re-reads the whole chat
         # after every 10 model calls, once the box has been idle for 30 s, on
         # the one llama slot. The next message from the owner waits behind it
         # and finds the chat pushed out of the KV cache (.69, 2026-11-25: a 56k-
         # token review ran 45 s, was cancelled by a new message, and retried
         # for another 44 s). /learn still saves a skill when asked.
-        .skills.workshop.autonomous.mode = "off" |
+        # 2026.11 moved the setting from skills.workshop to the plugin.
+        del(.skills.workshop) |
+        .plugins.entries["skill-workshop"].config.autonomous.mode = "off" |
         # No /update or /restart from chat. HomeBrain pins OpenClaw, and the
         # owner’s /update would move it off the pin whatever the tool deny
         # says. Unset, OpenClaw’s system prompt even tells the model to send
@@ -2674,9 +2524,8 @@ patch_openclaw_config() {
         # Hand the model every tool schema up front, as before 2026.9. Unset
         # now means Tool Search: schemas wait behind tool_search /
         # tool_describe / tool_call, which costs a local model extra
-        # generations per tool, and Glimmer then looked up heartbeat_respond
-        # in the catalog it is not part of and never saved its scratch
-        # (.69, a 385 s heartbeat). The prompt is KV-cached after the first
+        # generations per tool, and Glimmer fumbled it (.69, a 385 s
+        # heartbeat). The prompt is KV-cached after the first
         # turn, so the schemas up front are close to free here.
         .tools.toolSearch = false |
         # .approvals.* only controls where approval PROMPTS get delivered. With
@@ -2718,26 +2567,10 @@ patch_openclaw_config() {
         .plugins.entries["memory-core"].config.dreaming.enabled = false
         '"$jq_password_patch$jq_browser_patch$jq_search_patch"'
     ' "$config_file" > "${config_file}.tmp" && mv "${config_file}.tmp" "$config_file"
+    # The paired chats, and an agent for each household member.
+    python3 "${SCRIPT_DIR}/../src/household_agents.py" "$config_file" \
+        || log_warn "Could not write the household members' agents."
     log_info "Patched openclaw.json with model: $model_id (ctx: ${ctx_size:-131072})"
-}
-
-# OpenClaw skips a heartbeat when its monitor scratch exists but is
-# "effectively empty" (isHeartbeatContentEffectivelyEmpty): blank lines,
-# HTML comments, ATX headings (# + space or EOL — not #TODO), fence
-# markers, empty checklist stubs (- / * / + with optional [ ]). Missing
-# scratch still runs (cold). Match that so we only seed when the next hourly
-# turn would skip or start blank. Being more aggressive than OpenClaw
-# here would overwrite a #TODO line on the next update.
-heartbeat_checklist_is_empty() {
-    local text="$1"
-    local stripped
-    stripped=$(printf '%s\n' "$text" | sed -E \
-        -e '/^[[:space:]]*$/d' \
-        -e '/^[[:space:]]*<!--/d' \
-        -e '/^[[:space:]]*#+([[:space:]]|$)/d' \
-        -e '/^[[:space:]]*```[A-Za-z0-9_-]*[[:space:]]*$/d' \
-        -e '/^[[:space:]]*[-*+][[:space:]]*(\[[[:space:]xX]?\][[:space:]]*)?$/d')
-    [[ -z "$stripped" ]]
 }
 
 # Wait up to $1 seconds (default 90) for the gateway to bind its port. Gives
@@ -2756,45 +2589,61 @@ wait_for_openclaw_gateway() {
     return 1
 }
 
-# The isolated heartbeat's working pad is the monitor scratch of its
-# automation job. It lives in OpenClaw's state database, so only a running
-# gateway can read or write it. OpenClaw retired the workspace HEARTBEAT.md
-# that used to hold it: the runtime never reads that file, and doctor imports
-# one it finds into the scratch and removes it.
+# The agent's own check-in: one automation job that wakes it in a session of
+# its own, with nothing but the job's notes (scratch), and lets it pick the
+# next wake-up with the automations tool (next_check, within the pacing
+# bounds). It falls back to hourly when the agent picks nothing.
 #
-# Seed only a missing or effectively empty scratch, and only after a read
-# that answered — a failed read looks empty too, and writing then would
-# replace the agent's current work with the template. The read gets a few
-# tries in case the gateway is still starting.
-seed_heartbeat_scratch() {
+# On an upgraded box doctor has turned the old heartbeat monitor into an
+# ordinary job, "heartbeat-main", with its notes: take that one over. A fresh
+# install has none (OpenClaw only makes one in its own setup wizard), so make
+# it. The owner turns it off with `disable`, which every update respects.
+#
+# Isolated, because a check-in sharing the owner's chat session swallowed
+# messages: one that arrived mid-run was answered into that run and never
+# reached Telegram (.58, 2026-08-15). No delivery, because the final text is a
+# status report; the agent messages the owner with the message tool when there
+# is something to say.
+#
+# The timeout belongs to an ordered set. Each one bounds an agent turn
+# somewhere and the shortest wins, so walk the whole list before changing one:
+#
+#   compaction        1200 s   a compaction request without output
+#   provider          1800 s   ONE model call (HTTP)
+#   check-in          3000 s   one check-in turn
+#   telegram ingress 14400 s   one inbound update, i.e. a whole turn
+#                              (env var; see write_openclaw_gateway_dropin)
+#   agent run          48 h    schema default, deliberately untouched
+configure_proactive_check() {
     command -v openclaw >/dev/null 2>&1 || return 0
-    local src="${SCRIPT_DIR}/../config/openclaw-workspace/heartbeat.scratch"
-    local helper="${SCRIPT_DIR}/heartbeat_scratch.sh"
-    if [[ ! -f "$src" ]]; then
-        log_warn "OpenClaw heartbeat scratch template missing at $src — skipping."
-        return 0
-    fi
-    local current="" try
+    local prompt_file="${SCRIPT_DIR}/../config/openclaw-workspace/check-in.prompt"
+    local jobs job try verb
+    # A gateway that has just bound its port can still refuse the write.
     for try in 1 2 3; do
-        current=$(run_as_admin bash "$helper" --json 2>/dev/null || true)
-        jq -e 'has("maxBytes")' >/dev/null 2>&1 <<<"$current" && break
-        current=""
-        if [[ $try -lt 3 ]]; then sleep 5; fi
+        if [[ $try -gt 1 ]]; then sleep 5; fi
+        jobs=$(run_as_admin openclaw automations list --all --json 2>/dev/null || true)
+        # Without an answer, "no job" is a guess, and adding on it would make
+        # a second one.
+        jq -e '.jobs' >/dev/null 2>&1 <<<"$jobs" || continue
+        job=$(jq -r '[.jobs[] | select(.name | IN("homebrain-check", "heartbeat-main"))][0].id // empty' <<<"$jobs")
+        verb=(add)
+        [[ -n "$job" ]] && verb=(edit "$job" --no-skip-if-scratch-empty)
+        if run_as_admin openclaw automations "${verb[@]}" \
+            --name homebrain-check --display-name "HomeBrain check-in" \
+            --message "$(cat "$prompt_file")" \
+            --every 1h --pacing-min 30m --pacing-max 12h \
+            --session isolated --light-context --idle-only \
+            --timeout-seconds 3000 \
+            --no-deliver --channel telegram --delivery-target owner >/dev/null 2>&1; then
+            log_info "OpenClaw check-in job configured."
+            return 0
+        fi
     done
-    if [[ -z "$current" ]]; then
-        log_warn "Could not read the OpenClaw heartbeat scratch — not seeded."
-        return 0
-    fi
-    heartbeat_checklist_is_empty "$(jq -r '.scratch.content // empty' <<<"$current")" || return 0
-    if run_as_admin bash "$helper" <"$src" >/dev/null 2>&1; then
-        log_info "Seeded OpenClaw heartbeat scratch"
-    else
-        log_warn "Could not seed the OpenClaw heartbeat scratch."
-    fi
+    log_warn "Could not configure the OpenClaw check-in job."
 }
 
-# Copy workspace templates if missing. Never overwrite a file the agent or
-# owner already filled.
+# Copy workspace templates if missing. MEMORY.md is never overwritten; in
+# AGENTS.md only the "## HomeBrain" sections are.
 #
 # AGENTS.md: OpenClaw writes the default operating file on first gateway
 # start. Pass 1 after that start so we append our block instead of replacing
@@ -2803,11 +2652,6 @@ seed_openclaw_workspace() {
     local allow_create_agents="${1:-0}"
     local ws="${HOMEBRAIN_HOME}/.openclaw/workspace"
     local src="${SCRIPT_DIR}/../config/openclaw-workspace"
-    local marker="## HomeBrain memory"
-    local identity_marker="## HomeBrain identity"
-    local setup_marker="## HomeBrain setup"
-    local alerts_marker="## HomeBrain alerts"
-    local ownership_marker="## HomeBrain ownership"
     local owner="${HOMEBRAIN_USER:-}"
 
     _own() {
@@ -2834,54 +2678,21 @@ seed_openclaw_workspace() {
     if [[ ! -f "${src}/AGENTS.md" ]]; then
         log_warn "OpenClaw AGENTS.md template missing at ${src}/AGENTS.md — skipping."
     elif [[ -f "${ws}/AGENTS.md" ]]; then
-        if ! grep -qF "$marker" "${ws}/AGENTS.md"; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            cat "${src}/AGENTS.md" >> "${ws}/AGENTS.md"
+        # The "## HomeBrain" sections are HomeBrain's: replace them with this
+        # version's, at the end. The rest is the owner's and the agent's.
+        local merged
+        merged=$(awk '/^#+ /{ours = /^## HomeBrain/} !ours' "${ws}/AGENTS.md")
+        [[ -n "$merged" ]] && merged+=$'\n\n'
+        merged+=$(cat "${src}/AGENTS.md")
+        if [[ "$merged" != "$(cat "${ws}/AGENTS.md")" ]]; then
+            printf '%s\n' "$merged" > "${ws}/AGENTS.md"
             _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain memory block to OpenClaw AGENTS.md"
+            log_info "Updated the HomeBrain sections in OpenClaw AGENTS.md"
         fi
     elif [[ "$allow_create_agents" == "1" ]]; then
         cp "${src}/AGENTS.md" "${ws}/AGENTS.md"
         _own "${ws}/AGENTS.md"
         log_info "Seeded OpenClaw workspace AGENTS.md"
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$identity_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$identity_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            # Append from the identity marker onward so upgrades that already
-            # have the memory block still get the role rules once.
-            awk "index(\$0, \"$identity_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain identity block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$setup_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$setup_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$setup_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain setup block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$alerts_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$alerts_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$alerts_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain alerts block to OpenClaw AGENTS.md"
-        fi
-    fi
-    if [[ -f "${ws}/AGENTS.md" ]] && ! grep -qF "$ownership_marker" "${ws}/AGENTS.md"; then
-        if grep -qF "$ownership_marker" "${src}/AGENTS.md" 2>/dev/null; then
-            printf '\n' >> "${ws}/AGENTS.md"
-            awk "index(\$0, \"$ownership_marker\"){p=1} p" "${src}/AGENTS.md" \
-                >> "${ws}/AGENTS.md"
-            _own "${ws}/AGENTS.md"
-            log_info "Appended HomeBrain ownership block to OpenClaw AGENTS.md"
-        fi
     fi
 }
 
@@ -3143,16 +2954,14 @@ setup_openclaw() {
         fi
     fi
     # After doctor: `plugins install` refuses a config the new version
-    # rejects. The patch points web_search at the plugin only once it is
-    # installed, so patch again when this install is its first.
-    local searxng_before
-    searxng_before=$(searxng_plugin_version)
+    # rejects. Then patch again: web_search points at the plugin only once it
+    # is installed, and doctor drops the skill-workshop setting the first time
+    # it sees the plugin (it takes it for one from before the plugin existed),
+    # which would bring the background review back.
     install_searxng_plugin
-    if [[ -z "$searxng_before" && -n "$(searxng_plugin_version)" ]]; then
-        patch_openclaw_config "$config_dest" "$model_id" "${OC_CTX_SIZE:-}"
-        chown "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "$config_dest"
-        chmod 600 "$config_dest"
-    fi
+    patch_openclaw_config "$config_dest" "$model_id" "${OC_CTX_SIZE:-}"
+    chown "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "$config_dest"
+    chmod 600 "$config_dest"
     log_info "Config written to $config_dest"
 
     remove_whatsapp_plugins
@@ -3204,7 +3013,7 @@ setup_openclaw() {
             # OpenClaw has now written default bootstrap files. Append the
             # memory block (or write it if the default never appeared).
             seed_openclaw_workspace 1
-            seed_heartbeat_scratch
+            configure_proactive_check
             # Watcher unit is ConditionPathExists on openclaw.json; start now
             # so we do not wait for the next reboot.
             systemctl enable --now homebrain-ha-watch.service 2>/dev/null \
@@ -3925,6 +3734,9 @@ case "${1:-}" in
         promote_install_creds
         rm -f "$INSTALL_DIR/.restoring"
         ;;
+    ha_stick)
+        write_stick_override "${2:-}"
+        ;;
     ha_admin)
         create_ha_admin "${2:-}"
         ;;
@@ -4061,9 +3873,9 @@ case "${1:-}" in
             # could land while OpenClaw restarted itself for the patched config
             # (a `browser` change does that) and fail.
             if wait_for_openclaw_gateway 90; then
-                seed_heartbeat_scratch
+                configure_proactive_check
             else
-                log_warn "The OpenClaw gateway is not answering — heartbeat scratch not seeded."
+                log_warn "The OpenClaw gateway is not answering — check-in job not configured."
             fi
         fi
         rm -f "${CFG}.preupdate"

@@ -182,7 +182,7 @@ def test_poll_wake_marks_seen(monkeypatch):
     })
     woken = []
     monkeypatch.setattr(email_watch, "_imap", lambda acc, key: imap)
-    monkeypatch.setattr(email_watch, "_wake_async", woken.append)
+    monkeypatch.setattr(email_watch, "_wake_async", lambda prompt, person: woken.append(prompt))
     state = {"accounts": {"Agent": {"uidvalidity": 1, "last_uid": 11}}}
     email_watch.poll_account(
         {"name": "Agent", "user": "agent@ex.com", "agent_mailbox": True},
@@ -203,7 +203,7 @@ def test_poll_ignore_does_not_mark_seen(monkeypatch):
     })
     woken = []
     monkeypatch.setattr(email_watch, "_imap", lambda acc, key: imap)
-    monkeypatch.setattr(email_watch, "_wake_async", woken.append)
+    monkeypatch.setattr(email_watch, "_wake_async", lambda prompt, person: woken.append(prompt))
     state = {"accounts": {"Agent": {"uidvalidity": 1, "last_uid": 11}}}
     email_watch.poll_account(
         {"name": "Agent", "user": "agent@ex.com", "agent_mailbox": True},

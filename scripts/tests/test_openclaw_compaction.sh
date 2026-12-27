@@ -10,13 +10,10 @@
 #     could not recover this turn": compaction has to re-prefill the whole
 #     transcript, which on .58 takes 95-503 s, and the 180 s safety timeout
 #     aborts it every time (observed: durationMs=180043, reason=timeout).
-#   * The headroom must follow the context window: 35000 above 100k, 20000
-#     below. Flattening it to 35000 would compact the 81920 Qwen slots at 52%
-#     of their window; leaving it at 20000 lets a 131072 window overflow
-#     between the compaction trigger and the prompt ceiling. Since 2026.8 the
-#     reserve is a fixed 20000 and the transport caps each reply at the window
-#     minus its own char-based estimate of the request, so the lever is
-#     compaction by transcript size, and contextTokens must stay unset.
+#   * OpenClaw 2026.12 sizes the headroom itself (85% of the window, or the
+#     window minus 20000), so no byte or token budget of ours may survive an
+#     upgrade: maxActiveTranscriptBytes now silently drops history, and
+#     contextTokens must stay unset.
 #   * The whole jq program is one shell string. A stray quote does not fail
 #     the install loudly — jq exits non-zero, the `&& mv` never runs, and the
 #     box silently keeps the previous config. Parsing it is the point.
@@ -59,6 +56,7 @@ done
 
 # --- stubs ------------------------------------------------------------------
 
+name_of()   { jq -er ".$1.$2" "$TEST_DIR/../../config/names.json"; }
 log_info()  { :; }
 log_warn()  { :; }
 log_error() { :; }
@@ -111,8 +109,7 @@ run_patch() {   # run_patch <ctx-arg> <model-id> ; echoes the patched file path
     printf '%s\n' "$cfg"
 }
 
-GLIMMER="Muse-Glimmer-30B-UD-Q4_K_XL"
-QWEN27="Qwen3.8-27B-UD-IQ4_XS"
+GLIMMER="Muse-Glimmer-1.5-30B-UD-Q4_K_XL"
 
 echo "== the jq program runs at all =="
 cfg="$(run_patch 131072 "$GLIMMER")"
@@ -122,21 +119,27 @@ else
     bad "patched config is valid JSON" "jq failed to parse the output (or never wrote it)"
 fi
 
-echo "== compaction budget at a 131072 window =="
-got=$(jq -r '[(.models.providers.llamacpp.models[0] | has("contextTokens")),
-               .agents.defaults.compaction.maxActiveTranscriptBytes] | @csv' "$cfg")
-# (131072 - 16384) * 3.2 - 176000: the transport still has room for a full
-# 16384-token reply when the next turn opens.
-if [[ "$got" == "false,191001" ]]; then
-    ok "the transport keeps the whole window; compaction triggers at 191001 transcript bytes"
+echo "== no byte limit on the history =="
+# OpenClaw 2026.12 cuts the history sent to a local model at
+# maxActiveTranscriptBytes, silently: a box that keeps the old trigger value
+# answers from its last exchange or two. The other keys are rejected outright.
+cfgold="$TMP_ROOT/old-compaction.json"
+write_fixture "$cfgold"
+jq '.agents.defaults.compaction = {"mode": "default", "midTurnPrecheck": {"enabled": true}, "maxActiveTranscriptBytes": 191001}
+    | .skills.workshop.autonomous.mode = "off"' "$cfgold" > "$cfgold.t" && mv "$cfgold.t" "$cfgold"
+patch_openclaw_config "$cfgold" "$GLIMMER" 131072 >/dev/null 2>&1
+if jq -e '(.agents.defaults.compaction | has("mode") or has("midTurnPrecheck") or has("maxActiveTranscriptBytes") | not)
+          and (.skills | has("workshop") | not)' "$cfgold" >/dev/null; then
+    ok "the settings 2026.12 retired or repurposed are removed on upgrade"
 else
-    bad "the transport keeps the whole window; compaction triggers at 191001 transcript bytes" "got $got"
+    bad "the settings 2026.12 retired or repurposed are removed on upgrade" \
+        "$(jq -c '[.agents.defaults.compaction, .skills.workshop]' "$cfgold")"
 fi
-got=$(jq -r '.agents.defaults.compaction.midTurnPrecheck.enabled' "$cfg")
-if [[ "$got" == "true" ]]; then
-    ok "midTurnPrecheck re-checks the budget between tool calls"
+got=$(jq -r '.agents.defaults.compaction.idle' "$cfg")
+if [[ "$got" == "false" ]]; then
+    ok "no background compaction after a chat goes idle"
 else
-    bad "midTurnPrecheck re-checks the budget between tool calls" "got $got"
+    bad "no background compaction after a chat goes idle" "idle=$got"
 fi
 
 got=$(jq -r '.agents.defaults.compaction.timeoutSeconds' "$cfg")
@@ -191,39 +194,18 @@ case "$got" in
     *)  bad "thinkingDefault is inside the schema enum" "got \"$got\"" ;;
 esac
 
-# The 35B-A3B caps thinking with --reasoning-budget and pins no level kwarg.
-# It must clear the key rather than inherit the previous model's, or switching
-# models leaves OpenClaw claiming a level nothing set.
-cfg35="$TEST_DIR/../../config/platform_models.json"
-if jq -e '.models[] | select(.id == "Qwen3.6-35B-A3B-UD-Q5_K_XL")' "$cfg35" >/dev/null 2>&1; then
-    cfgnb="$TMP_ROOT/nolevel.json"
-    write_fixture "$cfgnb"
-    jq '.agents.defaults.thinkingDefault = "xhigh"' "$cfgnb" > "$cfgnb.t" && mv "$cfgnb.t" "$cfgnb"
-    patch_openclaw_config "$cfgnb" "Qwen3.6-35B-A3B-UD-Q5_K_XL" 81920 >/dev/null 2>&1
-    leftover=$(jq -r '.agents.defaults.thinkingDefault // "<removed>"' "$cfgnb")
-    if [[ "$leftover" == "<removed>" ]]; then
-        ok "a model pinning no level clears thinkingDefault instead of inheriting"
-    else
-        bad "a model pinning no level clears thinkingDefault" "stale value survived: \"$leftover\""
-    fi
-fi
-
-echo "== compaction mode is asserted, not left to drift =="
-# The bug this pins is not "which mode" but "nobody says": the seed shipped
-# safeguard, nothing re-applied it, and upgraded boxes silently ran default.
-got=$(jq -r '.agents.defaults.compaction.mode' "$cfg")
-if [[ "$got" == "default" || "$got" == "safeguard" ]]; then
-    ok "mode is explicitly asserted (got \"$got\")"
+# A model the catalog pins no level for (here: one it does not know) must clear
+# the key rather than inherit the previous model's, or switching models leaves
+# OpenClaw claiming a level nothing set.
+cfgnb="$TMP_ROOT/nolevel.json"
+write_fixture "$cfgnb"
+jq '.agents.defaults.thinkingDefault = "xhigh"' "$cfgnb" > "$cfgnb.t" && mv "$cfgnb.t" "$cfgnb"
+patch_openclaw_config "$cfgnb" "owner-model" 81920 >/dev/null 2>&1
+leftover=$(jq -r '.agents.defaults.thinkingDefault // "<removed>"' "$cfgnb")
+if [[ "$leftover" == "<removed>" ]]; then
+    ok "a model pinning no level clears thinkingDefault instead of inheriting"
 else
-    bad "mode is explicitly asserted" "got \"$got\" — an unset mode is the drift this exists to stop"
-fi
-
-seed_mode=$(jq -r '.agents.defaults.compaction.mode' "$TEST_DIR/../../config/openclaw.json")
-if [[ "$seed_mode" == "$got" ]]; then
-    ok "seed template agrees with what the patch asserts (\"$seed_mode\")"
-else
-    bad "seed template agrees with what the patch asserts" \
-        "seed=\"$seed_mode\" patched=\"$got\" — fresh installs and upgraded boxes would diverge"
+    bad "a model pinning no level clears thinkingDefault" "stale value survived: \"$leftover\""
 fi
 
 echo "== a single generation still fits one model call =="
@@ -241,13 +223,9 @@ else
 fi
 
 echo "== the timeouts stay ordered =="
-# compaction < heartbeat <= provider. Violating the left half is what broke
-# .58 once compaction started succeeding: back then the heartbeat shared the
-# chat session, so it was just as likely to be the turn that compacts, and at
-# its 600 s fallback budget it died on the lane deadline mid-compaction and
-# took the owner's queued Telegram message with it. The session is isolated
-# now (see below), but a heartbeat still compacts its own history.
-heartbeat_timeout=$(jq -r '.agents.defaults.heartbeat.timeoutSeconds' "$cfg")
+# compaction < provider < check-in < ingress; see configure_proactive_check.
+checkin="$(extract_fn configure_proactive_check)"
+heartbeat_timeout=$(grep -oE -- '--timeout-seconds [0-9]+' <<<"$checkin" | cut -d' ' -f2)
 if (( compaction_timeout < provider_timeout )) && (( provider_timeout < heartbeat_timeout )); then
     ok "compaction ($compaction_timeout) < provider ($provider_timeout) < heartbeat ($heartbeat_timeout)"
 else
@@ -277,46 +255,34 @@ else
         "ingress=$((ingress_ms / 1000))s heartbeat=${heartbeat_timeout}s"
 fi
 
-# The fallback this replaces is min(600, cadence) — never enough for one
-# compaction on a local model. Assert we are not silently back on it.
-if (( heartbeat_timeout > 600 )); then
-    ok "heartbeat budget is above the 600 s schema fallback"
+echo "== the check-in job cannot swallow an owner message or post reports =="
+# In the owner's chat session, a message arriving mid-run is answered into
+# that run and never reaches Telegram (.58, 2026-08-15). With delivery on, its
+# final status text goes to the owner every time. The owner route is for the
+# message tool: without one its send fails, "requires a target".
+for flag in "--session isolated" "--no-deliver --channel telegram --delivery-target owner" "--light-context" "--idle-only" "--pacing-min 30m"; do
+    if grep -qF -- "$flag" <<<"$checkin"; then
+        ok "check-in job: $flag"
+    else
+        bad "check-in job: $flag" "missing from configure_proactive_check"
+    fi
+done
+# doctor needs the old heartbeat block to convert the monitor. Without it the
+# converted job would post to the owner's chat.
+cfghb="$TMP_ROOT/heartbeat.json"
+write_fixture "$cfghb"
+jq '.agents.defaults.heartbeat = {"every": "1h", "isolatedSession": true, "target": "none"}' "$cfghb" > "$cfghb.t" && mv "$cfghb.t" "$cfghb"
+patch_openclaw_config "$cfghb" "$GLIMMER" 131072 >/dev/null 2>&1
+if [[ "$(jq -c '.agents.defaults.heartbeat' "$cfghb")" == '{"every":"1h","isolatedSession":true,"target":"none"}' ]] \
+        && jq -e '.agents.defaults | has("heartbeat") | not' "$cfg" >/dev/null; then
+    ok "an old heartbeat block is left for doctor, and never written"
 else
-    bad "heartbeat budget is above the 600 s schema fallback" "got $heartbeat_timeout"
-fi
-
-echo "== the heartbeat cannot swallow an owner message =="
-# Left unset, heartbeat.session resolves to the agent main session -- the same
-# one the Telegram chat uses. messages.queue.mode defaults to "steer", so an
-# owner message landing mid-heartbeat is injected into the heartbeat run and
-# inherits its delivery target, which is "none". The answer reaches the transcript and never reaches Telegram. Caught
-# live on .58 2026-08-15.
-isolated=$(jq -r '.agents.defaults.heartbeat.isolatedSession' "$cfg")
-if [[ "$isolated" == "true" ]]; then
-    ok "heartbeats run in their own session (isolatedSession=true)"
-else
-    bad "heartbeats run in their own session" "isolatedSession=$isolated"
-fi
-
-# heartbeat.target must be "none", written out: unset meant "none" until
-# OpenClaw 2026.9 made it "owner". "0 of 67 heartbeat replies were ever
-# delivered" reads like a bug and invites setting a target -- it is not. The
-# agent pings the user with the `message` tool per finding; a target instead
-# delivers the heartbeat's final text, i.e. a full status summary every hour.
-# Tried live on .58 2026-08-15 and reverted. The two routes are additive, and
-# HEARTBEAT_OK/ackMaxChars suppression does not catch a real summary.
-hb_target=$(jq -r '.agents.defaults.heartbeat.target // "unset"' "$cfg")
-if [[ "$hb_target" == "none" ]]; then
-    ok "heartbeat delivery target stays off; the message tool is the alert route (target=$hb_target)"
-else
-    bad "heartbeat delivery target stays off" \
-        "target=$hb_target would push an hourly status summary to the channel"
+    bad "an old heartbeat block is left for doctor, and never written" "$(jq -c '.agents.defaults.heartbeat' "$cfghb")"
 fi
 
 echo "== tool schemas go to the model directly =="
-# Unset means Tool Search since OpenClaw 2026.9. On .69 the model then looked
-# for heartbeat_respond in the catalog, which direct-only tools are not in,
-# and the heartbeat never saved its scratch.
+# Unset means Tool Search since OpenClaw 2026.9, which the model fumbled on
+# .69 (a 385 s heartbeat).
 got=$(jq -r '.tools.toolSearch' "$cfg")
 if [[ "$got" == "false" ]]; then
     ok "Tool Search is off"
@@ -335,21 +301,23 @@ fi
 
 echo "== no background skill review =="
 # A review re-reads the whole chat on the one llama slot; the owner waits.
-got=$(jq -r '.skills.workshop.autonomous.mode' "$cfg")
+got=$(jq -r '.plugins.entries["skill-workshop"].config.autonomous.mode' "$cfg")
 if [[ "$got" == "off" ]]; then
     ok "skill workshop review is off"
 else
-    bad "skill workshop review is off" "skills.workshop.autonomous.mode=$got"
+    bad "skill workshop review is off" "skill-workshop autonomous.mode=$got"
 fi
 
 echo "== tools a HomeBrain box cannot use are denied =="
 # Paired-node and web-UI-only tools cost ~8.5k prompt tokens per request.
 for t in computer nodes mobile_ui file_write file_fetch dir_list dir_fetch \
-         node_inference theme dashboard transcripts cron \
+         node_inference theme dashboard transcripts \
          sessions_spawn sessions_yield subagents agents_wait agents_list \
          sessions_send sessions progress_card create_goal get_goal update_goal \
-         terminal portal canvas talk_voice github_identity_status \
-         image_generate openclaw gateway plugins presence secrets; do
+         github_publish github_read github_search deep_research \
+         sessions_create session_project suggest_task dismiss_task screen \
+         skill_library terminal portal canvas talk_voice github_identity_status \
+         image_generate presence secrets; do
     if jq -e --arg t "$t" '.tools.deny | index($t)' "$cfg" >/dev/null; then
         ok "tools.deny has $t"
     else
@@ -357,27 +325,51 @@ for t in computer nodes mobile_ui file_write file_fetch dir_list dir_fetch \
     fi
 done
 
-echo "== isolated heartbeats stay cheap and on-box =="
-# lightContext skips AGENTS.md/SOUL.md/MEMORY.md on the hourly turn. Continuity
-# is the monitor scratch, which the runner appends either way. Combined with isolatedSession
-# that is the context cut; do not turn lightContext off without measuring.
-got=$(jq -r '.agents.defaults.heartbeat.lightContext' "$cfg")
-if [[ "$got" == "true" ]]; then
-    ok "heartbeat lightContext is on"
+echo "== the agent may configure OpenClaw itself =="
+# A box patched before 2026-12-24 denies these; the update has to give them back.
+cfgown="$TMP_ROOT/own.json"
+write_fixture "$cfgown"
+jq '.tools.deny = ["openclaw", "gateway", "plugins", "canvas"]
+    | .skills.entries["clawhub"].enabled = false' "$cfgown" > "$cfgown.t" && mv "$cfgown.t" "$cfgown"
+patch_openclaw_config "$cfgown" "$GLIMMER" 131072 >/dev/null 2>&1
+if jq -e '(.tools.deny | (index("openclaw") // index("gateway") // index("plugins")) == null and index("canvas") != null)
+          and (.skills.entries | (has("clawhub") | not) and .["configure-channel"].enabled == false)' "$cfgown" >/dev/null; then
+    ok "openclaw, gateway, plugins and clawhub are allowed again, a second channel is not"
 else
-    bad "heartbeat lightContext is on" "got $got"
+    bad "openclaw, gateway, plugins and clawhub are allowed again, a second channel is not" "$(jq -c '[.tools.deny, .skills.entries]' "$cfgown")"
 fi
 
-prompt_file="$TEST_DIR/../../config/openclaw-workspace/heartbeat.prompt"
-expected_prompt=$(cat "$prompt_file")
-got=$(jq -r '.agents.defaults.heartbeat.prompt' "$cfg")
-if [[ "$got" == "$expected_prompt" ]]; then
-    ok "heartbeat prompt matches config/openclaw-workspace/heartbeat.prompt"
+echo "== the scheduler tool is offered, with schemas llama.cpp can compile =="
+# The automations tool (alias cron) was denied because its schema failed every
+# request against llama-server. The llamacpp profile is what makes it safe to
+# offer; one without the other either breaks every owner turn or leaves the
+# agent without reminders.
+got=$(jq -r '.models.providers.llamacpp.models[0].compat.toolSchemaProfile // "unset"' "$cfg")
+if [[ "$got" == "llamacpp" ]]; then
+    ok "the model declares the llamacpp tool schema profile"
 else
-    bad "heartbeat prompt matches the template" \
-        "got $(printf '%s' "$got" | head -c 80)…"
+    bad "the model declares the llamacpp tool schema profile" "toolSchemaProfile=$got"
+fi
+for t in cron automations; do
+    if jq -e --arg t "$t" '.tools.deny | index($t)' "$cfg" >/dev/null; then
+        bad "tools.deny leaves $t out" "deny=$(jq -c '.tools.deny' "$cfg")"
+    else
+        ok "tools.deny leaves $t out"
+    fi
+done
+# A box patched before this change carries the old deny. It has to go, or the
+# upgrade changes nothing there.
+cfgcron="$TMP_ROOT/cron-denied.json"
+write_fixture "$cfgcron"
+jq '.tools.deny = ["cron", "canvas"]' "$cfgcron" > "$cfgcron.tmp" && mv "$cfgcron.tmp" "$cfgcron"
+patch_openclaw_config "$cfgcron" "$GLIMMER" 131072 >/dev/null 2>&1
+if jq -e '(.tools.deny | index("cron")) == null and (.tools.deny | index("canvas")) != null' "$cfgcron" >/dev/null; then
+    ok "an old cron deny is removed on upgrade; other denies stay"
+else
+    bad "an old cron deny is removed on upgrade" "deny=$(jq -c '.tools.deny' "$cfgcron")"
 fi
 
+echo "== memory stays on-box and cheap =="
 got=$(jq -r '.memory.search.provider' "$cfg")
 if [[ "$got" == "none" ]]; then
     ok "memory.search.provider is none (FTS-only; not Whisper, not OpenAI)"
@@ -412,8 +404,7 @@ echo "== seed template agrees with the patch on memory keys =="
 # same way.
 seed="$TEST_DIR/../../config/openclaw.json"
 for key in \
-    '.agents.defaults.heartbeat.lightContext' \
-    '.agents.defaults.heartbeat.isolatedSession' \
+    '.agents.defaults.compaction.idle' \
     '.memory.search.provider' \
     '.agents.defaults.compaction.memoryFlush.enabled' \
     '.plugins.entries["memory-core"].config.dreaming.enabled'
@@ -427,15 +418,8 @@ do
     fi
 done
 
-echo "== the headroom follows the context window =="
-cfg81920="$(run_patch 81920 "$QWEN27")"
-got=$(jq -r '.agents.defaults.compaction.maxActiveTranscriptBytes' "$cfg81920")
-if [[ "$got" == "33715" ]]; then
-    ok "an 81920 window compacts at 33715 transcript bytes"
-else
-    bad "an 81920 window compacts at 33715 transcript bytes" "got $got"
-fi
-
+echo "== the context window is the one llama-server runs =="
+cfg81920="$(run_patch 81920 "$GLIMMER")"
 got=$(jq -r '.models.providers.llamacpp.models[0].contextWindow' "$cfg81920")
 if [[ "$got" == "81920" ]]; then
     ok "contextWindow tracks the ctx_size it was handed"
@@ -443,15 +427,13 @@ else
     bad "contextWindow tracks the ctx_size it was handed" "got $got"
 fi
 
-echo "== an empty ctx_size still lands on a coherent pair =="
+echo "== an empty ctx_size falls back to the default window =="
 cfgdefault="$(run_patch "" "$GLIMMER")"
 win=$(jq -r '.models.providers.llamacpp.models[0].contextWindow' "$cfgdefault")
-budget=$(jq -r '.agents.defaults.compaction.maxActiveTranscriptBytes' "$cfgdefault")
-if [[ "$win" == "131072" && "$budget" == "191001" ]]; then
-    ok "empty ctx_size falls back to 131072 with the matching size trigger"
+if [[ "$win" == "131072" ]]; then
+    ok "empty ctx_size falls back to 131072"
 else
-    bad "empty ctx_size falls back to 131072 with the matching size trigger" \
-        "contextWindow=$win maxActiveTranscriptBytes=$budget"
+    bad "empty ctx_size falls back to 131072" "contextWindow=$win"
 fi
 
 echo "== idempotency =="
@@ -521,28 +503,19 @@ saved_tag="$HB_PLATFORM_TAG"
 saved_driver="${HB_GPU_DRIVER:-}"
 HB_PLATFORM_TAG="x86_64-sycl"
 HB_GPU_DRIVER="xe"
-cfgv="$(run_patch 131072 Muse-Glimmer-30B-UD-Q5_K_M)"
+cfgv="$(run_patch 196608 Muse-Glimmer-1.5-30B-UD-Q5_K_M)"
 got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgv")
 if [[ "$got" == '["text","image"]' ]]; then
-    ok "Q5_K_M on Arc advertises image input"
+    ok "Glimmer 1.5 on Arc advertises image input"
 else
-    bad "Q5_K_M on Arc advertises image input" "got $got"
+    bad "Glimmer 1.5 on Arc advertises image input" "got $got"
 fi
-cfgx="$(run_patch 131072 Muse-Glimmer-30B-UD-Q5_K_XL)"
+cfgx="$(run_patch 131072 owner-model)"
 got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgx")
 if [[ "$got" == '["text"]' ]]; then
-    ok "Q5_K_XL stays text-only"
+    ok "a model without a projector stays text-only"
 else
-    bad "Q5_K_XL stays text-only" "got $got"
-fi
-HB_PLATFORM_TAG="x86_64-vulkan"
-unset HB_GPU_DRIVER
-cfgq="$(run_patch 131072 "$GLIMMER")"
-got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgq")
-if [[ "$got" == '["text"]' ]]; then
-    ok "Q4 on Vulkan stays text-only"
-else
-    bad "Q4 on Vulkan stays text-only" "got $got"
+    bad "a model without a projector stays text-only" "got $got"
 fi
 HB_PLATFORM_TAG="$saved_tag"
 if [[ -n "$saved_driver" ]]; then
@@ -648,7 +621,10 @@ echo "== elevated exec: the paired Telegram chats, and nobody else =="
 mkdir -p "$TMP_ROOT/paired/state"
 cfg8="$TMP_ROOT/paired/openclaw.json"
 write_fixture "$cfg8"
-jq '.tools.elevated = {"enabled": true, "allowFrom": {"telegram": ["*"]}}' "$cfg8" > "$cfg8.tmp" && mv "$cfg8.tmp" "$cfg8"
+jq '.tools.elevated = {"enabled": true, "allowFrom": {"telegram": ["*"]}} |
+    .bindings = [{"type": "route", "agentId": "member-sam", "comment": "homebrain-member:sam",
+                  "match": {"channel": "telegram", "peer": {"kind": "direct", "id": "100000002"}}}] |
+    .agents.entries["member-sam"].name = "Sam"' "$cfg8" > "$cfg8.tmp" && mv "$cfg8.tmp" "$cfg8"
 python3 - "$TMP_ROOT/paired/state/openclaw.sqlite" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
@@ -657,15 +633,22 @@ con.execute("""CREATE TABLE channel_pairing_allow_entries (
     sort_order INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     PRIMARY KEY (channel_key, account_id, entry)) STRICT""")
 con.executemany("INSERT INTO channel_pairing_allow_entries VALUES (?, ?, ?, ?, 0)",
-                [("telegram", "default", "8842631355", 0), ("whatsapp", "default", "3333", 0)])
+                [("telegram", "default", "8842631355", 0), ("whatsapp", "default", "3333", 0),
+                 ("telegram", "default", "100000002", 1)])
 con.commit()
 PY
 patch_openclaw_config "$cfg8" "$GLIMMER" 131072 >/dev/null 2>&1
 got=$(jq -c '.tools.elevated' "$cfg8")
-if [[ "$got" == '{"enabled":true,"allowFrom":{"telegram":["8842631355"]}}' ]]; then
-    ok "the paired chat may use elevated exec, and a hand-set \"*\" is replaced"
+if [[ "$got" == '{"enabled":true,"allowFrom":{"telegram":["8842631355","100000002"]}}' ]]; then
+    ok "the paired chats may use elevated exec, and a hand-set \"*\" is replaced"
 else
-    bad "the paired chat may use elevated exec, and a hand-set \"*\" is replaced" "got $got"
+    bad "the paired chats may use elevated exec, and a hand-set \"*\" is replaced" "got $got"
+fi
+got=$(jq -c '[.bindings[] | [.match.peer.id, .agentId, .session.dmScope]]' "$cfg8")
+if [[ "$got" == '[["100000002","member-sam",null],["8842631355","main","main"],["*","main","per-channel-peer"]]' ]]; then
+    ok "the second person keeps an agent of their own, the owner the main one"
+else
+    bad "the second person keeps an agent of their own, the owner the main one" "got $got"
 fi
 got=$(jq -c '.tools.elevated' "$(run_patch 131072 "$GLIMMER")")
 if [[ "$got" == '{"enabled":true}' ]]; then

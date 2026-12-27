@@ -1,0 +1,16 @@
+[Unit]
+Description=Pulse the case's LED strip while the agent works
+
+[Service]
+Type=simple
+# Root: the LED controller's /dev/hidraw node is root-only.
+User=root
+ExecStart=/opt/homebrain/venv/bin/python3 /opt/homebrain/scripts/activity_led.py
+# Exits 0 on boards without the controller, and stays stopped there.
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

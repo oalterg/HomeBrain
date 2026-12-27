@@ -9,11 +9,12 @@
         "timeoutSeconds": 1800,
         "models": [
           {
-            "id": "Muse-Glimmer-30B-UD-Q4_K_XL",
-            "name": "Muse-Glimmer-30B-UD-Q4_K_XL",
+            "id": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
+            "name": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
             "reasoning": true,
             "compat": {
-              "thinkingFormat": "deepseek"
+              "thinkingFormat": "deepseek",
+              "toolSchemaProfile": "llamacpp"
             },
             "input": [
               "text"
@@ -42,32 +43,22 @@
   "agents": {
     "defaults": {
       "model": {
-        "primary": "llamacpp/Muse-Glimmer-30B-UD-Q4_K_XL"
+        "primary": "llamacpp/Muse-Glimmer-1.5-30B-UD-Q5_K_M"
       },
       "modelPolicy": {
         "allow": [
-          "llamacpp/Muse-Glimmer-30B-UD-Q4_K_XL"
+          "llamacpp/Muse-Glimmer-1.5-30B-UD-Q5_K_M"
         ]
       },
       "workspace": "/home/homebrain/.openclaw/workspace",
       "thinkingDefault": "xhigh",
       "compaction": {
-        "mode": "default",
         "timeoutSeconds": 1200,
         "notifyUser": true,
         "memoryFlush": {
           "enabled": false
         },
-        "midTurnPrecheck": {
-          "enabled": true
-        },
-        "maxActiveTranscriptBytes": 191001
-      },
-      "heartbeat": {
-        "every": "1h",
-        "timeoutSeconds": 3000,
-        "isolatedSession": true,
-        "lightContext": true
+        "idle": false
       }
     },
     "entries": {
@@ -104,9 +95,7 @@
         }
       ]
     },
-    "deny": [
-      "cron"
-    ]
+    "deny": []
   },
   "approvals": {
     "exec": {

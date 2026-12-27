@@ -242,7 +242,7 @@ check(r.status_code == 200, "email prompts enabled with owner as From", r.text)
 import email_watch  # noqa: E402
 
 woken = []
-email_watch._wake_async = woken.append
+email_watch._wake_async = lambda prompt, person="": woken.append(prompt)
 accounts = email_watch.load_accounts()
 agent_acc = next(a for a in accounts if a["user"] == AGENT)
 state = {}

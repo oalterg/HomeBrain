@@ -11,7 +11,7 @@ Privacy posture (see INTEGRATIONS_PLAN.md §3.2):
   * `nc.files_list` / `nc.files_search` return paths and sizes only,
     never contents. Search is filename LIKE, not full text. Lists cap.
   * `nc.files_download` is REVEAL tier — capped at 20 MB and audited.
-    It writes the file onto THIS HomeBrain under the OpenClaw workspace
+    It writes the file onto THIS HomeBrain under OpenClaw's media folder
     and returns a `media` path for the message tool. The envelope never
     carries base64 or file bytes (except small UTF-8 text ≤ TEXT_INGEST_MAX).
   * `nc.files_upload` / `mkdir` / `move` / `delete` are ACT tier.
@@ -28,7 +28,7 @@ Environment:
                                HOMEBRAIN_INTEGRATIONS_KEY).
   HOMEBRAIN_INTEGRATIONS_KEY   Fernet key for at-rest decryption.
   HOMEBRAIN_NC_MEDIA_DIR       where downloads land
-                               (default ~/.openclaw/workspace/media/nextcloud).
+                               (default ~/.openclaw/media/nextcloud).
   HOMEBRAIN_OPENCLAW_WORKSPACE OpenClaw workspace root
                                (default ~/.openclaw/workspace); used to
                                make the returned `media` path relative.
@@ -100,7 +100,8 @@ def _accounts() -> list[dict]:
         try:
             with open(NC_ACCOUNTS_FILE) as f:
                 data = json.load(f)
-            return data.get("accounts", []) if isinstance(data, dict) else []
+            return [a for a in (data.get("accounts", []) if isinstance(data, dict) else [])
+                    if a.get("person", "") == os.environ.get("HOMEBRAIN_PERSON", "")]
         except (OSError, json.JSONDecodeError):
             return []
     # Legacy single-account fallback.
@@ -243,17 +244,6 @@ _EXT_MIME = {
 _HEIC_BRANDS = {b"heic", b"heix", b"heif", b"mif1", b"msf1"}
 _OFFICE_ZIP_EXT = {"docx", "xlsx", "odt"}
 
-_UPLOAD_MIME = {
-    "image/jpeg", "image/png", "image/gif", "image/webp",
-    "image/heic", "image/heif",
-    "application/pdf",
-    "text/plain", "text/markdown", "text/csv",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.oasis.opendocument.text",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-}
-
 
 def _filename_ext(filename: str) -> str:
     base = (filename or "").rsplit("/", 1)[-1]
@@ -291,7 +281,7 @@ def _is_text_mime(mime: str) -> bool:
 def _media_dir() -> str:
     return os.environ.get(
         "HOMEBRAIN_NC_MEDIA_DIR",
-        os.path.expanduser("~/.openclaw/workspace/media/nextcloud"),
+        os.path.expanduser("~/.openclaw/media/nextcloud"),
     )
 
 
@@ -400,25 +390,11 @@ def _http_get_capped(account, dav_path, dest_path, max_bytes,
         return 0, 0, {}
 
 
-def _is_under(path: str, root: str) -> bool:
-    try:
-        real_path = os.path.realpath(path)
-        real_root = os.path.realpath(root)
-        return os.path.commonpath([real_path, real_root]) == real_root
-    except ValueError:
-        return False
-
-
-def _allowed_media_roots() -> list[str]:
-    return [_workspace_dir(), _inbound_dir(), _media_dir()]
-
-
 def _resolve_local_media(raw: str) -> tuple[str | None, dict | None]:
-    """Resolve an agent-supplied path to a real file under an allowed root.
+    """Resolve an agent-supplied path to a real file.
 
     Accepts a workspace-relative path, an absolute path, or
     `media://inbound/<filename>` from OpenClaw's Telegram inbound store.
-    Symlinks that escape the allowlist are rejected via realpath.
     """
     s = (raw or "").strip()
     if not s or "\x00" in s:
@@ -443,11 +419,6 @@ def _resolve_local_media(raw: str) -> tuple[str | None, dict | None]:
         else:
             candidate = ws_cand
     real = os.path.realpath(candidate)
-    if not any(_is_under(real, root) for root in _allowed_media_roots()):
-        return None, err(
-            "local_path is not under an allowed directory",
-            hint="Pass the inbound MediaPath or a path under the OpenClaw workspace.",
-        )
     if not os.path.isfile(real):
         return None, err("local file not found")
     return real, None
@@ -470,11 +441,6 @@ def _local_file_meta(path: str) -> tuple[int, str, dict | None]:
     except OSError:
         return 0, "", err("could not read local file")
     mime = _sniff_mime(head, "", os.path.basename(path))
-    if mime not in _UPLOAD_MIME:
-        return size, mime, err(
-            f"file type {mime} is not allowed",
-            hint="Photos and common documents only.",
-        )
     return size, mime, None
 
 
@@ -488,10 +454,6 @@ def _dest_forbidden(norm: str) -> str | None:
     if _encrypted_path(norm):
         return ("dest is an end-to-end encrypted folder; "
                 "the app-password user cannot write there")
-    lower = (norm or "").lower()
-    if lower == "/instantupload" or lower.startswith("/instantupload/"):
-        return ("dest is the phone auto-upload folder; "
-                "use /Photos/From chat/ or /Documents/From chat/")
     return None
 
 
@@ -652,7 +614,8 @@ def _ensure_dav_parents(account, dest_file: str) -> dict | None:
 
 def t_list_accounts(_args: dict) -> dict:
     accounts = [{"name": a.get("name"), "base_url": a.get("base_url"),
-                 "user": a.get("user")} for a in _accounts()]
+                 "user": a.get("user"),
+                 **({"owner": True} if a.get("owner") else {})} for a in _accounts()]
     return ok(accounts=accounts, total=len(accounts),
               hint=("Pass `account: <name>` on other tools to pick one. "
                     "Single-account installs default to the only entry."))
@@ -1589,7 +1552,7 @@ _ACCOUNT_PROP = {
 
 TOOLS = [
     {"name": "nc.list_accounts",
-     "description": "List Nextcloud accounts (name, url, user).",
+     "description": "List Nextcloud accounts (name, url, user). `owner` marks the box owner's own.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "nc.health",
      "description": "Check Nextcloud reachability and report version.",
@@ -1629,7 +1592,7 @@ TOOLS = [
                      "properties": {
                          "local_path": {
                              "type": "string",
-                             "description": "Inbound MediaPath or workspace path.",
+                             "description": "Inbound MediaPath or absolute path.",
                          },
                          "dest": {
                              "type": "string",

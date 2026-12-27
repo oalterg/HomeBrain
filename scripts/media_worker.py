@@ -91,7 +91,7 @@ def artifact(job):
 
 def send(job, phase):
     """Never log CLI output: errors can include credentials or private paths."""
-    if not job["target"] or jobs.delivery_target() != job["target"]:
+    if not job["target"] or job["target"] not in (jobs.delivery_target(), *jobs.member_targets().values()):
         return "blocked", None, "Telegram destination is no longer authorized."
     name = picture.MODELS[job["model"]]["name"]
     if phase == "start":

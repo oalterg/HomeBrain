@@ -21,8 +21,10 @@ See INTEGRATIONS_PLAN.md for the full design and rationale.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
+import imaplib
 import json
 import logging
 import os
@@ -36,7 +38,14 @@ import time
 from email.utils import parseaddr
 from typing import Any
 
+import requests
 from flask import jsonify, request, session
+
+import activation
+import household
+import household_agents
+import names
+import recovery
 
 # ---------------------------------------------------------------------------
 # Constants — single source of truth for paths used by the MCP servers too.
@@ -55,6 +64,7 @@ HA_ACCOUNTS_FILE = os.path.join(OPENCLAW_DIR, "ha_accounts.json")
 NC_ACCOUNTS_FILE = os.path.join(OPENCLAW_DIR, "nc_accounts.json")
 EMAIL_ACCOUNTS_FILE = os.path.join(OPENCLAW_DIR, "email_accounts.json")
 EMAIL_CHANNEL_FILE = os.path.join(OPENCLAW_DIR, "email_channel.json")
+EMAIL_SIGNUP_FILE = os.path.join(OPENCLAW_DIR, "email_signup.json")
 SELF_TOKEN_FILE = os.path.join(OPENCLAW_DIR, "homebrain.token")
 
 PYTHON_BIN = "/usr/bin/python3"
@@ -446,21 +456,28 @@ def _spec_homeassistant() -> dict | None:
     }
 
 
-def _spec_nextcloud() -> dict | None:
+def _of(accounts: list[dict], person: str) -> list[dict]:
+    """The accounts of one household member's agent, or of the owner's ("")."""
+    return [a for a in accounts if a.get("person", "") == person]
+
+
+def _spec_nextcloud(person: str = "") -> dict | None:
     _migrate_legacy_nc_token()
-    if not _load_nc_accounts():
+    if not _of(_load_nc_accounts(), person):
         return None
     return {
         "command": PYTHON_BIN,
         "args": [os.path.join(SCRIPTS_DIR, "mcp-nextcloud.py")],
         "env": {
             "NC_ACCOUNTS_FILE": NC_ACCOUNTS_FILE,
+            "HOMEBRAIN_PERSON": person,
             "HOMEBRAIN_INTEGRATIONS_KEY": _email_fernet_key(),
             "HOMEBRAIN_AUDIT_DIR": LOG_DIR,
             "HOMEBRAIN_OPENCLAW_WORKSPACE": os.path.join(OPENCLAW_DIR, "workspace"),
             # NC MCP writes downloads here so the agent can send them with
-            # the message tool's media= parameter.
-            "HOMEBRAIN_NC_MEDIA_DIR": os.path.join(OPENCLAW_DIR, "workspace", "media", "nextcloud"),
+            # the message tool's media= parameter. OpenClaw lets every agent
+            # send from media/, but only `main` from workspace/.
+            "HOMEBRAIN_NC_MEDIA_DIR": os.path.join(OPENCLAW_DIR, "media", "nextcloud"),
             # Telegram inbound files land here (not under the workspace).
             # nc.files_upload reads from this allowlisted root.
             "HOMEBRAIN_OC_MEDIA_INBOUND": os.path.join(OPENCLAW_DIR, "media", "inbound"),
@@ -509,11 +526,24 @@ def _spec_vault() -> dict | None:
     }
 
 
-def _spec_email() -> dict | None:
-    if not os.path.exists(EMAIL_ACCOUNTS_FILE):
+def _spec_email(person: str = "") -> dict | None:
+    """A member's agent has this server also without an account: it can then
+    only connect one. The owner's agent does that with homebrain.settings."""
+    accounts = _load_email_accounts(person)
+    if not accounts and not person:
         return None
     env = _read_env()
     send_direct = env.get("HOMEBRAIN_EMAIL_SEND_DIRECT", "false")
+    address = normalize_email(env.get("NOTIFY_EMAIL", ""))
+    setup = {}
+    if person:
+        channel = _load_email_channel(person)
+        send_direct = "true" if channel["send_direct"] else "false"
+        address = (channel["allow_from"] or [""])[0]
+        setup = {k: v for k, v in _spec_self()["env"].items()
+                 if k in ("HOMEBRAIN_BASE_URL", "HOMEBRAIN_SELF_TOKEN_FILE")}
+        # OpenClaw lists a server's tools again only when its config changes.
+        setup["HOMEBRAIN_EMAIL_CONNECTED"] = str(bool(accounts)).lower()
     return {
         "command": PYTHON_BIN,
         "args": [os.path.join(SCRIPTS_DIR, "mcp-email.py")],
@@ -521,13 +551,14 @@ def _spec_email() -> dict | None:
             "HOMEBRAIN_EMAIL_ACCOUNTS": EMAIL_ACCOUNTS_FILE,
             "HOMEBRAIN_EMAIL_KEY": _email_fernet_key(),
             "HOMEBRAIN_EMAIL_SEND_DIRECT": send_direct,
-            "HOMEBRAIN_OWNER_EMAIL": normalize_email(env.get("NOTIFY_EMAIL", "")),
+            "HOMEBRAIN_OWNER_EMAIL": address,
+            "HOMEBRAIN_PERSON": person,
+            **setup,
             "HOMEBRAIN_AUDIT_DIR": LOG_DIR,
             "HOMEBRAIN_OPENCLAW_WORKSPACE": os.path.join(OPENCLAW_DIR, "workspace"),
             # Email MCP writes attachments here so the agent can send them
             # with the message tool's media= parameter.
-            "HOMEBRAIN_EMAIL_MEDIA_DIR": os.path.join(
-                OPENCLAW_DIR, "workspace", "media", "email"),
+            "HOMEBRAIN_EMAIL_MEDIA_DIR": os.path.join(OPENCLAW_DIR, "media", "email"),
             **_mcp_consent_env(),
         },
     }
@@ -573,12 +604,14 @@ SPEC_BUILDERS = {
 
 def reconcile_all_mcp() -> dict:
     """Idempotent — push every wired integration's MCP spec into OpenClaw.
-    Self is always wired. The rest are wired iff their credentials exist.
+    Self is always wired. The rest are wired iff their credentials exist;
+    those of the box's own services are created here.
 
     Called at provision time (from `provision.sh` via app.py) and whenever
     the user clicks "Apply" on the Connections card."""
     _ensure_dir(OPENCLAW_DIR)
     _ensure_self_token()
+    connect_own_services(again=True)
     results = {}
     for key in [*INTEGRATION_ORDER, "browser"]:
         spec = SPEC_BUILDERS[key]()
@@ -593,6 +626,18 @@ def reconcile_all_mcp() -> dict:
     # stops the changed MCP server and starts it fresh on next use (measured
     # on OpenClaw 2026.10.33). A restart only cost the owner a dropped chat.
     return results
+
+
+def _personal_servers(config: dict, user: str) -> None:
+    """Give a member's agent the servers that open their own accounts. In the
+    same write as the rules that keep the other agents out."""
+    servers = config.setdefault("mcp", {}).setdefault("servers", {})
+    for key in ("nextcloud", "email"):
+        name = household_agents.server(MCP_NAMES[key], user)
+        if spec := SPEC_BUILDERS[key](user):
+            servers[name] = spec
+        else:
+            servers.pop(name, None)
 
 
 def reconcile_one(key: str) -> dict:
@@ -818,8 +863,7 @@ def list_local_nc_users() -> tuple[list[dict] | None, str]:
     except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
         return None, f"could not list users: {e}"
 
-    nc_port = env.get("NEXTCLOUD_PORT", "8080")
-    base = (env.get("NC_BASE_URL") or f"http://127.0.0.1:{nc_port}").rstrip("/")
+    base = _local_nc_base(env)
     taken = {(a.get("base_url", "").rstrip("/"), a.get("user"))
              for a in _load_nc_accounts()}
     users = [{"id": uid, "displayname": disp or uid,
@@ -829,13 +873,26 @@ def list_local_nc_users() -> tuple[list[dict] | None, str]:
     return users, ""
 
 
+def _local_nc_base(env: dict) -> str:
+    return (env.get("NC_BASE_URL")
+            or f"http://127.0.0.1:{env.get('NEXTCLOUD_PORT', '8080')}").rstrip("/")
+
+
+def _local_nc_accounts(user: str) -> list[dict]:
+    """The agent's accounts for this user of the box's own Nextcloud."""
+    base = _local_nc_base(_read_env())
+    return [a for a in _load_nc_accounts()
+            if a.get("base_url", "").rstrip("/") == base and a.get("user") == user]
+
+
 def bootstrap_local_nextcloud(user: str | None = None,
                               password: str | None = None) -> tuple[bool, str]:
     """Mint an app password on the on-device NC and store it as an account.
     `user` defaults to NEXTCLOUD_ADMIN_USER; `password` defaults to
-    NEXTCLOUD_ADMIN_PASSWORD when (and only when) targeting that admin —
-    every other user must supply their own NC login password, which is
-    used once to mint the app password and then discarded."""
+    NEXTCLOUD_ADMIN_PASSWORD when (and only when) targeting that admin.
+    It is used once to mint the app password and then discarded. For any
+    other user Nextcloud also mints one without it: their files work, only
+    what needs the login password itself does not."""
     env = _read_env()
     admin_user = env.get("NEXTCLOUD_ADMIN_USER", "")
     if not admin_user:
@@ -844,20 +901,15 @@ def bootstrap_local_nextcloud(user: str | None = None,
     if not target_user:
         return False, "user is required"
 
-    if password:
-        target_pass = password
-    elif target_user == admin_user:
+    target_pass = password
+    if not password and target_user == admin_user:
         target_pass = env.get("NEXTCLOUD_ADMIN_PASSWORD", "")
         if not target_pass:
             return False, "NEXTCLOUD_ADMIN_PASSWORD not in .env"
-    else:
-        return False, f"password is required for non-admin user '{target_user}'"
 
-    nc_port = env.get("NEXTCLOUD_PORT", "8080")
-    base = (env.get("NC_BASE_URL") or f"http://127.0.0.1:{nc_port}").rstrip("/")
+    base = _local_nc_base(env)
     existing = _load_nc_accounts()
-    if any((a.get("base_url", "").rstrip("/") == base
-            and a.get("user") == target_user) for a in existing):
+    if _local_nc_accounts(target_user):
         return False, f"local user '{target_user}' is already added"
 
     # Pick a unique account name. The username is the natural choice;
@@ -877,9 +929,9 @@ def bootstrap_local_nextcloud(user: str | None = None,
     try:
         proc = subprocess.run(
             ["docker", "exec", "-i", "-u", "www-data",
-             "-e", f"OC_PASS={target_pass}", nc_cid,
-             "php", "occ", "user:add-app-password",
-             target_user, "--password-from-env"],
+             "-e", f"OC_PASS={target_pass or ''}", nc_cid,
+             "php", "occ", "user:add-app-password", target_user,
+             "--password-from-env" if target_pass else "--no-interaction"],
             capture_output=True, text=True, timeout=20,
         )
         out = proc.stdout.strip().splitlines()
@@ -891,6 +943,57 @@ def bootstrap_local_nextcloud(user: str | None = None,
         return add_nc_account(account_name, base, target_user, token)
     except Exception as e:
         return False, str(e)
+
+
+def _is_local_ha(account: dict) -> bool:
+    urls = {household.HA_URL, names.HOME_URLS["homeassistant"], _read_env().get("HA_BASE_URL") or household.HA_URL}
+    return account.get("name") == "home" or (account.get("base_url") or "").rstrip("/") in urls
+
+
+def connect_local_homeassistant() -> tuple[bool, str]:
+    """Create access to the box's own Home Assistant and store it as account 'home'."""
+    env = _read_env()
+    if env.get("HA_PASSWORD_MANAGED") != "true":
+        return False, "Home Assistant manages its own login"
+    client = "HomeBrain assistant"  # Home Assistant wants the name to be unique
+    try:
+        token = household.ha_mint_token(env.get("HA_ADMIN_USER") or "admin",
+                                        env.get("HA_ADMIN_PASSWORD") or env.get("MASTER_PASSWORD") or "")
+        old = household.ha_ws_call(token, [{"type": "auth/refresh_tokens"}])[0]
+        *_, access = household.ha_ws_call(token, [
+            *({"type": "auth/delete_refresh_token", "refresh_token_id": t["id"]}
+              for t in old if t.get("client_name") == client),
+            {"type": "auth/long_lived_access_token", "client_name": client, "lifespan": 3650}])
+    except Exception as e:
+        return False, str(e)
+    return add_ha_account("home", household.HA_URL, access)
+
+
+def connect_own_services(again: bool = False) -> bool:
+    """Connect the owner's agent to the files and the Home Assistant of this
+    box. Once only: what the owner disconnects later stays off, unless they
+    ask for it with `again`. True when nothing is left to do."""
+    import fcntl
+    with open("/tmp/homebrain-own-services.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        env = _read_env()
+        if env.get("AGENT_SERVICES_CONNECTED") == "true" and not again:
+            return True
+        _migrate_legacy_nc_token()
+        _migrate_legacy_ha_token()
+        done = True
+        if not _local_nc_accounts(env.get("NEXTCLOUD_ADMIN_USER", "")):
+            ok_, msg = bootstrap_local_nextcloud()
+            done = ok_
+            logging.info("agent: own Nextcloud: %s", msg)
+        if env.get("HA_PASSWORD_MANAGED") == "true" and not any(map(_is_local_ha, _load_ha_accounts())):
+            ok_, msg = connect_local_homeassistant()
+            done = done and ok_
+            logging.info("agent: own Home Assistant: %s", msg)
+        if done:
+            from app import update_env_var
+            update_env_var("AGENT_SERVICES_CONNECTED", "true")
+        return done
 
 
 def disconnect_homeassistant_all() -> None:
@@ -938,7 +1041,11 @@ def migrate_email_agent_mailbox(accounts: list[dict]) -> tuple[list[dict], bool]
     return out, True
 
 
-def _load_email_accounts() -> list[dict]:
+def _load_email_accounts(person: str = "") -> list[dict]:
+    return _of(_all_email_accounts(), person)
+
+
+def _all_email_accounts() -> list[dict]:
     if not os.path.exists(EMAIL_ACCOUNTS_FILE):
         return []
     try:
@@ -966,16 +1073,24 @@ def agent_mailbox_addrs(accounts: list[dict] | None = None) -> set[str]:
 
 def add_email_account(name: str, user: str, imap_host: str, imap_port: int,
                       smtp_host: str, smtp_port: int, password: str,
-                      agent_mailbox: bool | None = None) -> tuple[bool, str]:
+                      agent_mailbox: bool | None = None,
+                      created_at: float = 0, person: str = "") -> tuple[bool, str]:
     if not all([name, user, imap_host, smtp_host, password]):
         return False, "missing required fields"
-    accounts = _load_email_accounts()
-    if any(a.get("name") == name for a in accounts):
+    accounts = _all_email_accounts()
+    enc = _encrypt_secret(password)
+    for a in _of(accounts, person):
+        if (normalize_email(a.get("user", "")), a.get("imap_host")) == (normalize_email(user), imap_host):
+            # The same mailbox again, with its new password.
+            a.update(imap_port=int(imap_port or 993), smtp_host=smtp_host, smtp_port=int(smtp_port or 587),
+                     imap_password=enc, smtp_password=enc)
+            _save_email_accounts(accounts)
+            return True, "updated"
+    if any(a.get("name") == name for a in _of(accounts, person)):
         return False, f"account '{name}' already exists"
     if agent_mailbox is None:
-        flagged = bool(agent_mailbox_addrs(accounts))
+        flagged = bool(agent_mailbox_addrs(_of(accounts, person)))
         agent_mailbox = not flagged
-    enc = _encrypt_secret(password)
     accounts.append({
         "name": name,
         "user": user,
@@ -988,18 +1103,37 @@ def add_email_account(name: str, user: str, imap_host: str, imap_port: int,
         "drafts_folder": "Drafts",
         "archive_folder": "Archive",
         "agent_mailbox": bool(agent_mailbox),
+        **({"created_at": created_at} if created_at else {}),
+        **({"person": person} if person else {}),
     })
     _save_email_accounts(accounts)
     return True, "added"
 
 
+def _gmail_login_problem(user: str, password: str) -> str:
+    """"" when Gmail lets us in. Most people try their normal password first."""
+    try:
+        conn = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=15)
+        try:
+            conn.login(user, password)
+        finally:
+            conn.logout()
+    except (OSError, imaplib.IMAP4.abort) as e:
+        return f"Could not reach Gmail: {e}"
+    except imaplib.IMAP4.error:
+        return ("Gmail refused this login. It needs an app password, not your normal password: "
+                "make one at https://myaccount.google.com/apppasswords, signed in to this account. "
+                "Google offers that only when 2-Step Verification is on.")
+    return ""
+
+
 def set_email_agent_mailbox(name: str, agent_mailbox: bool) -> tuple[bool, str]:
-    accounts = _load_email_accounts()
+    accounts = _all_email_accounts()
     found = False
     out = []
     for a in accounts:
         b = dict(a)
-        if b.get("name") == name:
+        if b.get("name") == name and not b.get("person"):
             b["agent_mailbox"] = bool(agent_mailbox)
             found = True
         out.append(b)
@@ -1009,9 +1143,9 @@ def set_email_agent_mailbox(name: str, agent_mailbox: bool) -> tuple[bool, str]:
     return True, "updated"
 
 
-def remove_email_account(name: str) -> bool:
-    accounts = _load_email_accounts()
-    new = [a for a in accounts if a.get("name") != name]
+def remove_email_account(name: str, person: str = "") -> bool:
+    accounts = _all_email_accounts()
+    new = [a for a in accounts if (a.get("name"), a.get("person", "")) != (name, person)]
     if len(new) == len(accounts):
         return False
     if new:
@@ -1057,12 +1191,25 @@ def prompting_ready(channel: dict, accounts: list[dict] | None = None) -> bool:
     return email_channel_from_to_ok(allow, acc)
 
 
+def _email_people() -> dict:
+    """What the household members set for their own agents."""
+    try:
+        with open(EMAIL_CHANNEL_FILE) as f:
+            return json.load(f).get("people", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def _default_allow_from() -> list[str]:
     env = _read_env()
     return normalize_allow_from(env.get("NOTIFY_EMAIL") or env.get("CLOUD_EMAIL", ""))
 
 
-def _load_email_channel() -> dict:
+def _load_email_channel(person: str = "") -> dict:
+    if person:
+        d = _email_people().get(person, {})
+        return {"enabled": bool(d.get("enabled")), "allow_from": normalize_allow_from(d.get("allow_from")),
+                "send_direct": bool(d.get("send_direct"))}
     if not os.path.exists(EMAIL_CHANNEL_FILE):
         return {"enabled": False, "allow_from": _default_allow_from()}
     try:
@@ -1078,12 +1225,25 @@ def _load_email_channel() -> dict:
     return {"enabled": bool(d.get("enabled")), "allow_from": allow}
 
 
-def _save_email_channel(channel: dict) -> None:
-    blob = json.dumps({
-        "enabled": bool(channel.get("enabled")),
-        "allow_from": normalize_allow_from(channel.get("allow_from")),
-    }, indent=2)
-    _write_secret(EMAIL_CHANNEL_FILE, blob)
+def _save_email_channel(channel: dict | None, person: str = "") -> None:
+    """Who may write to an agent. For a member also whether theirs may send;
+    None forgets them."""
+    try:
+        with open(EMAIL_CHANNEL_FILE) as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    people = _email_people()
+    if channel:
+        channel = {**channel, "enabled": bool(channel.get("enabled")),
+                   "allow_from": normalize_allow_from(channel.get("allow_from"))}
+    if person:
+        people = {**people, person: channel}
+        if not channel:
+            del people[person]
+    else:
+        data = channel
+    _write_secret(EMAIL_CHANNEL_FILE, json.dumps({**data, **({"people": people} if people else {})}, indent=2))
 
 
 def email_channel_enable_error(enabled: bool, allow_from: list[str],
@@ -1093,7 +1253,7 @@ def email_channel_enable_error(enabled: bool, allow_from: list[str],
         return ""
     acc = accounts if accounts is not None else _load_email_accounts()
     if not agent_mailbox_addrs(acc):
-        return "Connect an agent mailbox under Agent Integrations first."
+        return "Add an agent mailbox in Settings first."
     if not allow_from:
         return "Add at least one owner From address."
     if not email_channel_from_to_ok(allow_from, acc):
@@ -1244,8 +1404,9 @@ def _refresh_email_mcp() -> None:
         _openclaw_mcp_set(MCP_NAMES["email"], spec)
 
 
-def send_owner_test(owner: str, sender: dict) -> str:
-    """One message from the system sender to the owner. "" or the error."""
+def send_owner_test(owner: str, sender: dict, person: str = "") -> str:
+    """One message from the system sender to the owner, or from a member's
+    agent to them. "" or the error."""
     from email.message import EmailMessage
 
     from mcp_common import smtp_send
@@ -1257,14 +1418,104 @@ def send_owner_test(owner: str, sender: dict) -> str:
     msg["To"] = owner
     msg["Subject"] = "HomeBrain will email you here"
     whose = "your agent's mailbox" if sender.get("agent_mailbox") else "a connected inbox"
+    channel = _load_email_channel(person)
+    reply = ("\n\nReply to this email to give your agent a task."
+             if sender.get("agent_mailbox") and prompting_ready(channel, _load_email_accounts(person))
+             and owner in channel["allow_from"] else "")
+    what = ("your assistant" if person else "HomeBrain",
+            "" if person else ": health alerts, Nextcloud notifications and "
+            "calendar invites, and anything your agent emails you")
     msg.set_content(
-        "This is the address HomeBrain uses to reach you: health alerts, "
-        "Nextcloud notifications and calendar invites, and anything your agent "
-        f"emails you.\n\nIt was sent from {sender.get('user')}, {whose}.\n")
+        f"This is the address {what[0]} uses to reach you{what[1]}.\n\nIt was sent from {sender.get('user')}, {whose}.{reply}\n")
     try:
         smtp_send(sender, password, msg, timeout=20)
     except Exception as e:
         return str(e)[:200]
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# An address of the agent's own, made by the box
+# ---------------------------------------------------------------------------
+# AgentMail creates a mailbox over its API. The account is the owner's: it is
+# tied to their email address, and HomeBrain holds nothing. Until they enter the
+# code AgentMail sends them, the mailbox can neither be read nor write to anyone
+# else, so it is only connected after that.
+
+AGENTMAIL_API = "https://api.agentmail.to/v0"
+
+
+def _agentmail(path: str, body: dict, key: str = "", method: str = "POST") -> tuple[int, dict]:
+    try:
+        r = requests.request(method, f"{AGENTMAIL_API}/{path}", json=body, timeout=20,
+                             headers={"Authorization": f"Bearer {key}"} if key else {})
+        reply = r.json()
+    except (requests.RequestException, ValueError) as e:
+        return 0, {"message": f"no usable answer ({type(e).__name__})"}
+    return r.status_code, reply if isinstance(reply, dict) else {}
+
+
+def _signup_file(person: str) -> str:
+    return household_agents.server(EMAIL_SIGNUP_FILE, person) if person else EMAIL_SIGNUP_FILE
+
+
+def pending_agent_address(person: str = "") -> dict:
+    """The address that waits for its code, or {}."""
+    try:
+        with open(_signup_file(person)) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def create_agent_address(owner: str, person: str = "") -> str:
+    """Make a mailbox under a random name and have the code sent to `owner`.
+    "" or the error."""
+    for _ in range(3):  # a name can be taken
+        name = "-".join([*recovery.generate_words()[:2], str(secrets.randbelow(9000) + 1000)])
+        status, reply = _agentmail("agent/sign-up", {"username": name, "human_email": owner})
+        if reply.get("code") != "resource_taken":
+            break
+    if reply.get("code") == "already_exists":  # another box, or this one before a reset
+        return (f"{owner} already has an AgentMail account. To use its mailbox here, sign in at "
+                "console.agentmail.to, create an API key, and connect it with Another mailbox: "
+                "imap.agentmail.to, smtp.agentmail.to, and the API key as the password. "
+                "Or enter another address of yours.")
+    if status != 200 or not reply.get("api_key"):
+        logging.warning("AgentMail sign-up: HTTP %s %s", status, reply)
+        return f"AgentMail did not create the address: {reply.get('message') or status}"
+    # The only copy of the key, so it is stored before anything else happens.
+    _write_secret(_signup_file(person), json.dumps({
+        "address": reply["inbox_id"], "owner_email": owner,
+        "password": _encrypt_secret(reply["api_key"])}))
+    return ""
+
+
+def confirm_agent_address(code: str, person: str = "") -> str:
+    """Enter the owner's code and connect the mailbox. "" or the error."""
+    from mcp_common import decrypt_secret
+    pending = pending_agent_address(person)
+    if not pending:
+        return "No address is waiting for a code."
+    code = "".join(c for c in code if c.isdigit())
+    if not code:
+        return "Enter the 6-digit code from the email."
+    key = decrypt_secret(pending["password"], _email_fernet_key())
+    status, reply = _agentmail("agent/verify", {"otp_code": code.zfill(6)}, key)
+    if status != 200 or not reply.get("verified"):
+        logging.warning("AgentMail verify: HTTP %s %s", status, reply)
+        return f"AgentMail did not accept the code: {reply.get('message') or status}"
+    address = pending["address"]
+    taken = any(a.get("name") == "Agent" for a in _load_email_accounts(person))
+    add_email_account(address if taken else "Agent", address, "imap.agentmail.to", 993,
+                      "smtp.agentmail.to", 465, key, agent_mailbox=True, created_at=time.time(),
+                      person=person)
+    channel = _load_email_channel(person)
+    _save_email_channel({**channel, "enabled": True,
+                         "allow_from": [*channel["allow_from"], pending["owner_email"]]}, person)
+    os.remove(_signup_file(person))
+    # Its mail would come from "AgentMail" otherwise.
+    _agentmail(f"inboxes/{address}", {"display_name": "HomeBrain"}, key, "PATCH")
     return ""
 
 
@@ -1287,15 +1538,14 @@ def integration_status(key: str) -> dict:
         _migrate_legacy_ha_token()
         accounts = _load_ha_accounts()
         info["configured"] = bool(accounts)
-        info["accounts"] = [{"name": a.get("name"), "base_url": a.get("base_url")}
-                            for a in accounts]
+        info["accounts"] = [{"name": a.get("name"), "base_url": a.get("base_url"),
+                             "is_local": _is_local_ha(a)} for a in accounts]
+        info["managed"] = _read_env().get("HA_PASSWORD_MANAGED") == "true"
     elif key == "nextcloud":
         _migrate_legacy_nc_token()
-        accounts = _load_nc_accounts()
+        accounts = _of(_load_nc_accounts(), "")
         info["configured"] = bool(accounts)
-        # is_local lets the dashboard render local-vs-external accounts
-        # differently (e.g. dim the "Add HomeBrain user" picker entries
-        # that are already wired up). Match by base_url against .env.
+        # is_local: a person of this box, whom Household manages.
         env = _read_env()
         nc_port = env.get("NEXTCLOUD_PORT", "8080")
         local_base = (env.get("NC_BASE_URL")
@@ -1324,6 +1574,8 @@ def integration_status(key: str) -> dict:
                                                     accounts)
         sender = _system_sender(accounts)
         info["owner_email"] = owner_email()
+        info["pending_address"] = {k: v for k, v in pending_agent_address().items()
+                                   if k != "password"}
         info["system_sender"] = ({"name": sender.get("name"), "user": sender.get("user"),
                                   "agent_mailbox": bool(sender.get("agent_mailbox"))}
                                  if sender else None)
@@ -1428,7 +1680,6 @@ def _channel_status(channel_id: str) -> dict:
         "enabled": enabled,
     }
     if channel_id == "telegram" and configured:
-        import activation
         info["has_token"] = bool(ch.get("botToken"))
         info["paired"] = activation.telegram_is_paired(data, _OPENCLAW_CONFIG_PATH)
         info["ready"] = bool(enabled and info["has_token"] and info["paired"])
@@ -1455,6 +1706,38 @@ def _validate_telegram_token(token: str) -> dict:
             return {"ok": False, "error": f"HTTP {e.code}"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+def _telegram_call(token: str, method: str, **values):
+    req = urllib.request.Request(f"{TELEGRAM_API_BASE}{token}/{method}", json.dumps(values).encode(),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read())["result"]
+
+
+def _telegram_start(token: str, start: str) -> str:
+    """The chat that opened the bot with this secret, or "" after a few seconds."""
+    try:
+        updates = _telegram_call(token, "getUpdates", timeout=8, allowed_updates=["message"])
+        if not updates:
+            return ""
+        found = next((u for u in updates if (u.get("message") or {}).get("text") == f"/start {start}"), None)
+    except (OSError, ValueError, KeyError):
+        time.sleep(1)  # OpenClaw still listens for a moment after it is switched off
+        return ""
+    chat = str(found["message"]["chat"]["id"]) if found else ""
+    with contextlib.suppress(OSError):
+        # Telegram forgets what is before the offset, so OpenClaw does not get it again.
+        _telegram_call(token, "getUpdates", offset=(found or updates[-1])["update_id"] + 1, limit=1, timeout=0)
+        if chat:
+            _telegram_call(token, "sendMessage", chat_id=chat,
+                           text="You are connected. Your assistant is starting: say hi in about half a minute.")
+    return chat
+
+
+def telegram_bot() -> dict:
+    channel = (_read_openclaw_config().get("channels") or {}).get("telegram") or {}
+    return _validate_telegram_token(channel.get("botToken", ""))
 
 
 def _clean_openclaw_error(stderr: str, stdout: str) -> str:
@@ -1501,28 +1784,131 @@ def _approve_pairing(channel: str, code: str) -> tuple[dict, int]:
         return {"error": str(e)}, 500
     if proc.returncode == 0:
         if channel == "telegram":
-            _sync_elevated_allow_from()
+            _sync_paired_chats()
         return {"status": "approved", "output": proc.stdout.strip()}, 200
     return {"error": _clean_openclaw_error(proc.stderr, proc.stdout)}, 400
 
 
-def _sync_elevated_allow_from() -> None:
-    """Let the paired Telegram chats use elevated exec straight away.
+def _sync_paired_chats() -> None:
+    """patch_openclaw_config writes the paired chats on every update; this
+    covers a pairing made in between."""
+    if config := _read_openclaw_config():
+        household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
 
-    OpenClaw 2026.9 refuses elevated exec unless the sender is listed in
-    tools.elevated.allowFrom.telegram. patch_openclaw_config writes the paired
-    chats there on every update; this covers a pairing made in between.
-    """
-    import activation
-    ids = activation.telegram_paired_ids(OPENCLAW_DIR)
-    data = _read_openclaw_config()
-    elevated = (data.get("tools") or {}).get("elevated")
-    if not ids or not isinstance(elevated, dict) or elevated.get("enabled") is not True:
-        return
-    elevated.setdefault("allowFrom", {})["telegram"] = ids
-    with open(_OPENCLAW_CONFIG_PATH, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
+
+def connect_member(user: str, name: str, code: str) -> tuple[dict, int]:
+    """Give a household member their own agent, and let in the Telegram chat
+    that got this pairing code. The bot tells them when they are in.
+    Returns (json_body, http_status)."""
+    paired = activation.telegram_paired_ids(OPENCLAW_DIR)
+    if not paired:
+        return {"error": "Pair your own Telegram first, in the AI tab."}, 409
+    others = household_agents.chats(OPENCLAW_DIR)
+    if user in others or user == owner_person():
+        return {"error": f"{name} already has an assistant."}, 409
+    if household_agents.agent_id(user) in map(household_agents.agent_id, others):
+        return {"error": f"The sign-in name {user} is too close to another person's."}, 409
+    code = (code or "").strip().upper()
+    chat = household_agents.pending_chat(OPENCLAW_DIR, code)
+    if not chat:
+        return {"error": f"The bot does not know this code. If it is over an hour old, "
+                         f"{name} gets a new one by writing to the bot again."}, 400
+    if not _local_nc_accounts(user):
+        ok_, msg = bootstrap_local_nextcloud(user)
+        if not ok_:
+            return {"error": f"Could not connect {name}'s files: {msg}"}, 502
+    _give_files(user)
+    config = _read_openclaw_config()
+    household_agents.bind(config, user, name, chat)
+    _personal_servers(config, user)
+    household_agents.write(config, OPENCLAW_DIR, [*paired, chat])
+    threading.Thread(target=_let_in, args=(user, code), daemon=True).start()
+    return {"status": "connecting", "hint": f"The bot tells {name} in a moment that they can write. Do not wait for it."}, 202
+
+
+def _give_files(user: str) -> None:
+    """A member's files on this box belong to their agent only."""
+    accounts = _load_nc_accounts()
+    ours = _local_nc_accounts(user)
+    for account in accounts:
+        if account in ours:
+            account["person"] = user
+    _save_nc_accounts(accounts)
+
+
+def _let_in(user: str, code: str) -> None:
+    """Approve a member once the gateway knows their agent. It takes the new
+    openclaw.json only when no agent is answering, and the owner's is while
+    they connect somebody by chat. Until then the member's messages would
+    reach the owner's agent."""
+    agent = household_agents.agent_id(user)
+    for _ in range(100):
+        try:
+            running = _openclaw_cli(["gateway", "call", "agents.list", "--json"], timeout=30).stdout
+        except subprocess.TimeoutExpired:
+            continue
+        if f'"{agent}"' in running:
+            body, status = _approve_pairing("telegram", code)
+            if status == 200:
+                return
+            logging.warning("could not let %s in: %s", user, body)
+            break
+        time.sleep(2)
+    disconnect_member(user)
+
+
+def owner_person() -> str:
+    """The household member who is also the owner, by sign-in name, or ""."""
+    return next((a["user"] for a in _load_nc_accounts() if a.get("owner")), "")
+
+
+def connect_owner(user: str, name: str) -> tuple[dict, int]:
+    """The owner is also this household member. A Telegram account can talk to
+    one agent only, so the owner's own agent gets the member's files."""
+    if user in household_agents.people(_read_openclaw_config()):
+        return {"error": f"{name} already has an assistant. Disconnect it first."}, 409
+    if owner_person() not in ("", user):
+        return {"error": f"You are {owner_person()} already. Disconnect that first."}, 409
+    if not _local_nc_accounts(user):
+        ok_, msg = bootstrap_local_nextcloud(user)
+        if not ok_:
+            return {"error": f"Could not connect {name}'s files: {msg}"}, 502
+    accounts = _load_nc_accounts()
+    ours = _local_nc_accounts(user)
+    for account in accounts:
+        if account in ours:
+            account["owner"] = True
+    _save_nc_accounts(accounts)
+    reconcile_one("nextcloud")
+    return {"status": "connected", "hint": f"Your files are now those of {user} too."}, 200
+
+
+def disconnect_member(user: str, forget: bool = False) -> None:
+    """End a member's Telegram chat. `forget` also deletes what their agent
+    knows; without it, a later connect_member finds it again."""
+    config = _read_openclaw_config()
+    if chat := household_agents.people(config).get(user):
+        household_agents.revoke(OPENCLAW_DIR, chat)
+        household_agents.unbind(config, user)
+        household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
+    for account in _local_nc_accounts(user):
+        remove_nc_account(account["name"])
+    if forget:
+        for account in _load_email_accounts(user):
+            remove_email_account(account["name"], user)
+        if user in _email_people():
+            _save_email_channel(None, user)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(_signup_file(user))
+    agent = household_agents.agent_id(user)
+    if forget and os.path.isdir(os.path.join(OPENCLAW_DIR, f"workspace-{agent}")):
+        # OpenClaw's delete also ends their reminders. It moves files to a
+        # trash folder, so the files go first.
+        for folder in (f"workspace-{agent}", os.path.join("agents", agent)):
+            shutil.rmtree(os.path.join(OPENCLAW_DIR, folder), ignore_errors=True)
+        if not _openclaw_isolated():
+            _openclaw_cli(["agents", "delete", agent, "--force"], timeout=60)
+
 
 # ---------------------------------------------------------------------------
 # Flask routes
@@ -1625,6 +2011,8 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         body = request.get_json(silent=True) or {}
         user = (body.get("user") or "").strip() or None
         password = body.get("password") or None
+        if user and not password and user != _read_env().get("NEXTCLOUD_ADMIN_USER"):
+            return jsonify({"error": f"password is required for non-admin user '{user}'"}), 400
         ok_, msg = bootstrap_local_nextcloud(user=user, password=password)
         if not ok_:
             return jsonify({"error": msg}), 400
@@ -1674,41 +2062,72 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         return jsonify(_ping_mcp("self"))
 
     # ---- Email -------------------------------------------------------------
+    def _whose(body: dict) -> tuple[str, str]:
+        """(household member whose agent this is for, or "" for the owner's; error)"""
+        user = str(body.get("person") or "").strip()
+        if user in ("", owner_person()):
+            return "", ""
+        if user not in household_agents.people(_read_openclaw_config()):
+            return "", f"{user} has no assistant. Connect one in Household first."
+        return user, ""
+
+    def _email_changed(person: str) -> None:
+        if person:
+            config = _read_openclaw_config()
+            _personal_servers(config, person)
+            household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
+        else:
+            reconcile_one("email")
+            _apply_nextcloud_mail_in_background()
+
     def email_add():
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
+        person, err = _whose(body)
+        if err:
+            return jsonify({"error": err}), 400
         flag = body.get("agent_mailbox")
+        user, imap_host = body.get("user", "").strip(), body.get("imap_host", "").strip()
+        password = body.get("password", "")
+        if not imap_host and normalize_email(user).endswith(("@gmail.com", "@googlemail.com")):
+            imap_host = "imap.gmail.com"
+        gmail = imap_host == "imap.gmail.com"
+        if gmail:
+            password = "".join(password.split())  # Google shows it in groups of four
+            flag = bool(flag)  # nobody said it is the agent's own: it is the owner's
+            problem = _gmail_login_problem(user, password)
+            if problem:
+                return jsonify({"error": problem}), 400
         ok_, msg = add_email_account(
-            name=body.get("name", "").strip(),
-            user=body.get("user", "").strip(),
-            imap_host=body.get("imap_host", "").strip(),
+            name=body.get("name", "").strip() or user,
+            user=user,
+            imap_host=imap_host,
             imap_port=int(body.get("imap_port") or 993),
-            smtp_host=body.get("smtp_host", "").strip(),
+            smtp_host=body.get("smtp_host", "").strip() or ("smtp.gmail.com" if gmail else ""),
             smtp_port=int(body.get("smtp_port") or 587),
-            password=body.get("password", ""),
+            password=password,
             agent_mailbox=None if flag is None else bool(flag),
+            person=person,
         )
         if not ok_:
             return jsonify({"error": msg}), 400
-        reconcile_one("email")
-        _apply_nextcloud_mail_in_background()
-        return jsonify({"status": "added"})
+        _email_changed(person)
+        return jsonify({"status": msg})
 
     def email_remove():
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
-        if not remove_email_account(body.get("name", "")):
+        person, err = _whose(body)
+        if err:
+            return jsonify({"error": err}), 400
+        if not remove_email_account(body.get("name", ""), person):
             return jsonify({"error": "account not found"}), 404
-        reconcile_one("email")
-        _apply_nextcloud_mail_in_background()
+        _email_changed(person)
         return jsonify({"status": "removed"})
 
     def email_agent_mailbox():
-        # Dashboard session only — copy email_add. Do not use
-        # _require_session_or_bearer: the self-MCP proxy would let the
-        # agent rename the house Gmail as its own.
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
@@ -1728,6 +2147,13 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
         enabled = bool(body.get("enabled"))
+        person, err = _whose(body)
+        if err:
+            return jsonify({"error": err}), 400
+        if person:
+            _save_email_channel({**_load_email_channel(person), "send_direct": enabled}, person)
+            _email_changed(person)
+            return jsonify({"status": "ok", "enabled": enabled})
         # One-key write through app.update_env_var so a PHC hash already
         # quoted in .env is not round-tripped unquoted. A full-file dump
         # via _read_env() (which strips quotes) is what made
@@ -1743,21 +2169,57 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         _refresh_email_mcp()
         return jsonify({"status": "ok", "enabled": enabled})
 
-    def email_owner_set():
-        # Dashboard session only, like the agent-mailbox flag. email.send_owner
-        # may skip the send_direct toggle only because the agent cannot pick
-        # this address; a bearer path would make it an exfiltration route.
+    def _owner_address(raw: str) -> tuple[str, str]:
+        """(address, "") or ("", why not)."""
+        addr = normalize_email(raw)
+        if raw and ("@" not in addr or "." not in addr.rsplit("@", 1)[-1]):
+            return "", "That is not an email address."
+        if addr and addr in agent_mailbox_addrs(_all_email_accounts()):
+            return "", "That is the agent's own mailbox. Use your personal address."
+        return addr, ""
+
+    def email_create():
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
-        raw = (body.get("owner_email") or "").strip()
-        addr = normalize_email(raw)
-        if raw and ("@" not in addr or "." not in addr.rsplit("@", 1)[-1]):
-            return jsonify({"error": "That is not an email address."}), 400
+        person, err = _whose(body)
+        if err:
+            return jsonify({"error": err}), 400
+        owner, err = _owner_address((body.get("owner_email") or "").strip() or ("" if person else owner_email()))
+        err = err or ("" if owner else "Enter your own email address. The code goes there.")
+        err = err or create_agent_address(owner, person)
+        if err:
+            return jsonify({"error": err}), 400
+        return jsonify({"status": "code_sent", "owner_email": owner,
+                        "address": pending_agent_address(person)["address"]})
+
+    def email_create_confirm():
+        if not session.get("authenticated"):
+            return jsonify({"error": "unauthenticated"}), 401
+        body = request.get_json(silent=True) or {}
+        person, err = _whose(body)
+        pending = pending_agent_address(person)
+        err = err or confirm_agent_address(str(body.get("code") or ""), person)
+        if err:
+            return jsonify({"error": err}), 400
+        if not person:
+            from app import update_env_var
+            update_env_var("NOTIFY_EMAIL", pending["owner_email"])
+            _refresh_email_mcp()  # when another account had it wired already
+        _email_changed(person)
+        return jsonify({"status": "connected", "address": pending["address"],
+                        "owner_email": pending["owner_email"],
+                        "test_error": send_owner_test(pending["owner_email"],
+                                                      _system_sender(_load_email_accounts(person)), person)})
+
+    def email_owner_set():
+        if not session.get("authenticated"):
+            return jsonify({"error": "unauthenticated"}), 401
+        body = request.get_json(silent=True) or {}
+        addr, err = _owner_address((body.get("owner_email") or "").strip())
+        if err:
+            return jsonify({"error": err}), 400
         accounts = _load_email_accounts()
-        if addr and addr in agent_mailbox_addrs(accounts):
-            return jsonify({"error": "That is the agent's own mailbox. "
-                                     "Use your personal address."}), 400
         from app import update_env_var
         if not update_env_var("NOTIFY_EMAIL", addr):
             return jsonify({"error": "could not update .env"}), 500
@@ -1840,19 +2302,16 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         name = (body.get("name") or "").strip()
         if not name:
             return jsonify({"error": "name required"}), 400
-        # Whitelist what can be restarted via the agent. Critical infra
-        # (db, the dashboard itself) is intentionally absent.
-        allowed = {"nextcloud", "homeassistant", "vaultwarden", "caddy", "redis"}
-        if name not in allowed:
-            return jsonify({"error": f"service '{name}' is not restartable from the agent"}), 403
         try:
-            subprocess.run(
+            proc = subprocess.run(
                 ["docker", "compose", "-f",
-                 os.path.join(INSTALL_DIR, "docker-compose.yml"), "restart", name],
-                capture_output=True, timeout=60,
+                 os.path.join(INSTALL_DIR, "docker-compose.yml"), "restart", "--", name],
+                capture_output=True, text=True, timeout=60,
             )
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+        if proc.returncode != 0:
+            return jsonify({"error": proc.stderr.strip()[-300:] or "restart failed"}), 400
         logging.info("Self-MCP restarted service: %s", name)
         return jsonify({"status": "restarted", "service": name})
 
@@ -1913,36 +2372,29 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         payload, code = activation_household_list()
         return jsonify(payload), code
 
-    def self_household_add():
-        # Files only. Vault and HA stay a dashboard tick — HA is whole-house.
+    def self_settings():
         if not _check_bearer():
             return jsonify({"error": "unauthorised"}), 401
-        from app import create_household_member
+        from flask import current_app
+        import agent_settings
+        if request.method == "GET":
+            return jsonify(agent_settings.catalog())
         body = request.get_json(silent=True) or {}
-        name = (body.get("name") or "").strip()
-        user = (body.get("user") or name).strip().lower().replace(" ", "")
-        payload, code = create_household_member(name, user, ["files"], pair=False)
-        if isinstance(payload, dict):
-            payload = {k: v for k, v in payload.items() if k not in ("password", "qr")}
+        payload, code = agent_settings.run(current_app, body.get("name"), body.get("values"))
         return jsonify(payload), code
 
     def self_ca():
         if not _check_bearer():
             return jsonify({"error": "unauthorised"}), 401
-        import activation as act
+        import names
         from app import caddy_ca_pem
-        _pem, err, status = caddy_ca_pem()
+        pem, err, status = caddy_ca_pem()
         if status != 200:
             return jsonify({"ok": False, "error": err}), status
         return jsonify({
             "ok": True,
-            "filename": "homebrain-ca.pem",
-            "download": "/api/vault/local-ca",
-            "names": list(act.LAN_NAMES),
-            "hint": (
-                "The owner downloads this box's certificate from the "
-                "dashboard. Do not paste it in chat."
-            ),
+            "pem": pem.decode(),
+            "names": names.HOME,
             "ios_hint": (
                 "After install, enable full trust in Settings → General → "
                 "About → Certificate Trust Settings."
@@ -2005,7 +2457,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
             return jsonify({"error": "Send a generation request."}), 400
         body = dict(body)
         kind = body.pop("kind", "picture")
-        result, code = submit_media(body, kind, source="mcp")
+        result, code = submit_media(body, kind, source="mcp", person=body.pop("person", None))
         return jsonify(result), code
 
     def self_media_job(job_id):
@@ -2071,6 +2523,14 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
                      "email_add",
                      limiter.limit("5 per minute")(email_add),
                      methods=["POST"])
+    app.add_url_rule("/api/integrations/email/create",
+                     "email_create",
+                     limiter.limit("5 per minute")(email_create),
+                     methods=["POST"])
+    app.add_url_rule("/api/integrations/email/create/confirm",
+                     "email_create_confirm",
+                     limiter.limit("10 per minute")(email_create_confirm),
+                     methods=["POST"])
     app.add_url_rule("/api/integrations/email/remove",
                      "email_remove", email_remove, methods=["POST"])
     app.add_url_rule("/api/integrations/email/send-direct-toggle",
@@ -2123,10 +2583,8 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
                      methods=["POST"])
     app.add_url_rule("/api/integrations/self/household",
                      "self_household_list", self_household_list, methods=["GET"])
-    app.add_url_rule("/api/integrations/self/household",
-                     "self_household_add",
-                     limiter.limit("10 per minute")(self_household_add),
-                     methods=["POST"])
+    app.add_url_rule("/api/integrations/self/settings",
+                     "self_settings", self_settings, methods=["GET", "POST"])
     app.add_url_rule("/api/integrations/self/ca",
                      "self_ca", self_ca, methods=["GET"])
 
@@ -2165,33 +2623,47 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
         return jsonify({"status": "ok", **email_channel_status()})
 
     def telegram_add():
+        """Link a bot. With nobody paired, the owner also proves which Telegram
+        account is theirs: the first call returns a link with a secret, and
+        the calls with that `start` wait until somebody has opened it."""
         if not session.get("authenticated"):
             return jsonify({"error": "unauthenticated"}), 401
         body = request.get_json(silent=True) or {}
-        token = (body.get("token") or "").strip()
+        token, start = (body.get("token") or "").strip(), body.get("start") or ""
+        paired = activation.telegram_paired_ids(OPENCLAW_DIR)
+        linked = (_read_openclaw_config().get("channels") or {}).get("telegram") or {}
+        if start and paired:
+            return jsonify({"status": "linked"})
+        if start:
+            chat = _telegram_start(linked.get("botToken", ""), start)
+            if not chat:
+                return jsonify({"status": "waiting"})
+            household_agents.allow(OPENCLAW_DIR, chat)
+            _write_openclaw_channel("telegram", {**linked, "enabled": True})
+            _sync_paired_chats()
+            _openclaw_daemon_restart()
+            return jsonify({"status": "linked"})
+        token = token or linked.get("botToken", "")
         if not token:
             return jsonify({"error": "Bot token is required"}), 400
-        validation = _validate_telegram_token(token)
-        if not validation["ok"]:
-            return jsonify({"error": validation["error"]}), 400
-        _write_openclaw_channel("telegram", {
-            "enabled": True,
-            "botToken": token,
-            "dmPolicy": "pairing",
-        })
-        _openclaw_daemon_restart()
-        return jsonify({
-            "status": "linked",
-            "bot_name": validation.get("bot_name", ""),
-            "bot_username": validation.get("bot_username", ""),
-        })
-
-    def telegram_pair():
-        if not session.get("authenticated"):
-            return jsonify({"error": "unauthenticated"}), 401
-        body = request.get_json(silent=True) or {}
-        payload, status = _approve_pairing("telegram", body.get("code", ""))
-        return jsonify(payload), status
+        bot = _validate_telegram_token(token)
+        if not bot["ok"]:
+            return jsonify({"error": bot["error"]}), 400
+        # Off until the owner is in: Telegram gives messages to one listener only.
+        _write_openclaw_channel("telegram", {**linked, "enabled": bool(paired), "botToken": token,
+                                             "dmPolicy": "pairing"})
+        if paired:
+            _openclaw_daemon_restart()
+            return jsonify({"status": "linked"})
+        start = secrets.token_urlsafe(24)
+        url = f"https://t.me/{bot['bot_username']}?start={start}"
+        from app import NextcloudError, qr_code
+        try:
+            qr = qr_code(url)
+        except NextcloudError as e:
+            return jsonify({"error": str(e)}), 502
+        return jsonify({"status": "open", "url": url, "qr": qr, "start": start,
+                        "hint": "The owner opens url and taps Start. Then call again with start."})
 
     def telegram_remove():
         if not session.get("authenticated"):
@@ -2204,11 +2676,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
                      "channels_status", channels_status, methods=["GET"])
     app.add_url_rule("/api/channels/telegram/add",
                      "telegram_add",
-                     limiter.limit("5 per minute")(telegram_add),
-                     methods=["POST"])
-    app.add_url_rule("/api/channels/telegram/pair",
-                     "telegram_pair",
-                     limiter.limit("10 per minute")(telegram_pair),
+                     limiter.limit("60 per minute")(telegram_add),
                      methods=["POST"])
     app.add_url_rule("/api/channels/telegram/remove",
                      "telegram_remove", telegram_remove, methods=["POST"])
@@ -2226,6 +2694,9 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
     # does the work, the rest no-op. Idempotent on subsequent boots once the
     # self-MCP is wired.
     threading.Thread(target=_startup_wire_if_needed, daemon=True).start()
+    threading.Thread(target=_startup_personal_servers, daemon=True).start()
+    if _read_env().get("AGENT_SERVICES_CONNECTED") != "true":
+        threading.Thread(target=_startup_connect_own_services, daemon=True).start()
     # Write agent_mailbox onto existing email_accounts.json so MCP / the
     # watcher see the migrated flag without waiting for a dashboard click.
     try:
@@ -2263,6 +2734,35 @@ def _browser_wiring_stale() -> bool:
         return want != (MCP_NAMES["browser"] in _openclaw_wired_names())
     except Exception:
         return False
+
+
+def _startup_personal_servers() -> None:
+    """An older version let all agents open the accounts of everybody."""
+    config = _read_openclaw_config()
+    wired = (config.get("mcp") or {}).get("servers") or {}
+    old = [user for user in household_agents.people(config)
+           if household_agents.server(MCP_NAMES["email"], user) not in wired]
+    if not old or not _has_openclaw():
+        return
+    for user in old:
+        _give_files(user)
+        _personal_servers(config, user)
+    household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
+
+
+def _startup_connect_own_services() -> None:
+    """At boot, the services of the box can need some minutes."""
+    if not _has_openclaw():
+        return
+    for _ in range(20):
+        try:
+            if connect_own_services():
+                for key in ("homeassistant", "nextcloud"):
+                    reconcile_one(key)
+                return
+        except Exception as e:
+            logging.warning("agent: could not connect the box's services: %s", e)
+        time.sleep(30)
 
 
 def _startup_wire_if_needed() -> None:

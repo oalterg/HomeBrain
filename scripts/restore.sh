@@ -345,6 +345,12 @@ if [[ "${HAS_OPENCLAW_WORKSPACE}" == "true" ]]; then
         "${TMP_DIR}/openclaw_workspace/" \
         "${HOMEBRAIN_HOME}/.openclaw/workspace/"
     chown -R "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "${HOMEBRAIN_HOME}/.openclaw/workspace"
+    for ws in "${TMP_DIR}"/openclaw_members/workspace-member-*/; do
+        [[ -d "$ws" ]] || continue
+        dest="${HOMEBRAIN_HOME}/.openclaw/$(basename "$ws")"
+        rsync -a --delete --quiet "$ws" "$dest/"
+        chown -R "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "$dest"
+    done
     log_info "OpenClaw workspace restored."
 fi
 

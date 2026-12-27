@@ -24,7 +24,7 @@ import fcntl
 from pathlib import Path
 from functools import wraps
 from datetime import datetime, timedelta
-from flask import Flask, render_template, jsonify, request, Response, session, abort, send_file, stream_with_context, g
+from flask import Flask, render_template, jsonify, redirect, request, Response, session, abort, send_file, stream_with_context, g
 import migration
 import restore_download
 import backup_crypto
@@ -33,6 +33,7 @@ import integrations
 import recovery
 import activation
 import household
+import household_agents
 import picture
 import media_jobs
 import vault_account
@@ -40,6 +41,7 @@ import vault_admin
 import owner_vault
 import member_escrow
 import mesh
+import names
 import nighttime
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -50,7 +52,9 @@ app = Flask(__name__)
 
 @app.before_request
 def protect_power_transition():
-    if request.method in ("GET", "HEAD", "OPTIONS") or "/nighttime" in request.path:
+    # self/settings calls another route, which takes the guard itself.
+    if (request.method in ("GET", "HEAD", "OPTIONS") or "/nighttime" in request.path
+            or request.path == "/api/integrations/self/settings"):
         return
     guard = nighttime.operation()
     try:
@@ -866,7 +870,7 @@ def inject_platform():
         product = {"product_name": "HomeBrain", "product_suffix": "Brain"}
     else:
         product = {"product_name": "HomeCloud", "product_suffix": "Cloud"}
-    return {"platform": product, "asset_v": ASSET_VERSION}
+    return {"platform": product, "asset_v": ASSET_VERSION, "names": names.NAMES}
 
 def get_factory_password():
     """Reads the factory password securely from config."""
@@ -1088,6 +1092,10 @@ sock = Sock(app)
 def security_middleware():
     # 1. Static Resources
     if request.endpoint == 'static' or request.path == '/favicon.ico':
+        return
+
+    # 1b. The short addresses: a redirect to a page with its own login.
+    if request.endpoint == 'go':
         return
     
     # 2. Universal Authentication Check
@@ -1434,14 +1442,23 @@ def get_lan_ip():
 
 
 def _is_lan_request():
-    """True when the browser reached the dashboard via a LAN address."""
+    """True when the browser reached the dashboard from the home network.
+
+    The browser writes the Host header and the private network passes it on
+    unchecked, so a home name proves nothing there. tailscaled hands requests
+    over on loopback and always sets X-Forwarded-For. Caddy, the home network's
+    way in, arrives over the Docker bridge, and the box's own tools forward
+    nothing.
+    """
     try:
         host = request.host.split(":", 1)[0].lower()
     except RuntimeError:
         return False
+    if request.remote_addr in ("127.0.0.1", "::1") and "X-Forwarded-For" in request.headers:
+        return False
     if host in ("localhost", "127.0.0.1", "[::1]"):
         return True
-    if host.endswith(".local"):
+    if host in names.HOME:
         return True
     if re.match(r"^10\.", host):
         return True
@@ -1864,8 +1881,8 @@ def index():
     # Names, not the request host: a raw IP is the dashboard only.
     lan_access = _is_lan_request()
     if local or lan_access:
-        nc_url = "https://nc-homebrain.local"
-        ha_url = "https://ha-homebrain.local"
+        nc_url = names.HOME_URLS["nextcloud"]
+        ha_url = names.HOME_URLS["homeassistant"]
     else:
         nc_url = f"https://{env.get('NEXTCLOUD_TRUSTED_DOMAINS', '')}"
         ha_url = f"https://{env.get('HA_TRUSTED_DOMAINS', '')}"
@@ -3104,13 +3121,25 @@ def point_mesh_at(dns_name):
     update_env_var("NEXTCLOUD_TRUSTED_DOMAINS", mesh.host_port(dns_name, "nextcloud") if on else "")
     update_env_var("HA_TRUSTED_DOMAINS", mesh.host_port(dns_name, "homeassistant") if on else "")
     update_env_var("VAULT_TRUSTED_DOMAINS", dns_name)
-    update_env_var("VAULT_DOMAIN", mesh.urls(dns_name)["vault"] if on else "https://vault-homebrain.local")
+    update_env_var("VAULT_DOMAIN", mesh.urls(dns_name)["vault"] if on else names.HOME_URLS["vault"])
 
 
 def _redeploy_for_mesh(task_name):
     subprocess.run(["chmod", "+x", SCRIPT_REDEPLOY])
     cmd = f"bash {SCRIPT_REDEPLOY} >> {LOG_FILES['setup']} 2>&1"
     return start_background_task(task_name, cmd, "setup")
+
+
+@app.route("/go/", defaults={"word": ""})
+@app.route("/go/<word>")
+def go(word):
+    """http://homebrain/nc/ as Caddy hands it over: on to the app's address.
+
+    An unknown word is the dashboard. In local mode a bare name can still
+    arrive, from a router that hands out device names.
+    """
+    urls = names.HOME_URLS if is_local_mode() else mesh.urls(get_env_config()["MESH_DOMAIN"])
+    return redirect(urls[names.SHORT.get(word.lower(), "dashboard")])
 
 
 @app.route("/api/mesh/status")
@@ -3238,6 +3267,13 @@ def mesh_sign():
     return jsonify(res), (400 if res.get("error") else 200)
 
 
+@app.route("/api/mesh/deny", methods=["POST"])
+@limiter.limit("20 per minute")
+def mesh_deny():
+    res = mesh.lock_deny((request.get_json(silent=True) or {}).get("nodekey", ""))
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
 @app.route("/api/mesh/disconnect", methods=["POST"])
 @limiter.limit("3 per minute")
 def mesh_disconnect():
@@ -3320,16 +3356,7 @@ def manage_zigbee():
                 os.remove(OVERRIDE_FILE)
             message = "Zigbee device removed."
         else:
-            # Generate the override YAML. 
-            # This ensures HA gets the device even if the main compose doesn't have it.
-            yaml_content = f"""
-services:
-  homeassistant:
-    devices:
-      - {device}:{device}
-"""
-            with open(OVERRIDE_FILE, "w") as f:
-                f.write(yaml_content.strip())
+            subprocess.run(["bash", SCRIPT_UTILITIES, "ha_stick", device], check=True)
             message = f"Zigbee device set to {device}."
 
         # Robust Restart Logic:
@@ -3397,6 +3424,21 @@ def trigger_upgrade():
     if not start_background_task("OS Upgrade", cmd, "setup"):
         return jsonify({"error": "Task running"}), 409
     return jsonify({"status": "started"})
+
+
+@app.route("/api/system/briefing", methods=["GET", "POST"])
+@limiter.limit("30 per minute")
+def morning_briefing():
+    import briefing
+    body = None
+    if request.method == "POST":
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Send a JSON object."), 400
+    try:
+        return jsonify(briefing.settings(get_env_config(), body, has_gpu=has_gpu()))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @app.route("/api/system/nighttime", methods=["GET", "POST"])
@@ -3841,7 +3883,7 @@ def media_capabilities():
     }
 
 
-def submit_media(body, kind, source="dashboard"):
+def submit_media(body, kind, source="dashboard", person=None):
     error = picture.prompt_error(body)
     if error:
         return {"error": error}, 400
@@ -3856,9 +3898,15 @@ def submit_media(body, kind, source="dashboard"):
         request_id = secrets.token_hex(16)
     if not isinstance(request_id, str) or not media_jobs.REQUEST_ID.fullmatch(request_id):
         return {"error": "request_id must be 8–100 letters, digits, underscores or hyphens."}, 400
-    target = media_jobs.delivery_target() if source == "mcp" else ""
+    target = ""
+    if person:
+        target = media_jobs.member_targets().get(person)
+        if not target:
+            return {"error": f"{person} has no assistant. person is a sign-in name, or left out for the owner."}, 400
+    elif source == "mcp":
+        target = media_jobs.delivery_target()
     if source == "mcp" and not target:
-        return {"error": "Choose a paired Telegram recipient in the dashboard's Media delivery settings first."}, 409
+        return {"error": "Connect your Telegram in the dashboard's AI tab first."}, 409
     ready = (video_ready() if kind == "video" else picture_ready()) if model == picture.default_model(kind) else picture.runtime_ready(get_platform(), kind=kind, model=model)
     if not ready:
         return {"error": f"{picture.MODELS[model]['name']} is not available on this box."}, 404
@@ -4373,13 +4421,13 @@ def _vault_public_url():
     env = get_env_config()
     if not is_local_mode() and not _is_lan_request():
         return env.get("VAULT_DOMAIN", "")
-    return "https://vault-homebrain.local"
+    return names.HOME_URLS["vault"]
 
 
 def _ha_public_url():
     env = get_env_config()
     if is_local_mode() or _is_lan_request():
-        return "https://ha-homebrain.local"
+        return names.HOME_URLS["homeassistant"]
     domain = env.get("HA_TRUSTED_DOMAINS", "")
     return f"https://{domain}" if domain else ""
 
@@ -4541,7 +4589,7 @@ def _vault_bw_url():
     leaves the box. Talking to the away-from-home VAULT_DOMAIN would leave
     the box and present the wrong cert.
     """
-    return "https://vault-homebrain.local"
+    return names.HOME_URLS["vault"]
 
 
 def _vault_bw_executable():
@@ -4842,7 +4890,7 @@ def vault_docs_status():
         if info["e2ee_enabled"] and info["folder_exists"]:
             base = ""
             if is_local_mode():
-                base = "https://nc-homebrain.local"
+                base = names.HOME_URLS["nextcloud"]
             else:
                 base = f"https://{env.get('NEXTCLOUD_TRUSTED_DOMAINS', '')}"
             info["folder_url"] = f"{base}/apps/files/?dir=/Documents%20(Encrypted)"
@@ -5601,12 +5649,12 @@ def nc_client_url(env):
     about this box's certificate unless its CA has been installed."""
     if env.get("MESH_DOMAIN"):
         if env.get("DEPLOYMENT_MODE") == "local":
-            return "https://nc-homebrain.local", False
+            return names.HOME_URLS["nextcloud"], False
         return mesh.urls(env["MESH_DOMAIN"])["nextcloud"], True
     domains = env.get("NEXTCLOUD_TRUSTED_DOMAINS", "").split()
     if domains:
         return f"https://{domains[0]}", True
-    return "https://nc-homebrain.local", False
+    return names.HOME_URLS["nextcloud"], False
 
 
 # Nextcloud's built-in preview list, plus HEIC. Kept whole because setting the
@@ -5649,6 +5697,19 @@ def ensure_photo_settings():
                "--value", provider)
 
 
+def qr_code(text):
+    try:
+        qr = subprocess.run(
+            ["qrencode", "-t", "SVG", "-m", "1", "-o", "-"],
+            input=text, capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+    except FileNotFoundError:
+        raise NextcloudError("qrencode is not installed — run a system update")
+    except subprocess.CalledProcessError as e:
+        raise NextcloudError(f"Could not draw the QR code: {e.stderr[:200]}")
+    return "data:image/svg+xml;base64," + base64.b64encode(qr.encode()).decode()
+
+
 def pairing_payload(user, password, env):
     """Mint a single-phone app password and draw it as a login QR code.
 
@@ -5678,18 +5739,7 @@ def pairing_payload(user, password, env):
         raise NextcloudError("Nextcloud returned an unexpected app password")
 
     url, remote = nc_client_url(env)
-    try:
-        qr = subprocess.run(
-            ["qrencode", "-t", "SVG", "-m", "1", "-o", "-"],
-            input=f"nc://login/server:{url}&user:{user}&password:{token}",
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout
-    except FileNotFoundError:
-        raise NextcloudError("qrencode is not installed — run a system update")
-    except subprocess.CalledProcessError as e:
-        raise NextcloudError(f"Could not draw the QR code: {e.stderr[:200]}")
-
-    return {"qr": "data:image/svg+xml;base64," + base64.b64encode(qr.encode()).decode(),
+    return {"qr": qr_code(f"nc://login/server:{url}&user:{user}&password:{token}"),
             "url": url, "user": user, "remote": remote,
             "needs_mesh_app": remote and mesh_apps_private(env)}
 
@@ -6089,7 +6139,11 @@ def list_household_members():
         reserved=RESERVED_MEMBERS, sealed_uids=member_escrow.sealed_uids(),
         vault_known=vault_known, ha_known=ha_known,
         owner_vault_id=env.get("VAULT_OWNER_ID", ""), nc_known=accounts is not None)
+    assistants = household_agents.chats(integrations.OPENCLAW_DIR)
+    owner_person = integrations.owner_person()
     for member in roster["members"]:
+        member["is_owner"] = member["user"] == owner_person
+        member["assistant"] = member["is_owner"] or member["user"] in assistants
         if member["vault"]:
             member["vault_email"] = vault_account.vault_email(member["user"])
     roster["errors"] = errors
@@ -6108,6 +6162,7 @@ def list_household_members():
         "vault_known": vault_known,
         "ha_known": ha_known,
         "backup_unlock": bool(env.get("RECOVERY_BACKUP_KEY")),
+        "assistant": bool(activation.telegram_paired_ids(integrations.OPENCLAW_DIR)),
         "url": nc_client_url(env)[0],
         "needs_mesh_app": bool(env.get("MESH_DOMAIN")) and env.get("DEPLOYMENT_MODE") != "local",
         **member_app_urls(env),
@@ -6269,15 +6324,10 @@ def _taken_in_home_assistant(user, env):
 
 
 @account_mutation
-def create_household_member(name, user, services, pair=True):
+def create_household_member(name, user, services):
     """Create a person. Files always; vault and home only if in services.
 
-    Returns (payload_dict, http_status). The dashboard and the self-MCP
-    share this so the agent cannot mint a different shape of account.
-
-    pair=False skips the one-time QR and password. The agent path uses
-    that so a household password never reaches Telegram; the owner
-    issues the sheet from Household → New password.
+    Returns (payload_dict, http_status).
     """
     if not MEMBER_ID.match(user) or user in RESERVED_MEMBERS:
         return {"error": "Use 2-32 letters or digits — no spaces"}, 400
@@ -6330,7 +6380,7 @@ def create_household_member(name, user, services, pair=True):
             return {"error": (proc.stderr.strip() or proc.stdout.strip()
                               or "Could not add the user")[:200]}, 400
         ensure_photo_settings()
-        payload = pairing_payload(user, password, env) if pair else {"user": user}
+        payload = pairing_payload(user, password, env)
         results["files"] = "ok"
     except NextcloudError as e:
         if sealed_here:
@@ -6355,13 +6405,7 @@ def create_household_member(name, user, services, pair=True):
     payload["services"] = results
     payload["vault_email"] = vault_account.vault_email(user)
     payload.update(member_app_urls(env))
-    if pair:
-        payload["password"] = password
-    else:
-        payload["hint"] = (
-            "Password is on the dashboard Household tab — New password. "
-            "It is not sent in chat."
-        )
+    payload["password"] = password
     return payload, 200
 
 
@@ -6566,6 +6610,46 @@ def reset_household_password(user):
     return jsonify(payload)
 
 
+@app.route("/api/household/assistant")
+def household_assistant_bot():
+    """Where a person starts: the bot, for their own phone."""
+    bot = integrations.telegram_bot()
+    if not bot["ok"]:
+        return jsonify({"error": f"Telegram does not answer for your bot: {bot['error']}"}), 502
+    url = f"https://t.me/{bot['bot_username']}"
+    try:
+        return jsonify({"url": url, "qr": qr_code(url)})
+    except NextcloudError as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/household/assistant/waiting")
+def household_assistant_waiting():
+    return jsonify({"people": household_agents.waiting(integrations.OPENCLAW_DIR)})
+
+
+@app.route("/api/household/members/<user>/assistant", methods=["POST", "DELETE"])
+@limiter.limit("10 per minute")
+@account_mutation
+def household_member_assistant(user):
+    if not_a_member(user, get_env_config()):
+        return jsonify({"error": "Not a household member"}), 400
+    if request.method == "DELETE":
+        integrations.disconnect_member(user)
+        return jsonify({"status": "disconnected"})
+    try:
+        info = nc_occ_json("user:info", user)
+    except NextcloudError:
+        return jsonify({"error": "They need a Files account first."}), 400
+    values = request.get_json(silent=True) or {}
+    name = info.get("display_name") or user
+    if str(values.get("owner")).lower() == "true":
+        body, status = integrations.connect_owner(user, name)
+    else:
+        body, status = integrations.connect_member(user, name, values.get("code", ""))
+    return jsonify(body), status
+
+
 @app.route("/api/household/members/<user>", methods=["DELETE"])
 @limiter.limit("10 per minute")
 @account_mutation
@@ -6646,6 +6730,7 @@ def delete_household_member(user):
             still = True
     if not still:
         member_escrow.drop(user)
+        integrations.disconnect_member(user, forget=True)
     failed = [k for k, v in results.items() if v != "ok"]
     if failed:
         # "removed" while their vault account is still there is the sentence
@@ -7184,3 +7269,5 @@ def resume_incomplete_setup():
 
 # Start resume check in background on app load
 threading.Thread(target=resume_incomplete_setup, daemon=True).start()
+if os.path.basename(sys.argv[0]) == "gunicorn":  # not in tests: it changes the real network
+    threading.Thread(target=mesh.watch_shared, daemon=True).start()

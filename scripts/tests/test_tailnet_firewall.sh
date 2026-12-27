@@ -4,7 +4,8 @@
 # touched, and a real tailscale0 on the host does not matter.
 #
 # scripts/tailnet_firewall.sh with the kernel's own filtering: a client on
-# tailscale0 reaches the app ports and nothing else, SSH only with the
+# tailscale0 reaches the app ports and the short addresses' port 80 and nothing
+# else (not Caddy's 443), SSH only with the
 # developer option, a client on the LAN is not touched, and connections the box
 # opens over the private network still get their replies. IPv4 and IPv6.
 #
@@ -55,7 +56,7 @@ client ip addr add 172.29.251.2/30 dev hb-tsfw-lanp
 client ip link set hb-tsfw-tsp up
 client ip link set hb-tsfw-lanp up
 
-# Listeners on the box: an app port, an unpublished port and SSH's port.
+# Listeners on the box: an app port, Caddy's two, an unpublished port and SSH's.
 listen() {  # listen <port>: a TCP server on every address of the box
     box python3 - "$1" > "$TMP/listen-$1.log" 2>&1 <<'PY' &
 import socket, sys
@@ -72,6 +73,8 @@ PY
     pids+=($!)
 }
 listen 22
+listen 80
+listen 443
 listen 9443
 listen 8099
 # A server on the client, for a connection the box opens itself.
@@ -101,9 +104,13 @@ else
 fi
 
 expect_open   100.64.250.1 9443 "private network reaches an app port"
+expect_open   100.64.250.1 80 "private network reaches the short addresses"
+expect_closed 100.64.250.1 443 "private network does not reach the LAN names on 443"
 expect_closed 100.64.250.1 8099 "private network does not reach an unpublished port"
 expect_closed 100.64.250.1 22 "private network does not reach SSH"
 expect_open   fd7a:115c:a1e0:fa::1 9443 "private network reaches an app port over IPv6"
+expect_open   fd7a:115c:a1e0:fa::1 80 "private network reaches the short addresses over IPv6"
+expect_closed fd7a:115c:a1e0:fa::1 443 "private network does not reach the LAN names on 443 over IPv6"
 expect_closed fd7a:115c:a1e0:fa::1 8099 "private network does not reach an unpublished port over IPv6"
 expect_closed fd7a:115c:a1e0:fa::1 22 "private network does not reach SSH over IPv6"
 expect_open   172.29.251.1 8099 "the LAN is not filtered"

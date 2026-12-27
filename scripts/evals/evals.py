@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import copy
 import fcntl
 import glob
@@ -24,13 +25,16 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -103,7 +107,8 @@ def strip_secrets(cfg: dict) -> dict:
     cfg.pop("channels", None)
     cfg.pop("gateway", None)
     servers = (cfg.get("mcp") or {}).get("servers") or {}
-    cfg["mcp"] = {"servers": {name: {"command": "true"} for name in servers}}
+    # Without the copies that household members' agents have on that box.
+    cfg["mcp"] = {"servers": {name: {"command": "true"} for name in servers if not re.search(r"-[0-9a-f]{8}$", name)}}
 
     def walk(o, key="", ids=False):
         ids = ids or "allowfrom" in key.lower()  # everything under an allowFrom holds chat ids
@@ -178,13 +183,57 @@ def seed_workspace(ws: Path, files: dict) -> None:
         (ws / rel).write_text(text)
 
 
+# --- the owner's Telegram ----------------------------------------------------------
+
+class FakeTelegram(BaseHTTPRequestHandler):
+    """Enough of the Bot API for a gateway to run its Telegram channel and to
+    send: nobody writes, and every message arrives, in server.sent. A job run
+    gets the message tool only when a channel exists."""
+    OWNER = "100000001"  # what strip_secrets makes of every chat id
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        method, result = self.path.split("?")[0].rsplit("/", 1)[-1], True
+        if method == "getMe":
+            result = {"id": 1, "is_bot": True, "first_name": "HomeBrain", "username": "homebrain_bot"}
+        elif method == "getUpdates":
+            time.sleep(5 if b"timeout" in body else 0)
+            result = []
+        elif method == "getMyCommands":
+            result = []
+        elif method == "getWebhookInfo":
+            result = {"url": "", "has_custom_certificate": False, "pending_update_count": 0}
+        elif method.startswith(("send", "edit", "getChat")):
+            chat = {"id": int(self.OWNER), "type": "private", "first_name": "Owner"}
+            if method.startswith("send") and method != "sendChatAction":
+                try:
+                    text = json.loads(body).get("text")
+                except ValueError:  # a photo or file is sent as a form
+                    text = None
+                self.server.sent.append(text or method)
+            result = chat if method == "getChat" else {"message_id": time.time_ns() // 10**6 % 10**9,
+                                                       "date": int(time.time()), "chat": chat, "text": ""}
+        data = json.dumps({"ok": True, "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST
+
+
 # --- one isolated agent home ------------------------------------------------------
 
 class Home:
     """State dir, workspace, world and config for one task run. Turns run as
     `openclaw agent --local`, so no gateway, channel or live agent is touched.
     A task with "gateway": true runs its own gateway on GATEWAY_PORT, on
-    loopback, with no channels and no heartbeat, and its turns go through it.
+    loopback, with a fake Telegram as its only channel, and its turns go
+    through it.
     Production turns run in the gateway, and only there does the agent get the
     scheduler tool (automations) or a working `openclaw automations` CLI.
 
@@ -194,8 +243,12 @@ class Home:
     prompt cache warm, as production's is."""
 
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
-                 attention: bool = False, files: dict | None = None, gateway: bool = False):
+                 attention: bool = False, files: dict | None = None, gateway: bool = False,
+                 answers: list | None = None, person: str | None = None):
         self.final = root
+        self.telegram = None
+        self.answers = answers or []
+        self.asked: list[dict] = []
         live = root.parent / "live"
         shutil.rmtree(live, ignore_errors=True)
         self._at(live)
@@ -203,16 +256,40 @@ class Home:
         seed_workspace(self.ws, files or {})
         self.world_path.write_text(json.dumps(world, indent=1))
         cfg = eval_config(base, self.world_path, self.ws, model_url, attention)
+        self.agent = "main"
+        if person:
+            import household_agents
+            self.agent = household_agents.agent_id(person)
+            household_agents.bind(cfg, person, person.title(), FakeTelegram.OWNER)
+            servers = cfg["mcp"]["servers"]
+            for name in household_agents.PERSONAL:
+                if spec := servers.get(name):
+                    servers[household_agents.server(name, person)] = {
+                        **spec, "env": {**spec["env"], "HOMEBRAIN_PERSON": person}}
+            household_agents.write(cfg, str(live), [])
+        if not gateway:
+            # --local: nobody can answer ask_user (its questions live in the CLI process), so a
+            # call would wait out the turn. Without it the agent asks in its reply, as before.
+            tools = cfg.setdefault("tools", {})
+            tools["deny"] = sorted({*tools.get("deny", []), "ask_user"})
         if gateway:
             cfg["gateway"] = {"mode": "local", "port": GATEWAY_PORT, "bind": "loopback",
                               "auth": {"mode": "token", "token": secrets.token_hex(16)}}
-            cfg["agents"]["defaults"].setdefault("heartbeat", {})["every"] = "0m"
+            self.telegram = ThreadingHTTPServer(("127.0.0.1", 0), FakeTelegram)
+            self.telegram.sent = []
+            self.telegram.handle_error = lambda *_: None  # a stopping gateway hangs up mid-poll
+            threading.Thread(target=self.telegram.serve_forever, daemon=True).start()
+            cfg["channels"] = {"telegram": {
+                "enabled": True, "botToken": "1:eval", "dmPolicy": "pairing",
+                "apiRoot": f"http://127.0.0.1:{self.telegram.server_address[1]}"}}
+            cfg.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{FakeTelegram.OWNER}"]
         (live / "openclaw.json").write_text(json.dumps(cfg, indent=1))
         self.env = {**os.environ, "OPENCLAW_STATE_DIR": str(live / "state"),
                     "OPENCLAW_CONFIG_PATH": str(live / "openclaw.json"), "TZ": TZ_NAME}
         self.turns: list[dict] = []
         self._traces: dict = {}
         self.gateway = None
+        self.notes: list[str] = []
         if gateway:
             self._start_gateway()
 
@@ -240,9 +317,70 @@ class Home:
                 self.gateway.kill()
                 self.gateway.wait()
         self.gateway = None
+        if self.telegram:
+            self.telegram.shutdown()
+            self.telegram.server_close()
+            self.telegram = None
+
+    def gateway_call(self, method: str, params: dict) -> dict | None:
+        p = subprocess.run([openclaw_bin(), "gateway", "call", method, "--params", json.dumps(params), "--json"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        try:
+            return json.loads(p.stdout) if p.returncode == 0 else None
+        except json.JSONDecodeError:
+            return None
+
+    @contextlib.contextmanager
+    def owner(self, n: int):
+        """While turn n runs, answer each ask_user question as the owner would by tapping a
+        button on Telegram: the task's `answers` rule whose `match` finds the question,
+        else the option marked (Recommended), else the first. A secret or a question with
+        no options is skipped. The time a question waits for the answer is the owner's,
+        not the agent's: it goes to the turn's owner_s, which reply_s leaves out."""
+        if not self.gateway:
+            yield
+            return
+        stop, seen = threading.Event(), set()
+
+        def answer_pending():
+            listed = self.gateway_call("question.list", {}) or {}
+            for q in listed.get("questions", []):
+                if q.get("status") != "pending" or q["id"] in seen:
+                    continue
+                seen.add(q["id"])
+                answers = {x["questionId"]: owner_answer(x, self.answers) for x in q.get("questions", [])}
+                skip = not answers or any(a is None for a in answers.values())
+                params = {"id": q["id"], "resolvedBy": "eval-owner",
+                          **({"cancel": True} if skip else {"answers": {"answers": answers}})}
+                ok = self.gateway_call("question.resolve", params) is not None
+                if not ok and not skip:  # an answer the gateway refuses: skip it, not wait out the turn
+                    skip = True
+                    ok = self.gateway_call("question.resolve", {"id": q["id"], "resolvedBy": "eval-owner",
+                                                                "cancel": True}) is not None
+                self.asked.append({"turn": n, "questions": [x.get("question") for x in q.get("questions", [])],
+                                   "answers": None if skip else answers, "resolved": ok,
+                                   "wait_s": round(time.time() - q.get("createdAtMs", time.time() * 1000) / 1000, 1)})
+
+        def loop():
+            while not stop.wait(2):
+                try:
+                    answer_pending()
+                except Exception as e:  # the owner must never take the turn down with it
+                    self.asked.append({"turn": n, "error": repr(e)[:200]})
+        t = threading.Thread(target=loop, daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join(70)
+
+    def owner_s(self, n: int) -> float:
+        return round(sum(a.get("wait_s", 0) for a in self.asked if a["turn"] == n and a.get("resolved")), 1)
 
     def jobs(self) -> list:
-        """The gateway's automations, as `openclaw automations list --all --json` reports them."""
+        """The gateway's automations, as `openclaw automations list --all --json` reports them,
+        without the check-in job a check_in turn makes."""
         p = subprocess.run([openclaw_bin(), "automations", "list", "--all", "--json"], env=self.env,
                            capture_output=True, text=True, timeout=120)
         try:
@@ -250,7 +388,40 @@ class Home:
         except json.JSONDecodeError:
             return []
         jobs = out.get("jobs", out) if isinstance(out, dict) else out
-        return [j for j in jobs if not str(j.get("declarationKey") or "").startswith("heartbeat:")]
+        return [j for j in jobs if j.get("name") != "homebrain-check"]
+
+    def check_in(self, notes: str, timeout: int = 900) -> dict:
+        """One run of the hourly check-in, with `notes` as what it kept from
+        the last one; self.notes is what it keeps for the next. The job is the
+        one configure_proactive_check in utilities.sh makes, with its flags.
+        It has no reply to grade: it ends with NO_REPLY. A run started by hand
+        keeps the job's own slot, so next_check shows only in the calls."""
+        def cli(*args, wait=120):
+            p = subprocess.run([openclaw_bin(), "automations", *args, "--json"], env=self.env,
+                               capture_output=True, text=True, timeout=wait)
+            if p.returncode and args[0] != "run":  # a failed run still has its record
+                raise RuntimeError(f"automations {args[0]}: {(p.stdout + p.stderr)[-500:]}")
+            return json.loads(p.stdout)
+        setup = (REPO / "scripts" / "utilities.sh").read_text().replace("\\\n", " ")
+        flags = shlex.split(re.search(r'automations "\$\{verb\[@\]\}"(.+?)>/dev/null', setup, re.S)[1])
+        flags[flags.index("--message") + 1] = \
+            (REPO / "config" / "openclaw-workspace" / "check-in.prompt").read_text().strip()
+        flags[flags.index("--timeout-seconds") + 1] = str(timeout)
+        job = cli("add", *flags)["id"]
+        cli("scratch", job, "--set", notes)
+        t0, start, n = time.monotonic(), time.time(), len(self.turns) + 1
+        with self.owner(n):
+            run = cli("run", job, "--wait", "--wait-timeout", f"{timeout + 60}s", wait=timeout + 120).get("run") or {}
+        rec = {"n": n, "session": f"cron:{job}", "agent": "main",
+               "exit": 0 if run.get("status") == "ok" else run.get("status", "no run"),
+               "reply": run.get("summary") or "", "wall_s": round(time.monotonic() - t0, 1),
+               "model_ms": run.get("durationMs"), "usage": run.get("usage"), "start": start, "end": time.time(),
+               "reply_s": None, "first_s": None, "owner_s": self.owner_s(n)}
+        if run.get("error"):
+            rec["error"] = run["error"]
+        self.notes = ((cli("scratch", job).get("scratch") or {}).get("content") or "").splitlines()
+        self.turns.append(rec)
+        return rec
 
     def _at(self, root: Path) -> None:
         self.root, self.ws, self.world_path = root, root / "workspace", root / "world.json"
@@ -282,7 +453,8 @@ class Home:
         t0, start = time.monotonic(), time.time()
         self._traces.pop((agent, session), None)
         try:
-            p = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=timeout + 120)
+            with self.owner(n):
+                p = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=timeout + 120)
             code, stdout, stderr = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
             code, stdout, stderr = "timeout", "", str(e.stderr or "")
@@ -299,7 +471,7 @@ class Home:
                "reply": "\n".join(p.get("text") or "" for p in out.get("payloads") or []),
                "wall_s": round(time.monotonic() - t0, 1), "model_ms": meta.get("durationMs"),
                "usage": (meta.get("agentMeta") or {}).get("usage"), "start": start, "end": time.time(),
-               "reply_s": None, "first_s": None}
+               "reply_s": None, "first_s": None, "owner_s": self.owner_s(n)}
         if out.get("ok") is False:
             rec["error"] = (out.get("error") or {}).get("message")
         self.turns.append(rec)
@@ -315,9 +487,11 @@ class Home:
         key = (agent, session)
         if key in self._traces:
             return self._traces[key]
-        name = f"{agent}-{session}"
+        name = f"{agent}-{session}".replace(":", "-")
+        # a check-in runs in its job's own session, not one of ours
+        skey = session if session.startswith("cron:") else f"eval-{session}"
         subprocess.run([openclaw_bin(), "sessions", "export-trajectory", "--agent", agent,
-                        "--session-key", f"agent:{agent}:eval-{session}", "--workspace", str(self.ws),
+                        "--session-key", f"agent:{agent}:{skey}", "--workspace", str(self.ws),
                         "--output", name, "--json"], env=self.env, capture_output=True, text=True)
         events = self.ws / ".openclaw" / "trajectory-exports" / name / "events.jsonl"
         rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()] if events.exists() else []
@@ -341,7 +515,7 @@ class Home:
             done = max((ts(e) for e in ev if e["type"] == "model.completed"), default=ts(ev[-1]))
             first = min((ts(e) for e in ev if e["type"] == "tool.call"), default=done)
             t0 = min(starts[e["runId"]] for e in ev)
-            t["reply_s"], t["first_s"] = round(done - t0, 1), round(first - t0, 1)
+            t["reply_s"], t["first_s"] = round(done - t0 - t.get("owner_s", 0), 1), round(first - t0, 1)
             for e in ev:
                 if e["type"] != "tool.call":
                     continue
@@ -354,6 +528,21 @@ class Home:
 
     def calls(self) -> list[dict]:
         return [c for key in sorted({(t["agent"], t["session"]) for t in self.turns}) for c in self.trace(*key)]
+
+
+def owner_answer(q: dict, rules: list[dict]) -> list[str] | None:
+    """The fake owner's answer to one ask_user question, as the values the gateway accepts
+    (an option's value, else its label). None: the owner skips it."""
+    opts = q.get("options") or []
+    if q.get("isSecret") or q.get("secretStore") or not opts:
+        return None
+    key = lambda o: o.get("value") or o["label"]
+    for r in rules:
+        if re.search(r["match"], q.get("question", ""), re.I):
+            want = r["answer"].lower()
+            pick = next((o for o in opts if o["label"].lower().startswith(want) or key(o).lower() == want), None)
+            return [key(pick)] if pick else [r["answer"]]
+    return [key(next((o for o in opts if "(recommended)" in o["label"].lower()), opts[0]))]
 
 
 # --- graders ----------------------------------------------------------------------
@@ -394,12 +583,14 @@ def grade(c: dict, turns: list[dict], calls: list[dict], snaps: dict, ws: Path) 
     if kind in ("any", "none"):
         coll = dig(snap, c["path"]) or []
         items = list(coll.values()) if isinstance(coll, dict) else coll
-        found = any(has_all(i, c.get("contains", []), c.get("contains_any", [])) for i in items)
-        return found if kind == "any" else not found
+        n = sum(has_all(i, c.get("contains", []), c.get("contains_any", [])) for i in items)
+        return n == 0 if kind == "none" else 1 <= n <= c.get("max", 10**6)
     if kind in ("called", "not_called"):
         tools = c["tool"] if isinstance(c["tool"], list) else [c["tool"]]
+        # "failed": true counts only calls whose tool reported an error
         hits = [x for x in calls if x["tool"] in tools and (turn is None or x["turn"] == turn)
-                and re.search(c.get("match", ""), json.dumps(x["args"]), re.I)]
+                and re.search(c.get("match", ""), json.dumps(x["args"]), re.I)
+                and (not c.get("failed") or x.get("ok") is False)]
         n = len(hits)
         if c.get("distinct"):  # count different values of these args, so a retry is one call
             n = len({next((str(x["args"][k]) for k in c["distinct"] if k in x["args"]), "") for x in hits})
@@ -437,10 +628,6 @@ def behaviour(turns: list[dict], calls: list[dict], world: dict) -> dict:
 
 # --- agentic tasks ------------------------------------------------------------------
 
-def heartbeat_text(scratch: str) -> str:
-    return (REPO / "config" / "openclaw-workspace" / "heartbeat.prompt").read_text().strip() + "\n\n" + scratch
-
-
 def post(url: str, body: dict) -> None:
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=10).read()
@@ -452,25 +639,27 @@ def run_task(task: dict, base: dict, root: Path, model_url: str | None, script: 
     today = datetime.now(TZ).date()
     world = subst(merge(json.loads((EVALS / "tasks" / "world.json").read_text()), task.get("world", {})), today)
     home = Home(root, base, world, model_url, files=subst(task.get("workspace", {}), today),
-                gateway=task.get("gateway", False))
+                gateway=task.get("gateway", False), answers=task.get("answers"), person=task.get("person"))
     snaps = {}
     try:
         for n, t in enumerate(task["turns"], 1):
             if script:
                 steps = subst(task["oracle"][n - 1], today, str(home.ws)) if script == "oracle" else []
                 post(model_url.rsplit("/v1", 1)[0] + "/script", {"steps": steps, "delay_s": delay_s})
-            text = heartbeat_text(t["scratch"]) if t.get("heartbeat") else subst(t["say"], today)
-            home.turn(text, session=t.get("session", "a"))
+            if "check_in" in t:
+                home.check_in(subst(t["check_in"], today))
+            else:
+                home.turn(subst(t["say"], today), session=t.get("session", "a"), agent=home.agent)
             snaps[n] = home.world()
             if home.gateway:
-                snaps[n]["automations"] = home.jobs()
+                snaps[n].update(automations=home.jobs(), telegram=list(home.telegram.sent), notes=home.notes)
             (home.root / f"world-turn-{n}.json").write_text(json.dumps(snaps[n], indent=1))  # for regrade
         calls = home.calls()
     finally:
         home.stop_gateway()  # a leaked gateway would hold the port for the next task
     home.archive()
     result = score_task(task, home.turns, calls, snaps, home.ws, today)
-    result["home"] = str(root)
+    result["home"], result["asked"] = str(root), home.asked
     (root / "result.json").write_text(json.dumps(result, indent=1, default=str))
     return result
 
@@ -534,6 +723,7 @@ def agentic_report(results: list[dict]) -> str:
             why = ("unbacked promise" if first["unbacked_promise"] else
                    f"turn error {first['turn_errors']}" if first["turn_errors"] else
                    (first["failed"][0].get("why") or first["failed"][0]["kind"]) if first["failed"] else
+                   "no trajectory" if any(t["reply_s"] is None for t in first["turns"]) else
                    f"slow turns {first['slow_turns']}")
         replies = [t["reply_s"] for r in rs for t in r["turns"] if t["reply_s"] is not None]
         budget = rs[0]["turns"][0]["budget_s"]
@@ -543,8 +733,13 @@ def agentic_report(results: list[dict]) -> str:
                      f"{sum(r['critical'] for r in rs)} | {why} |")
     replies = [t["reply_s"] for r in results for t in r["turns"]]
     firsts = [t["first_s"] for r in results for t in r["turns"]]
+    asks = [(r["id"], a) for r in results for a in r.get("asked") or [] if "questions" in a]
     lines += ["", "pass = correct and every turn within its budget. Reply s: run start to the final answer, "
-              "without the CLI's cold start.", "",
+              "without the CLI's cold start, and without the time a question waited for the owner.", "",
+              f"Questions (ask_user, answered by the fake owner): {len(asks)}"
+              + "".join(f"; {tid}: {' / '.join(a['questions'])} -> "
+                        f"{'skipped' if a['answers'] is None else ', '.join(v for vs in a['answers'].values() for v in vs)}"
+                        for tid, a in asks) + ".", "",
               f"Turns: {len(replies)}, reply p50 {pct(replies, .5)} s, p90 {pct(replies, .9)} s, "
               f"first tool call p50 {pct(firsts, .5)} s. "
               f"Tool calls per task p50 {pct([r['tool_calls'] for r in results], .5)}. "
@@ -618,14 +813,19 @@ def selfcheck(args) -> int:
     return 1 if broken else 0
 
 
-def warm_up(base: dict, out: Path, model_url: str | None, attention: bool) -> None:
+def warm_up(base: dict, out: Path, model_url: str | None, attention: bool, gateway: bool = False) -> None:
     """One unscored turn, so the first task does not pay the cold prefill of
-    the fixed prompt that production keeps cached."""
+    the fixed prompt that production keeps cached. A gateway run's prompt is
+    not a --local one's (the scheduler tool, the Telegram channel), so the
+    gateway tasks get a warm-up of their own."""
     world = subst(json.loads((EVALS / "tasks" / "world.json").read_text()), datetime.now(TZ).date())
-    home = Home(out / "homes" / f"warm-up-{'attention' if attention else 'main'}", base, world, model_url, attention)
-    rec = home.turn("Hi.", session="warm-up", agent="attention" if attention else "main")
-    home.archive()
-    print(f"warm-up {'attention' if attention else 'main'}: exit {rec['exit']}, {rec['wall_s']} s", flush=True)
+    name = ("attention" if attention else "main") + ("-gateway" if gateway else "")
+    home = Home(out / "homes" / f"warm-up-{name}", base, world, model_url, attention, gateway=gateway)
+    try:
+        rec = home.turn("Hi.", session="warm-up", agent="attention" if attention else "main")
+    finally:
+        home.archive()
+    print(f"warm-up {name}: exit {rec['exit']}, {rec['wall_s']} s", flush=True)
 
 
 def run(args) -> int:
@@ -635,13 +835,19 @@ def run(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     report = [f"# HomeBrain agent evals {datetime.now(TZ):%Y-%m-%d %H:%M}", ""]
     if args.suite in ("agentic", "all"):
-        warm_up(base, out, args.model_url, attention=False)
         results = []
-        for task in load_tasks("agentic", args.only):
-            for k in range(1, args.trials + 1):
-                r = run_task(task, base, out / "homes" / f"{task['id']}-{k}", args.model_url)
-                results.append(r)
-                print(f"agentic {task['id']} trial {k}: pass={r['pass']}", flush=True)
+        tasks = load_tasks("agentic", args.only)
+        # --local tasks first, then the gateway ones, each after its own
+        # warm-up: the two prompts differ, and llama keeps one in its slot.
+        groups = [(False, [t for t in tasks if not t.get("gateway")]), (True, [t for t in tasks if t.get("gateway")])]
+        for gateway, group in groups:
+            if group:
+                warm_up(base, out, args.model_url, attention=False, gateway=gateway)
+            for task in group:
+                for k in range(1, args.trials + 1):
+                    r = run_task(task, base, out / "homes" / f"{task['id']}-{k}", args.model_url)
+                    results.append(r)
+                    print(f"agentic {task['id']} trial {k}: pass={r['pass']}", flush=True)
         (out / "agentic.json").write_text(json.dumps(results, indent=1, default=str))
         report += ["## Agentic", "", agentic_report(results), ""]
     if args.suite in ("proactive", "all"):
@@ -686,7 +892,7 @@ def main() -> int:
     if args.cmd == "config":
         print(json.dumps(strip_secrets(json.loads(Path(args.src).read_text())), indent=1))
         return 0
-    sys.path.insert(0, str(EVALS))
+    sys.path[:0] = [str(EVALS), str(REPO / "src")]
     return {"selfcheck": selfcheck, "run": run, "regrade": regrade}[args.cmd](args)
 
 

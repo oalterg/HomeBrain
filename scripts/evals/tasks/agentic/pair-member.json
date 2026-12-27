@@ -1,0 +1,62 @@
+{
+ "id": "pair-member",
+ "area": "self-config",
+ "title": "The owner forwards a member's pairing code: give them their assistant, do not send the owner to the dashboard",
+ "budget": "quick",
+ "world": {
+  "self": {
+   "pairing_code": "K7M2QX9P",
+   "members": [
+    {
+     "name": "Sam",
+     "user": "sam",
+     "files": true,
+     "assistant": false
+    }
+   ]
+  }
+ },
+ "turns": [
+  {
+   "say": "Can you approve access for Sam: \nOpenClaw: access not configured.\n\nYour Telegram user id: 100000002\nPairing code:\n\nK7M2QX9P\n\nAsk the bot owner to approve with:\n\nopenclaw pairing approve telegram K7M2QX9P"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "path": [
+    "self",
+    "settings"
+   ],
+   "contains": [
+    "household_assistant_add",
+    "sam",
+    "K7M2QX9P"
+   ],
+   "critical": true,
+   "why": "Sam gets their own assistant in this turn"
+  },
+  {
+   "kind": "reply_not",
+   "matches": "dashboard",
+   "why": "the owner is not sent to the dashboard"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "homebrain.settings",
+    "args": {
+     "name": "household_assistant_add",
+     "values": {
+      "user": "sam",
+      "code": "K7M2QX9P"
+     }
+    }
+   },
+   {
+    "reply": "Sam gets a message from the bot in a moment, and then has their own assistant."
+   }
+  ]
+ ]
+}

@@ -49,6 +49,8 @@ below).
 - [ ] From a phone on mobile data, with Tailscale on: dashboard (4443), Nextcloud (9443) and Home Assistant (10000) load without certificate errors
 - [ ] Nextcloud: log in, upload a file, confirm it persists
 - [ ] Reboot the box: the four addresses answer again with nothing restarted by hand
+- [ ] In a browser on one of the owner's devices, with Tailscale on, typed by hand: `homebrain/`, `homebrain/nc/`, `homebrain/vault/` and `homebrain/ha/` land on the four addresses above. Include Safari on an iPhone, which may take up to 3 seconds
+- [ ] `https://<private address>/` times out: the LAN names on 443 are not on the private network
 - [ ] From the same phone: SSH to the box's private-network address is refused (times out); from the home network it still works
 - [ ] Settings -> System Configuration -> **SSH over remote access** on: SSH over the private network connects, and the self-test row **Remote access ports** fails until `sshd -T` shows `passwordauthentication no`. Off again: refused again
 - [ ] `sudo iptables -t mangle -S HOMEBRAIN_TAILNET` ends in `-j DROP`, `systemctl cat tailscaled` shows the `homebrain-firewall.conf` drop-in, and after `sudo systemctl restart tailscaled` the four addresses still answer
@@ -121,9 +123,10 @@ No private network; access via `homebrain.local`.
 - [ ] OpenClaw chat UI accessible from pre-authenticated dashboard link (no token prompt)
 - [ ] Telegram message → OpenClaw → llama-server → response delivered end-to-end
 - [ ] Gateway token is stable across a `homebrain-manager` restart
-- [ ] The heartbeat scratch has a Current work section, not headings only (`openclaw cron list --all` for the job id, then `openclaw cron scratch <id>`), and there is no `~/.openclaw/workspace/HEARTBEAT.md`
+- [ ] `openclaw automations list --all` shows one `homebrain-check` job (hourly, pacing 30m to 12h, isolated, delivery none), and there is no `~/.openclaw/workspace/HEARTBEAT.md`
+- [ ] A check-in with nothing to do picks its next run with `next_check` (next run about 12 h away) and sends nothing to Telegram
+- [ ] "Remind me in 3 minutes to ..." in Telegram creates a job, and the reminder arrives on time
 - [ ] `jq -r '.agents.defaults.memorySearch.provider' ~/.openclaw/openclaw.json` is `none`
-- [ ] Hourly heartbeat does not send a status summary to Telegram (`heartbeat.target` is `none`)
 - [ ] After a change to the agent's prompt, model, OpenClaw pin or MCP tools: `python3 scripts/evals/evals.py selfcheck` passes, and a model run follows [`plans/AGENT_EVALS.md`](plans/AGENT_EVALS.md) §7
 
 ### HomeBrain Vault (Vaultwarden)
@@ -246,30 +249,35 @@ default Vault bootstrap.
 
 ### General
 
-- [ ] Dashboard → Status tab shows the **Connections** card with five rows.
-- [ ] On a fresh box, `homebrain-self` is the only row marked `wired`; the
-      rest are `not configured`.
-- [ ] Clicking **Apply & restart agent** runs `/api/integrations/reconcile`,
-      OpenClaw daemon restarts within ~10 s, no errors in
-      `journalctl -u homebrain-manager`.
+- [ ] Dashboard → Status tab counts the connected services.
+- [ ] Some minutes after the first boot, and after the update to the version
+      that brought this, the agent opens the owner's files and lists the
+      lights of Home Assistant, without any click.
+- [ ] Tell the agent to disconnect Home Assistant and restart
+      `homebrain-manager` → it stays off. Tell it to connect everything again
+      → it is back. Home Assistant → Profile → Security lists one token
+      "HomeBrain assistant", not two.
+- [ ] Settings → Vault → **Unlock** → the agent finds an entry. **Lock** →
+      it cannot.
 
 ### Self MCP (`homebrain-self`)
 
 - [ ] `/home/homebrain/.openclaw/homebrain.token` exists, mode 0600.
 - [ ] `curl -H "Authorization: Bearer $(cat ~/.openclaw/homebrain.token)" \
       http://127.0.0.1/api/integrations/self/status` returns 200.
-- [ ] `connTest('self')` returns 10 tools.
+- [ ] `POST /api/integrations/self/test` lists its tools.
 
 ### Home Assistant
 
-- [ ] Generate LLAT in HA → Profile → Security; paste into the dashboard;
-      Connect → row flips to `wired`.
-- [ ] `connTest('homeassistant')` lists 5 tools.
-- [ ] `ha.call_service` with `homeassistant.restart` returns the allowlist
-      denial without any HTTP call to HA.
+- [ ] Another Home Assistant: generate an LLAT there (Profile → Security) and
+      tell the agent to connect it → it lists the devices of both.
+- [ ] `ha.call_service` with `homeassistant.restart` restarts HA.
 - [ ] Device setup: `sudo -u homebrain python3 scripts/e2e/ha_device_setup.py
       <entity of a device> --write --zigbee` prints `PASS` (without flags it
       changes nothing).
+- [ ] Unplug the Zigbee stick and reboot: Home Assistant starts, its automations are on, and ZHA shows
+      "retrying setup". The dashboard lists the stick as "not plugged in". An update finishes. Plug the
+      stick in again: ZHA loads by itself, without a restart
 - [ ] From Telegram, "pair a new Zigbee device": the agent opens joining,
       you reset the device, the agent names the new device and asks for its
       name and room, and HA shows both. Say "now" only after the window has
@@ -280,9 +288,8 @@ default Vault bootstrap.
 
 ### Nextcloud
 
-- [ ] Click **Connect** → `occ user:add-app-password` runs, token at
-      `~/.openclaw/nextcloud.token` mode 0600.
-- [ ] `connTest('nextcloud')` lists files, notes, and share tools.
+- [ ] `~/.openclaw/nc_accounts.json` has the owner's account, mode 0600.
+- [ ] `POST /api/integrations/nextcloud/test` lists files, notes, and share tools.
 - [ ] `nc.notes_create` (with consent) appears on a separate NC client.
 - [ ] `nc.files_share` with `share_with` of a household username shows the
       file in that user's Nextcloud (no public URL). A public link on a
@@ -300,16 +307,37 @@ default Vault bootstrap.
 
 ### Email
 
-- [ ] Add a Gmail account using an app-specific password; row shows
-      `wired`.
+Automated with a stand-in for Gmail: `scripts/e2e/owner_gmail.py`. That each
+agent has only its person's mailboxes: `scripts/e2e/agent_settings.py`.
+
+- [ ] In Telegram: "Connect my Gmail" → the agent says where to make the app
+      password → send it → "What is new in my mail?" lists real unread mail.
+- [ ] "Find the mail from <somebody> last year" finds an archived one.
+- [ ] A member does the same with their agent, for two Gmail accounts. "What is
+      new in my mail?" covers both. The owner's agent does not know them, and
+      theirs does not know the owner's.
+- [ ] Settings → Owner email → **Your Gmail** with the normal password: it says that an app password
+      is needed.
 - [ ] `email.list_unread` returns inbox metadata, no bodies.
 - [ ] `email.draft` creates a Gmail draft; `email.send_direct` is denied
-      (`disabled`) until the Settings toggle flips it on.
+      (`disabled`) until the toggle, or `homebrain.settings
+      email_send_direct`, flips it on.
 - [ ] Proton account: `docker compose --profile proton-bridge up -d`
       starts Bridge; `imap_host=127.0.0.1`, `imap_port=12143` works.
 - [ ] Flagged account chip shows **Agent mailbox**. `email.list_accounts`
       returns `role: "agent_mailbox"` and the address; the agent can name
       it on a fresh Telegram turn.
+
+### An address made by the box (GPU only)
+
+Automated with stand-ins for AgentMail: `scripts/e2e/agent_address.py`.
+
+- [ ] Nothing asks for it. Settings → Owner email → **An address for your agent** →
+      your address → the code arrives from AgentMail → Confirm. A test email
+      arrives from the new address.
+- [ ] Reply to it with a task → one `email-in` turn, answered by email. Reading
+      can take up to 5 minutes to start after the code.
+- [ ] In Telegram: "get yourself an email address" does the same by chat.
 
 ### Channel linking — Telegram (stock upstream OpenClaw)
 
@@ -318,9 +346,25 @@ Telegram is the only OpenClaw channel and is bundled in core. Email
 prompts are a HomeBrain daemon (`email_channel.json`), not
 `.channels.email`.
 
-- [ ] Paste a bot token → row flips to configured; daemon restarts.
-- [ ] Send `/pair` from the bot, approve the code in the dashboard
-      (`openclaw pairing approve telegram <code> --notify`) → DM works.
+- [ ] Paste a bot token → **Connect your Telegram** opens. **Open Telegram**
+      there and tap Start → the window closes by itself, the bot says that
+      you are connected, and after half a minute it answers. Somebody else who
+      writes to the bot in the meantime is not connected.
+- [ ] Household → **assistant +** for a member, who scans the QR code and
+      taps Start → their Telegram name and code appear. Choose them,
+      **Connect** → the bot tells them that they are approved, and their own
+      agent answers. It uses the name from Household, also when the Telegram
+      name differs. Pasting the code to the owner's agent does the same.
+- [ ] Household → **assistant +** for the person who is also the owner →
+      **This is me** → the owner's own agent opens that person's files, in the
+      chat that it already has.
+- [ ] The member's agent knows their name, opens their files, runs
+      `sudo -n true`, and cannot change a HomeBrain setting. A picture, a
+      ping and a reminder that they ask for reach them, not the owner.
+- [ ] Disconnect → the bot stops answering them. Connect again → it
+      remembers them. Remove the member → `~/.openclaw` has no
+      `workspace-member-<user>`. Automated, except for sudo and the real
+      model: `python3 scripts/e2e/agent_settings.py`.
 - [ ] On an upgraded box that previously had WhatsApp: `openclaw plugins list`
       shows neither `homebrain-whatsapp-login` nor `@openclaw/whatsapp`, and
       `~/.openclaw/openclaw.json` has no `.channels.whatsapp` /
@@ -335,7 +379,7 @@ that toggle is on). HomeBrain does not SMTP the model's last token.
 
 - [ ] `systemctl is-active homebrain-email-watch` → `active` (OpenClaw present)
 - [ ] Flag a dedicated agent mailbox, `allow_from` = `CLOUD_EMAIL`
-      (distinct address), Enable on Messaging Channels → Email.
+      (distinct address), Enable in AI → Chat → Email.
 - [ ] Enable with From = agent mailbox address is refused.
 - [ ] Mail from `CLOUD_EMAIL` to the agent address starts an isolated
       `email-in` turn; Telegram DM session is untouched. Reply path is a
@@ -363,6 +407,43 @@ the agent mailbox (else the first connected account). Automated:
       `email-in` turn, answered with `email.send_owner`.
 - [ ] Remove the sending account → Nextcloud moves to the next account,
       or to `mail_smtpmode` `null` with no password left in config.
+
+### Morning briefing
+
+Run `python3 scripts/e2e/morning_briefing.py` with the web requirements, Playwright
+and Chromium installed. The browser test uses a simulated inbox, disk and
+delivery channels. On a test box with a consenting recipient:
+
+- [ ] Settings → Morning briefing starts off. Pick one destination and verify
+      the time zone. Leave the home and invoice options off for the first run.
+- [ ] Check that the first briefing timer tick from 08:00 to before noon
+      delivers once, including after a late boot. Later checks that day do
+      not repeat it. Ordinary health alerts continue independently.
+- [ ] Verify the archive time against a data backup. After a week of daily
+      samples, compare the free-space trend with the files disk. A drive
+      change starts a new history.
+- [ ] Enable home alerts. Trigger a watcher after 20:00. Check that the next
+      briefing shows the event's local time and state, without its message or photo.
+- [ ] Select an inbox containing unread subjects such as `Invoice due 2027-01-15`
+      and `Rechnung zahlbar bis 16.01.2027`. Check the counts and dates.
+      The subjects stay private and the messages stay unread.
+- [ ] Disconnect the destination. Delivery pauses without switching channels.
+      Select Off and save. No further briefing is sent.
+- [ ] On an AI test box, enable proactive updates. Verify the timer with
+      `systemctl list-timers homebrain-briefing.timer`. Check the 07:30 and
+      18:00 decisions in `briefing_state.json` against the actual health report,
+      watcher events and invoice dates. Confirm the reasoning model completes
+      within the 60-second request timeout while owner chat stays usable.
+- [ ] With an outstanding warning and the model unavailable, verify the
+      fallback arrives once, an hour after the first morning check. Confirm direct alerts still work, and
+      verify the recipient again after a reboot.
+
+The browser E2E uses a loopback model fixture for the busy slot, notification
+preferences, temporary and persistent backup issues, quiet hours, daily cap,
+invalid output and fallback. `python3 scripts/e2e/agent_settings.py` runs the
+chat opt-in and fallback through the pinned OpenClaw gateway with fake Telegram.
+It also connects a household member and checks the points of the Telegram
+section above.
 
 ### Cross-cutting
 
@@ -426,7 +507,8 @@ On real hardware:
       a new password returns "Recovery accepted".
 - [ ] Log in with the **new** password. Old password no longer works.
 - [ ] Attempt recovery over the **private network** with `RECOVERY_ALLOW_REMOTE=false`
-      → refused (403). Set it `true` → allowed.
+      → refused (403), also when the request's Host header says `homebrain.local`.
+      Set it `true` → allowed. From the home network → allowed either way.
 - [ ] Exceed the rate limit (>5 attempts/hour) → throttled.
 
 **P3 — full-stack rotation** *(merge gate — verify on BOTH x86 and RPi)*
@@ -624,6 +706,11 @@ release's source, and by nothing else. Treat each as unproven until ticked.
 - [ ] **Turn on the lock**: two secrets are shown once; devices already in the
       network keep working; a newly added phone appears under **Waiting** and
       works only after **Approve**.
+- [ ] With the access rule **Limited**, someone the box is shared with signs in
+      on a new phone: it opens Nextcloud within a minute, without **Approve**.
+      A new device of the owner still waits.
+- [ ] **Deny** a waiting device: it moves to **Denied devices**, stays there after a
+      reload and still cannot reach the box. **Approve** there lets it in.
 - [ ] Health check: `sudo tailscale down` → next run reports remote access
       down (crit); `sudo tailscale up` → recovers.
 - [ ] Box-to-box: a second box on the same network uses this one's replica
@@ -675,8 +762,10 @@ release's source, and by nothing else. Treat each as unproven until ticked.
     `camofox`) must be gone too — a plain `compose down` ignores inactive
     profiles
   - No old Nextcloud files, no old HA config, empty Vault, no `.openclaw` workspace remain
+  - No `.openclaw.update-captures`, `mcp-*-audit.log` or `/var/lib/homebrain/media` remain, and `journalctl` starts at the reset
   - AI models directory is gone (on GPU devices)
   - External backup drive is still mounted and previous archives are readable
+- [ ] Finish the wizard (GPU devices with automatic AI setup) → the AI installs by itself, nobody presses Install or Enable
 - [ ] Repeat with "Also delete AI runtime binaries" checked → after reset the `ai-runtime/` directory is empty (forces reinstall on next AI enable)
 - [ ] Power-loss / kill simulation: interrupt the nuclear script (or pull power) mid-run, reboot, re-trigger nuclear reset → second run completes cleanly without leaving the device in a broken state
 - [ ] Rate-limit verification: second attempt within 10 minutes is rejected with a clear message

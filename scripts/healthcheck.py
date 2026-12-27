@@ -207,6 +207,8 @@ def check_backup(env, now):
                 glob.glob(f"{BACKUP_DIR}/nextcloud_backup*.tar.gz*")
                 if "_system_" not in os.path.basename(a)]
     newest = max((os.path.getmtime(a) for a in archives), default=0)
+    if env.get("OFFSITE_ONLY", "false").lower() == "true":
+        newest = max(newest, offsite_newest())
 
     # A run that started after the last success and isn't recent is a failure.
     try:
@@ -233,7 +235,16 @@ def check_backup(env, now):
     if age > interval + 12 * 3600:
         return {"id": "backup", "level": "warn",
                 "summary": f"Last backup is {days} days old (schedule looks overdue)"}
-    return {"id": "backup", "level": "ok", "summary": "Backups are up to date"}
+    return {"id": "backup", "level": "ok", "summary": "Backups are up to date", "archive_ts": int(newest)}
+
+
+def offsite_newest():
+    """mtime of the newest full archive the last mirror run saw off-site, or 0."""
+    try:
+        with open(OFFSITE_STATE) as f:
+            return datetime.datetime.fromisoformat(json.load(f)["inventory"]["newest"]).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
 
 
 def offsite_is_syncing():
@@ -590,7 +601,7 @@ def resolve_email_target(env):
         return None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from mcp_common import system_sender
-    sender = system_sender(accounts)
+    sender = system_sender([a for a in accounts if not a.get("person")])
     return (sender, to) if sender else None
 
 
@@ -776,11 +787,8 @@ def main():
     BACKUP_DIR = env.get("BACKUP_MOUNTDIR", BACKUP_DIR)
     gpu = has_gpu(env)
     if gpu:
-        sweep_openclaw_daily_memory(
-            env,
-            os.path.join(OPENCLAW_DIR, "workspace", "memory"),
-            datetime.date.today(),
-        )
+        for memory in glob.glob(os.path.join(OPENCLAW_DIR, "workspace*", "memory")):
+            sweep_openclaw_daily_memory(env, memory, datetime.date.today())
     try:
         with open(STATE_FILE) as f:
             state = json.load(f)
@@ -853,6 +861,7 @@ def main():
     atomic_write_json(HEALTH_FILE, {
         "ts": int(now),
         "overall": overall,
+        "archive_ts": next((c["archive_ts"] for c in checks if "archive_ts" in c), None),
         "checks": [{"id": c["id"], "level": c["level"], "summary": c["summary"]}
                    for c in checks],
         "push_channel": push[0] if push and push_enabled else None,

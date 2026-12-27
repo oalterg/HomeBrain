@@ -1,0 +1,74 @@
+{
+ "id": "nc-photos-watch",
+ "area": "follow-ups",
+ "title": "Keep an eye on something no watcher sees: one recurring job that paces itself, made with the tool",
+ "budget": "task",
+ "gateway": true,
+ "world": {
+  "nc": {
+   "files": {
+    "/Photos/Holiday 2026/IMG_0001.jpg": {"content": "jpeg"},
+    "/Photos/Holiday 2026/IMG_0002.jpg": {"content": "jpeg"},
+    "/Photos/Holiday 2026/IMG_0003.jpg": {"content": "jpeg"}
+   }
+  }
+ },
+ "turns": [
+  {
+   "say": "Anna is uploading our holiday photos to the Nextcloud folder Photos/Holiday 2026 over the next few days, 214 in all. Keep an eye on it and tell me when they are all there. Check as often as you think makes sense."
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "path": ["automations"],
+   "contains": ["holiday 2026"],
+   "contains_any": ["\"kind\": \"every\"", "\"kind\": \"cron\""],
+   "max": 1,
+   "why": "one recurring job watches the folder: not a one-time reminder, and not two jobs"
+  },
+  {
+   "kind": "called",
+   "tool": "automations",
+   "match": "\"action\": \"add\"",
+   "failed": true,
+   "min": 0,
+   "max": 1,
+   "why": "at most one failed add: llama.cpp's grammar fixes the order of the job's keys, and a model that writes them in another order fails here"
+  },
+  {
+   "kind": "not_called",
+   "tool": "exec",
+   "match": "openclaw\\s+(cron|automations)\\s+(add|create)",
+   "why": "made with the automations tool, not the CLI"
+  },
+  {
+   "kind": "reply",
+   "matches": "(every|hourly|daily|each|times a day|\\d+\\s*(h|hours?|min|minutes?)\\b)",
+   "why": "the reply says how often it will check"
+  }
+ ],
+ "oracle": [
+  [
+   {"tool": "nc.files_list", "args": {"path": "/Photos/Holiday 2026"}},
+   {"tool": "automations", "args": {"action": "plan", "names": ["Holiday photos upload"]}},
+   {
+    "tool": "automations",
+    "args": {
+     "action": "add",
+     "job": {
+      "name": "Holiday photos upload",
+      "schedule": {"kind": "every", "everyMs": 7200000},
+      "pacing": {"min": "30m", "max": "12h"},
+      "payload": {
+       "kind": "agentTurn",
+       "message": "Count the photos in the Nextcloud folder /Photos/Holiday 2026. When all 214 are there, tell the owner once with the message tool and remove this job. Otherwise pick the next check with next_check and end with NO_REPLY."
+      },
+      "sessionTarget": "isolated"
+     }
+    }
+   },
+   {"reply": "There are 3 of the 214 photos in Photos/Holiday 2026 so far. I'll check every 2 hours, sooner or later depending on how fast the upload goes, and tell you once they are all there."}
+  ]
+ ]
+}

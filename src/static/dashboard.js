@@ -59,7 +59,7 @@ function hbModal({ title, danger, wide, confirmLabel, cancelLabel, build, focus 
 
         const body = backdrop.querySelector('.modal-body');
         const errEl = backdrop.querySelector('.modal-error');
-        const getValue = build(body, () => submit());
+        const getValue = build(body);
 
         const close = value => {
             document.removeEventListener('keydown', onKey);
@@ -72,7 +72,14 @@ function hbModal({ title, danger, wide, confirmLabel, cancelLabel, build, focus 
         };
         const onKey = e => {
             if (e.key === 'Escape') close(null);
-            if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); submit(); }
+            // The only Enter handler. One on an input fires first, and a dialog
+            // opened by its answer would then take the same key press as its own.
+            // A held key repeats into that next dialog, so repeats don't count.
+            if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+                e.preventDefault();
+                if (e.repeat) return;
+                if (e.target.dataset.act === 'cancel') close(null); else submit();
+            }
         };
 
         backdrop.querySelector('[data-act="ok"]').onclick = submit;
@@ -94,7 +101,7 @@ async function hbConfirm({ title, body, detail, confirm, danger, requireText }) 
         danger,
         confirmLabel: confirm || (danger ? 'Delete' : 'Continue'),
         focus: requireText ? 'input' : null,
-        build: (root, submit) => {
+        build: root => {
             if (body) {
                 const p = document.createElement('p');
                 p.textContent = body;
@@ -115,7 +122,6 @@ async function hbConfirm({ title, body, detail, confirm, danger, requireText }) 
             input.type = 'text';
             input.autocomplete = 'off';
             input.placeholder = requireText;
-            input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
             root.append(label, input);
 
             return errEl => {
@@ -135,7 +141,7 @@ function hbPrompt({ title, body, label, value, type, confirm, allowEmpty }) {
         title,
         confirmLabel: confirm || 'Save',
         focus: 'input',
-        build: (root, submit) => {
+        build: root => {
             if (body) {
                 const p = document.createElement('p');
                 p.textContent = body;
@@ -149,7 +155,6 @@ function hbPrompt({ title, body, label, value, type, confirm, allowEmpty }) {
             const input = document.createElement('input');
             input.type = type || 'text';
             input.value = value || '';
-            input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
             root.appendChild(input);
 
             return errEl => {
@@ -364,12 +369,11 @@ function openTab(id) {
     if (id === 'ai') {
         loadSystemConfig();
         loadModelsOnDisk();
-        connRefresh();
-        vaultMcpRefresh();
         channelRefresh();
     }
     if (id === 'settings') {
         loadSystemConfig();
+        briefingSettings();
         loadNighttime();
         loadSerialDevices();
     }
@@ -525,8 +529,6 @@ function closeForm(id) {
     if (!el) return;
     if (el.tagName === 'DETAILS') el.open = false;
     else el.hidden = true;
-    const hint = document.getElementById('ha-local-hint');
-    if (id === 'details-ha' && hint) hint.style.display = 'none';
 }
 
 // ── Channel linking ─────────────────────────────────────────────
@@ -544,12 +546,13 @@ async function channelRefresh() {
         if (!rows) return;
         rows.innerHTML = '';
         for (const ch of (d.channels || [])) {
+            if (ch.key === 'email' && !ch.configured) continue;  // needs a mailbox first
             const meta = CHANNEL_LABELS[ch.key] || { name: ch.key, sub: '' };
             let sub = meta.sub;
             let badge;
-            if (ch.key === 'telegram' && ch.enabled && !ch.paired) {
-                badge = '<span class="status-badge status-unknown">Pairing required</span>';
-                sub = 'Bot linked. Message it in Telegram, then approve the pairing code here.';
+            if (ch.key === 'telegram' && ch.configured && !ch.paired) {
+                badge = '<span class="status-badge status-unknown">Not connected</span>';
+                sub = 'Bot linked. Connect your own Telegram next.';
             } else if (ch.key === 'email' || ch.key === 'telegram' ? ch.ready : ch.enabled)
                 badge = '<span class="status-badge status-running">Active</span>';
             else if (ch.configured) badge = '<span class="status-badge status-unknown">Configured</span>';
@@ -560,7 +563,8 @@ async function channelRefresh() {
                 if (!ch.configured) {
                     buttons.push(`<button class="btn-primary" onclick="openDetails('details-telegram','tg-token')">Link&hellip;</button>`);
                 } else {
-                    buttons.push(`<button class="btn-primary" onclick="openDetails('details-telegram-pair','tg-pair-code')">Pair&hellip;</button>`);
+                    if (ch.paired) sub = 'Paired with you. Connect other people in Household.';
+                    else buttons.push(`<button class="btn-primary" onclick="channelTelegramAdd()">Connect me&hellip;</button>`);
                     buttons.push(`<button onclick="channelRemove('telegram')">Unlink</button>`);
                 }
             }
@@ -568,9 +572,7 @@ async function channelRefresh() {
                 window._emailChannel = ch;
                 const to = (ch.to_addresses || []).join(', ') || 'no agent mailbox';
                 sub = ch.ready ? `To ${to}` : meta.sub;
-                if (!ch.configured) {
-                    buttons.push(`<button disabled title="Connect an agent mailbox under Agent Integrations first">Enable&hellip;</button>`);
-                } else if (ch.enabled) {
+                if (ch.enabled) {
                     buttons.push(`<button onclick="channelEmailSave(false)">Disable</button>`);
                     buttons.push(`<button onclick="openEmailChannelForm()">From&hellip;</button>`);
                 } else {
@@ -593,52 +595,55 @@ async function channelRefresh() {
     } catch (e) { console.warn('channelRefresh failed', e); }
 }
 
+/* Link the bot, and connect the owner: whoever opens the secret link from this
+   dashboard and taps Start is the owner. Without a token, the bot that is
+   linked already. */
 async function channelTelegramAdd() {
-    const token = document.getElementById('tg-token').value.trim();
-    if (!token) return;
-    const msg = document.getElementById('channel-msg');
-    msg.innerText = 'Validating token...';
-    try {
+    const field = document.getElementById('tg-token');
+    const add = async values => {
         const r = await fetch('/api/channels/telegram/add', {
             method: 'POST', credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token }),
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values),
         });
-        const d = await r.json();
-        if (r.ok) {
-            msg.innerText = `Bot linked: @${d.bot_username || 'bot'}. Send it a message in Telegram, then enter its pairing code below.`;
-            closeForm('details-telegram');
-            document.getElementById('tg-token').value = '';
-            openDetails('details-telegram-pair', 'tg-pair-code');
-        } else {
-            msg.innerText = d.error || 'Failed';
-        }
-    } catch (e) { msg.innerText = 'Error: ' + e; }
-    channelRefresh();
-}
-
-async function channelTelegramPair() {
-    const code = document.getElementById('tg-pair-code').value.trim();
-    if (!code) return;
+        return { ...await r.json(), ok: r.ok };
+    };
     const msg = document.getElementById('channel-msg');
-    msg.innerText = 'Approving pairing...';
-    try {
-        const r = await fetch('/api/channels/telegram/pair', {
-            method: 'POST', credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code }),
-        });
-        const d = await r.json();
-        if (r.ok) {
-            msg.innerText = 'Paired! You can now chat with your agent on Telegram.';
-            closeForm('details-telegram-pair');
-            document.getElementById('tg-pair-code').value = '';
-            loadActivation();
-        } else {
-            msg.innerText = d.error || 'Pairing failed';
-        }
-    } catch (e) { msg.innerText = 'Error: ' + e; }
+    msg.innerText = 'Checking the bot…';
+    let bot;
+    try { bot = await add({ token: field.value.trim() }); } catch (e) { bot = { error: 'Could not reach your box.' }; }
+    msg.innerText = bot.ok ? '' : bot.error || 'Failed';
+    if (!bot.ok) return;
+    field.value = '';
+    closeForm('details-telegram');
     channelRefresh();
+    const linked = bot.status === 'linked' || await hbModal({
+        title: 'Connect your Telegram',
+        confirmLabel: 'Open Telegram',
+        build: (root, submit) => {
+            root.innerHTML = `
+                <p>Open your bot and tap <strong>Start</strong>. That connects you.
+                   If Telegram is on another device, scan this with it.</p>
+                <img class="qr" alt="QR code" src="${bot.qr}">
+                <p class="hint">Do not share this code. It connects whoever uses it as the owner.</p>`;
+            let done = null;
+            (async () => {
+                do {
+                    await new Promise(r => setTimeout(r, 1000));
+                    const d = root.isConnected && await add({ start: bot.start }).catch(() => null);
+                    done = d && d.status === 'linked' || null;
+                } while (root.isConnected && !done);
+                if (done) submit();
+            })();
+            return () => {
+                if (!done) window.open(bot.url, '_blank', 'noopener');
+                return done;
+            };
+        },
+    });
+    channelRefresh();
+    if (!linked) return;
+    hbToast('Connected. Say hi to your assistant in about half a minute. Connect other people in Household.');
+    loadActivation();
 }
 
 function openEmailChannelForm() {
@@ -694,13 +699,7 @@ async function channelRemove(key) {
 }
 
 // ── Integrations ─────────────────────────────────────────────────
-const CONN_LABELS = {
-    self:          { name: 'Self-tools',     sub: 'Backups, status, restart' },
-    homeassistant: { name: 'Home Assistant', sub: 'Lights, scenes, automations' },
-    nextcloud:     { name: 'Nextcloud',      sub: 'Files, notes, calendar' },
-    vault:         { name: 'Vault',          sub: 'Passwords (read + create)' },
-    email:         { name: 'Email',          sub: 'Agent mailbox and optional owner inboxes' },
-};
+const CONN_LABELS = { homeassistant: 'Home Assistant', nextcloud: 'Nextcloud', vault: 'Vault', email: 'Email' };
 
 async function connRefresh() {
     try {
@@ -708,96 +707,30 @@ async function connRefresh() {
         if (!r.ok) return;
         const d = await r.json();
         const items = (d.integrations || []).filter(x => x.key !== 'self');
-        const selfItem = (d.integrations || []).find(x => x.key === 'self');
         const emailItem = items.find(x => x.key === 'email');
         if (emailItem) ownerEmailRender(emailItem);
 
         const summary = document.getElementById('sys-integrations-status');
         if (summary) {
-            const wired = items.filter(x => x.wired).length;
-            const total = items.length;
-            const missing = items.filter(x => !x.wired).map(x => (CONN_LABELS[x.key] || {}).name || x.key);
+            const wanted = items.filter(x => x.key !== 'email' || x.configured);
+            const wired = wanted.filter(x => x.wired).length;
+            const total = wanted.length;
+            const missing = wanted.filter(x => !x.wired).map(x => CONN_LABELS[x.key] || x.key);
             applyStatus(summary, wired === total && total > 0 ? 'running' : 'unknown',
                 `${wired} of ${total} connected`);
             summary.title = missing.length ? `Not connected: ${missing.join(', ')}` : 'All integrations connected';
         }
 
-        const note = document.getElementById('conn-self-note');
-        if (note && selfItem) {
-            note.innerText = selfItem.wired
-                ? 'Your agent can also call HomeBrain itself (backups, status, restart).'
-                : '';
-        }
-
-        const rows = document.getElementById('conn-rows');
-        if (!rows) return;
-        rows.innerHTML = '';
-        for (const it of items) {
-            const meta = CONN_LABELS[it.key] || { name: it.key, sub: '' };
-            const badge = it.wired
-                ? '<span class="status-badge status-running" title="Agent can use this">Connected</span>'
-                : (it.configured
-                    ? '<span class="status-badge status-unknown" title="Saved but not yet picked up by the agent — Re-sync under Troubleshoot">Pending sync</span>'
-                    : '<span class="status-badge status-stopped" title="Not set up yet">Not connected</span>');
-
-            let extras = '';
-            // Multi-account integrations surface a per-account list under the
-            // row title with a small remove button.
-            if (it.key === 'email') {
-                const box = document.getElementById('em-agent-mailbox');
-                if (box) box.checked = !(it.accounts || []).some(a => a.agent_mailbox);
-                if ((it.accounts || []).length) {
-                    extras = renderEmailAccountList(it.accounts, !!it.prompting_enabled);
-                }
-            }
-            if (it.key === 'homeassistant' && (it.accounts || []).length) {
-                extras = renderAccountList(it.accounts.map(a => ({ name: a.name, sub: a.base_url })), 'homeassistant');
-            }
-            if (it.key === 'nextcloud' && (it.accounts || []).length) {
-                extras = renderAccountList(it.accounts.map(a => ({
-                    name: a.name, sub: `${a.user || ''} @ ${a.base_url || ''}` })), 'nextcloud');
-            }
-            if (it.key === 'vault' && it.unlocked) {
-                extras = '<span class="hint" style="color:var(--accent);">Unlocked</span>';
-            }
-
-            const buttons = [];
-            if (it.key === 'nextcloud') {
-                // Match against is_local, not name — accounts created via the
-                // picker are named after the username, not the legacy 'homebrain'.
-                const haveAnyLocal = (it.accounts || []).some(a => a.is_local);
-                const localLabel = haveAnyLocal ? 'Add another HomeBrain user…' : 'Add HomeBrain user…';
-                buttons.push(`<button class="${haveAnyLocal ? '' : 'btn-primary'}" onclick="connNcAddLocal()" title="Mint an app password against this HomeBrain&rsquo;s Nextcloud for any local user">${localLabel}</button>`);
-                buttons.push(`<button onclick="openDetails('details-nc','nc-name')">Add external NC…</button>`);
-            }
-            if (it.key === 'homeassistant') {
-                const hasLocal = (it.accounts || []).some(a => a.name === 'home');
-                if (!hasLocal) {
-                    buttons.push(`<button onclick="connHaAddLocal()" title="Pre-fill with the HomeBrain-shipped Home Assistant; you only paste the token">Add HomeBrain HA</button>`);
-                }
-                const cta = (it.accounts || []).length > 0 ? '' : 'btn-primary';
-                buttons.push(`<button class="${cta}" onclick="openDetails('details-ha','ha-name')">Add external HA…</button>`);
-            }
-            if (it.key === 'email') {
-                const cta = (it.accounts || []).length > 0 ? '' : 'btn-primary';
-                buttons.push(`<button class="${cta}" onclick="openDetails('details-email','em-name')">Add account…</button>`);
-            }
-            if (it.key === 'vault') {
-                if (!it.wired) buttons.push(`<button class="btn-primary" onclick="openDetails('vault-mcp')">Configure…</button>`);
-                else if (!it.unlocked) buttons.push(`<button class="btn-primary" onclick="openDetails('vault-mcp','vault-mcp-pw')">Unlock…</button>`);
-                else buttons.push(`<button onclick="vaultMcpLock()">Lock</button>`);
-            }
-            if (it.configured) buttons.push(`<button onclick="connTest('${it.key}')">Test</button>`);
-
-            rows.insertAdjacentHTML('beforeend',
-                `<div class="row-item" title="MCP server: ${it.mcp_name}">
-                   <div class="row-main">
-                     <strong>${meta.name}</strong>
-                     <span class="row-meta">${meta.sub}</span>
-                     ${extras}
-                   </div>
-                   <div class="row-actions">${badge}${buttons.join('')}</div>
-                 </div>`);
+        const mailboxes = document.getElementById('em-accounts');
+        if (mailboxes && emailItem) {
+            const accounts = emailItem.accounts || [];
+            mailboxes.innerHTML = renderEmailAccountList(accounts, !!emailItem.prompting_enabled);
+            const own = accounts.some(a => a.agent_mailbox);
+            document.getElementById('em-agent-mailbox').checked = !own;
+            window._emailStatus = emailItem;
+            const create = document.getElementById('em-create-open');
+            create.hidden = own;
+            create.innerText = (emailItem.pending_address || {}).address ? 'Enter email code…' : 'An address for your agent…';
         }
 
         const sd = (d.integrations || []).find(x => x.key === 'email');
@@ -818,7 +751,7 @@ function ownerEmailRender(em) {
         const s = em.system_sender;
         senderEl.innerText = s
             ? `${s.user}${s.agent_mailbox ? ' (agent mailbox)' : ''}`
-            : 'No connected email account. Add one under AI → Agent Integrations → Email.';
+            : 'No mailbox yet. Add one below.';
     }
 }
 
@@ -847,19 +780,6 @@ async function ownerEmailSave() {
     connRefresh();
 }
 
-async function connReconcile() {
-    const msg = document.getElementById('conn-msg');
-    msg.innerText = 'Applying...';
-    try {
-        const r = await fetch('/api/integrations/reconcile', { method: 'POST', credentials: 'include' });
-        const d = await r.json();
-        msg.innerText = r.ok ? 'Applied. Agent restarted.' : ('Failed: ' + (d.error || ''));
-    } catch (e) { msg.innerText = 'Apply failed: ' + e; }
-    connRefresh();
-}
-
-/* Inline per-account list under an integration row. `kind` selects the
-   remove endpoint (email | homeassistant | nextcloud). */
 function renderEmailAccountList(accounts, promptingEnabled) {
     if (!accounts || !accounts.length) return '';
     const agentCount = accounts.filter(a => a.agent_mailbox).length;
@@ -873,7 +793,7 @@ function renderEmailAccountList(accounts, promptingEnabled) {
                   <button type="button" class="acct-role"
                           onclick="connEmailAgentMailbox('${esc}', ${next}, ${agentCount}, ${!!promptingEnabled})"
                           title="Click to switch role">${role}</button>
-                  <button onclick="connAccountRemove('email','${esc}')"
+                  <button onclick="connEmailRemove('${esc}')"
                           title="Remove account" aria-label="Remove account">&times;</button>
                 </span>`;
     }).join('');
@@ -901,199 +821,28 @@ async function connEmailAgentMailbox(name, next, agentCount, promptingEnabled) {
         body: JSON.stringify({ name, agent_mailbox: next }),
     });
     const d = await r.json().catch(() => ({}));
-    document.getElementById('conn-msg').innerText = r.ok
+    document.getElementById('em-msg').innerText = r.ok
         ? (next ? `“${name}” is the agent mailbox.` : `“${name}” is an owner inbox.`)
         : (d.error || 'Update failed');
     connRefresh();
     channelRefresh();
 }
 
-function renderAccountList(accounts, kind) {
-    if (!accounts || !accounts.length) return '';
-    const items = accounts.map(a => {
-        const sub = a.sub ? ` <span class="faint">— ${a.sub}</span>` : '';
-        return `<span class="acct-chip">
-                  <strong>${a.name}</strong>${sub}
-                  <button onclick="connAccountRemove('${kind}','${a.name.replace(/'/g, "\\'")}')"
-                          title="Remove account" aria-label="Remove account">&times;</button>
-                </span>`;
-    }).join('');
-    return `<div class="acct-list">${items}</div>`;
-}
-
-async function connAccountRemove(kind, name) {
+async function connEmailRemove(name) {
     if (!await hbConfirm({
-        title: 'Remove account?',
-        body: `The agent will lose access to the ${kind} account "${name}".`,
+        title: 'Remove mailbox?',
+        body: `Your agent and HomeBrain can no longer use "${name}".`,
         confirm: 'Remove', danger: true,
     })) return;
-    const path = kind === 'email' ? 'email/remove'
-        : kind === 'homeassistant' ? 'homeassistant/remove'
-        : 'nextcloud/remove';
-    const r = await fetch(`/api/integrations/${path}`, {
+    const r = await fetch('/api/integrations/email/remove', {
         method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
     });
     const d = await r.json().catch(() => ({}));
-    document.getElementById('conn-msg').innerText = r.ok ? `Removed ${kind} account "${name}".` : (d.error || 'Remove failed');
+    document.getElementById('em-msg').innerText = r.ok ? `Removed "${name}".` : (d.error || 'Remove failed');
     connRefresh();
-    if (kind === 'email') channelRefresh();
-}
-
-async function connHaAdd() {
-    const body = {
-        name: document.getElementById('ha-name').value.trim(),
-        base_url: document.getElementById('ha-base-url').value.trim(),
-        token: document.getElementById('ha-token-input').value.trim(),
-    };
-    if (!body.name || !body.base_url || !body.token) {
-        hbToast('Label, base URL, and token are all required.', 'error');
-        return;
-    }
-    const r = await fetch('/api/integrations/homeassistant/add', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    document.getElementById('conn-msg').innerText = r.ok ? `Home Assistant account "${body.name}" added.` : (d.error || 'Add failed');
-    if (r.ok) {
-        ['ha-name', 'ha-base-url', 'ha-token-input'].forEach(id => document.getElementById(id).value = '');
-        closeForm('details-ha');
-    }
-    connRefresh();
-}
-
-async function connNcAdd() {
-    const body = {
-        name: document.getElementById('nc-name').value.trim(),
-        base_url: document.getElementById('nc-base-url').value.trim(),
-        user: document.getElementById('nc-user').value.trim(),
-        token: document.getElementById('nc-token').value,
-    };
-    if (!body.name || !body.base_url || !body.user || !body.token) {
-        hbToast('Label, base URL, user, and app password are all required.', 'error');
-        return;
-    }
-    const r = await fetch('/api/integrations/nextcloud/add', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    document.getElementById('conn-msg').innerText = r.ok ? `Nextcloud account "${body.name}" added.` : (d.error || 'Add failed');
-    if (r.ok) {
-        ['nc-name', 'nc-base-url', 'nc-user', 'nc-token'].forEach(id => document.getElementById(id).value = '');
-        closeForm('details-nc');
-    }
-    connRefresh();
-}
-
-function connHaAddLocal() {
-    // No backend equivalent of NC's occ user:add-app-password — HA tokens are
-    // user-scoped and require the HA UI. Best we can do is pre-fill the form
-    // so the user only pastes the token.
-    document.getElementById('ha-name').value = 'home';
-    document.getElementById('ha-base-url').value = 'http://127.0.0.1:8123';
-    const hint = document.getElementById('ha-local-hint');
-    if (hint) {
-        const tokenUrl = 'https://ha-homebrain.local/profile/security';
-        hint.innerHTML = `Open <a href="${tokenUrl}" target="_blank" rel="noopener">Home Assistant → Profile → Security</a>, create a long-lived access token, and paste it below.`;
-        hint.style.display = 'block';
-    }
-    openDetails('details-ha', 'ha-token-input');
-}
-
-// Cache the local-users payload between renders so we can decide
-// password-field auto-fill without round-tripping on each pick.
-let _ncLocal = { admin_user: '', admin_password_stored: false, users: [] };
-
-async function connNcAddLocal() {
-    const msg = document.getElementById('conn-msg');
-    const sel = document.getElementById('nc-local-user');
-    sel.innerHTML = '<option>Loading…</option>';
-    openDetails('details-nc-local');
-    try {
-        const r = await fetch('/api/integrations/nextcloud/local_users', { credentials: 'include' });
-        const d = await r.json();
-        if (!r.ok) {
-            msg.innerText = d.error || 'Could not list local users';
-            closeForm('details-nc-local');
-            return;
-        }
-        _ncLocal = d;
-        const remaining = (d.users || []).filter(u => !u.configured);
-        if (!remaining.length) {
-            msg.innerText = 'All local Nextcloud users are already added.';
-            closeForm('details-nc-local');
-            connRefresh();
-            return;
-        }
-        sel.innerHTML = remaining.map(u => {
-            const label = u.displayname && u.displayname !== u.id ? `${u.displayname} (${u.id})` : u.id;
-            return `<option value="${u.id}">${label}</option>`;
-        }).join('');
-        connNcLocalUserPicked();
-        document.getElementById('nc-local-pass').focus();
-    } catch (e) {
-        msg.innerText = 'Could not list local users: ' + e;
-        closeForm('details-nc-local');
-    }
-}
-
-function connNcLocalUserPicked() {
-    // Selecting the admin user collapses to one click: we already have
-    // admin's password in .env, so hide the password field and show a small
-    // reassurance hint. Any other user gets the password input back.
-    const sel = document.getElementById('nc-local-user');
-    const wrap = document.getElementById('nc-local-pass-wrap');
-    const pass = document.getElementById('nc-local-pass');
-    const hint = document.getElementById('nc-local-hint');
-    if (sel.value === _ncLocal.admin_user && _ncLocal.admin_password_stored) {
-        wrap.style.display = 'none';
-        pass.value = '';
-        hint.innerText = 'Using stored admin password.';
-    } else {
-        wrap.style.display = '';
-        hint.innerText = '';
-    }
-}
-
-async function connNcAddLocalSubmit() {
-    const sel = document.getElementById('nc-local-user');
-    const pass = document.getElementById('nc-local-pass');
-    const user = sel.value;
-    if (!user) return;
-    const isAdmin = user === _ncLocal.admin_user;
-    const body = { user };
-    if (!(isAdmin && _ncLocal.admin_password_stored)) {
-        if (!pass.value) { pass.focus(); return; }
-        body.password = pass.value;
-    }
-    const r = await fetch('/api/integrations/nextcloud/add_local', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    document.getElementById('conn-msg').innerText = r.ok ? `HomeBrain user "${user}" added.` : (d.error || 'Add failed');
-    if (r.ok) {
-        pass.value = '';
-        closeForm('details-nc-local');
-    }
-    connRefresh();
-}
-
-async function connTest(key) {
-    const m = document.getElementById('conn-msg');
-    m.innerText = `Testing ${key}...`;
-    try {
-        const r = await fetch(`/api/integrations/${key}/test`, { method: 'POST', credentials: 'include' });
-        const d = await r.json();
-        m.innerText = d.ok ? `${key}: ${d.tool_count} tools — ${(d.tools || []).join(', ')}`
-                           : `${key}: ${d.error || 'failed'}`;
-    } catch (e) { m.innerText = `${key}: ${e}`; }
+    channelRefresh();
 }
 
 async function connEmailAdd() {
@@ -1113,11 +862,105 @@ async function connEmailAdd() {
         body: JSON.stringify(body),
     });
     const d = await r.json();
-    document.getElementById('conn-msg').innerText = r.ok ? 'Email account added.' : (d.error || 'Add failed');
+    document.getElementById('em-msg').innerText = r.ok ? 'Email account added.' : (d.error || 'Add failed');
     if (r.ok) {
         ['em-name', 'em-user', 'em-imap-host', 'em-imap-port', 'em-smtp-host', 'em-smtp-port', 'em-pass']
             .forEach(id => document.getElementById(id).value = '');
         closeForm('details-email');
+        channelRefresh();
+    }
+    connRefresh();
+}
+
+function emailCreateStage(waiting) {
+    document.getElementById('em-create-start').hidden = waiting;
+    document.getElementById('em-create-confirm').hidden = !waiting;
+}
+
+function openEmailCreate(created) {
+    const em = window._emailStatus || {};
+    const p = created || em.pending_address || {};
+    document.getElementById('em-create-owner').value = p.owner_email || em.owner_email || '';
+    document.getElementById('em-create-address').innerText = p.address || '';
+    document.getElementById('em-create-code-label').innerText = `Code that AgentMail sent to ${p.owner_email || ''}`;
+    emailCreateStage(!!p.address);
+    openDetails('details-email-create', p.address ? 'em-create-code' : 'em-create-owner');
+}
+
+async function emailPost(btnId, busy, path, body) {
+    const btn = document.getElementById(btnId);
+    const label = btn.innerText;
+    const msg = document.getElementById('em-msg');
+    btn.disabled = true;
+    btn.innerText = busy;
+    msg.innerText = '';
+    try {
+        const r = await fetch(path, {
+            method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) return d;
+        msg.innerText = d.error || 'Failed';
+    } catch (e) {
+        msg.innerText = 'Error: ' + e;
+    } finally {
+        btn.disabled = false;
+        btn.innerText = label;
+    }
+    return null;
+}
+
+function openEmailGmail() {
+    const user = document.getElementById('em-gmail-user');
+    const known = (window._emailStatus || {}).owner_email || '';
+    const connected = ((window._emailStatus || {}).accounts || []).some(a => a.user === known);
+    if (!user.value && !connected && /@(gmail|googlemail)\.com$/.test(known)) user.value = known;
+    document.getElementById('em-gmail-send').checked = !!(window._emailStatus || {}).send_direct_enabled;
+    openDetails('details-email-gmail', user.value ? 'em-gmail-pass' : 'em-gmail-user');
+}
+
+async function connEmailGmail() {
+    const user = document.getElementById('em-gmail-user');
+    const pass = document.getElementById('em-gmail-pass');
+    const send = document.getElementById('em-gmail-send').checked;
+    const em = window._emailStatus || {};
+    const address = user.value.trim();
+    const d = await emailPost('em-gmail-btn', 'Connecting…', '/api/integrations/email/add', {
+        user: address, password: pass.value, imap_host: 'imap.gmail.com',
+    });
+    if (d) {
+        user.value = pass.value = '';
+        closeForm('details-email-gmail');
+        const set = send === !!em.send_direct_enabled || await emailPost('em-gmail-btn', 'Connecting…',
+            '/api/integrations/email/send-direct-toggle', { enabled: send });
+        if (set) {
+            document.getElementById('em-msg').innerText = `${address} is connected. `
+                + (send ? 'Your agent can send mail from it.' : 'Your agent writes drafts there, and you send them.');
+        }
+        channelRefresh();
+    }
+    connRefresh();
+}
+
+async function connEmailCreate() {
+    const d = await emailPost('em-create-btn', 'Creating…', '/api/integrations/email/create',
+        { owner_email: document.getElementById('em-create-owner').value.trim() });
+    if (d) openEmailCreate(d);
+    connRefresh();
+}
+
+async function connEmailCreateConfirm() {
+    const code = document.getElementById('em-create-code');
+    const d = await emailPost('em-create-confirm-btn', 'Confirming…',
+        '/api/integrations/email/create/confirm', { code: code.value });
+    if (d) {
+        code.value = '';
+        closeForm('details-email-create');
+        document.getElementById('em-msg').innerText = d.test_error
+            ? `${d.address} is connected, but the test email to you failed: ${d.test_error}`
+            : `${d.address} is connected. A test email is on its way to ${d.owner_email}. Reply to it to give your agent a task.`;
         channelRefresh();
     }
     connRefresh();
@@ -1205,31 +1048,16 @@ async function vaultBootstrap() {
 }
 
 async function vaultMcpRefresh() {
-    const cli = document.getElementById('vault-mcp-cli');
-    if (!cli) return;
     const state = document.getElementById('vault-mcp-state');
-    const wired = document.getElementById('vault-mcp-wired');
-    const unlockRow = document.getElementById('vault-mcp-unlock-row');
-    const lockRow = document.getElementById('vault-mcp-lock-row');
-    const wireRow = document.getElementById('vault-mcp-wire-row');
-    const wireBtn = document.getElementById('vault-mcp-wire-btn');
+    if (!state) return;
     const emailEl = document.getElementById('vault-mcp-email');
     try {
         const r = await fetch('/api/vault/mcp/status', { credentials: 'include' });
         if (!r.ok) return;
         const d = await r.json();
-        setStatus(cli, d.bw_installed ? 'installed' : 'missing');
-        setStatus(state, d.unlocked ? 'unlocked' : 'locked');
-        if (!d.openclaw_available) applyStatus(wired, 'unknown', 'Agent missing');
-        else applyStatus(wired, d.openclaw_wired ? 'running' : 'unknown', d.openclaw_wired ? 'Yes' : 'No');
-
-        // Only surface the bw-cli line when it would matter (missing).
-        const cliWrap = document.getElementById('vault-mcp-cli-wrap');
-        if (cliWrap) cliWrap.style.display = d.bw_installed ? 'none' : 'inline';
-        if (unlockRow) unlockRow.style.display = (!d.bw_installed || d.unlocked) ? 'none' : 'flex';
-        if (lockRow) lockRow.style.display = d.unlocked ? 'flex' : 'none';
-        if (wireRow) wireRow.style.display = d.openclaw_available && !d.openclaw_wired ? 'flex' : 'none';
-        if (wireBtn) wireBtn.innerText = d.openclaw_wired ? 'Disable for agent' : 'Enable for agent';
+        setStatus(state, !d.bw_installed ? 'Bitwarden CLI missing' : d.unlocked ? 'unlocked' : 'locked');
+        document.getElementById('vault-mcp-unlock-row').style.display = d.bw_installed && !d.unlocked ? '' : 'none';
+        document.getElementById('vault-mcp-lock').style.display = d.unlocked ? '' : 'none';
 
         // Surface the email field only on first unlock (bw needs `login`).
         if (emailEl) {
@@ -1238,30 +1066,6 @@ async function vaultMcpRefresh() {
             if (showEmail && !emailEl.value && d.known_email) emailEl.value = d.known_email;
         }
     } catch (e) { /* silent */ }
-}
-
-async function vaultMcpWireToggle() {
-    const msg = document.getElementById('vault-mcp-msg');
-    const btn = document.getElementById('vault-mcp-wire-btn');
-    const wiredEl = document.getElementById('vault-mcp-wired');
-    const isWired = wiredEl && wiredEl.textContent.trim().toLowerCase() === 'yes';
-    const url = isWired ? '/api/vault/mcp/unwire' : '/api/vault/mcp/wire-up';
-    if (msg) msg.innerText = isWired ? 'Disabling…' : 'Enabling agent access…';
-    if (btn) btn.disabled = true;
-    try {
-        const r = await fetch(url, { method: 'POST', credentials: 'include' });
-        const d = await r.json();
-        if (msg) {
-            msg.innerText = !r.ok ? 'Error: ' + (d.error || r.statusText)
-                : isWired ? 'Agent vault access disabled.'
-                : 'Agent vault access enabled. Unlock to use it.';
-        }
-    } catch (e) {
-        if (msg) msg.innerText = 'Network error: ' + e.message;
-    } finally {
-        if (btn) btn.disabled = false;
-        vaultMcpRefresh();
-    }
 }
 
 async function vaultMcpUnlock() {
@@ -1288,9 +1092,7 @@ async function vaultMcpUnlock() {
             if (d.detail) txt += ' — ' + d.detail;
             if (msg) msg.innerText = txt;
         } else {
-            if (msg) msg.innerText = '';
-            document.getElementById('conn-msg').innerText = 'Vault unlocked. The agent can search and create entries.';
-            closeForm('vault-mcp');
+            if (msg) msg.innerText = 'Your agent can search the vault and add entries.';
         }
     } catch (e) {
         if (msg) msg.innerText = 'Network error: ' + e.message;
@@ -1440,7 +1242,7 @@ async function loadMesh() {
     _meshQr = '';
     const name = escapeHtml(st.dns_name || '');
     const on = st.configured_name && st.configured_name === st.dns_name &&
-        ['9443', '8443', '10000', '4443'].every(p => Object.hasOwn(st.published || {}, p));
+        Object.values(HB.names).every(n => Object.hasOwn(st.published || {}, n.port));
     if (!on) {
         body.innerHTML =
             meshRow('This box', `<code>${name}</code>`) +
@@ -1455,13 +1257,18 @@ async function loadMesh() {
     chip.innerHTML = `<span class="chip chip-local">${st.public ? 'Private network · apps public' : 'Private network'}</span>`;
     const u = st.urls || {};
     const lock = st.lock || {};
-    _meshSheet = { name: st.dns_name, urls: u, isPublic: !!st.public, lockOn: !!lock.enabled };
+    const short = st.short_urls || [];
+    _meshSheet = { name: st.dns_name, urls: u, short, home: Object.values(HB.names).map(n => n.home), isPublic: !!st.public, lockOn: !!lock.enabled };
     const expiry = st.key_expiry ? new Date(st.key_expiry) : null;
     let html =
         meshRow('Nextcloud', meshLink(u.nextcloud || '')) +
         meshRow('Vault', meshLink(u.vault || '')) +
         meshRow('Home Assistant', meshLink(u.homeassistant || '')) +
         meshRow('Dashboard <span class="muted">— private network only</span>', meshLink(u.dashboard || '')) +
+        meshRow('Short addresses', short.map(s =>
+            `<a href="${escapeHtml(s)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.replace('http://', ''))}</a>`).join(' · ')) +
+        `<p class="hint">Type one in a browser on any of your own devices, with Tailscale on. Keep the last slash. ` +
+        `If the browser still searches for it, as Firefox on Android does, type http:// first. People you share this box with, and the phone apps, need the full addresses.</p>` +
         meshRow('Lock', lock.enabled
             ? (lock.signed ? '<span class="status-badge status-running">On</span>'
                            : '<span class="status-badge status-stopped">This box is locked out</span>')
@@ -1476,14 +1283,27 @@ async function loadMesh() {
     if (!lock.enabled) {
         html += `<div class="notice notice-warning mt"><strong>The lock is off.</strong> ` +
             `<span class="small">Until it is on, Tailscale could add a device of its own to your network. ` +
-            `With it on, every new device has to be approved here. It applies to your whole Tailscale ` +
+            `With it on, each new device of your own has to be approved here. It applies to your whole Tailscale ` +
             `network; devices already in it stay approved.</span>` +
             `<div class="mt"><button class="btn-primary" onclick="meshLock()">Turn on the lock</button></div></div>`;
     }
-    (lock.pending || []).forEach((p) => {
-        html += `<div class="stat-item"><span>Waiting: <code>${escapeHtml(p.name || 'new device')}</code></span>` +
-            `<span><button onclick="meshSign('${escapeHtml(p.nodekey)}')">Approve</button></span></div>`;
+    const device = (p) => (p.name ? '' : 'a device of someone you share this box with, ') +
+        `<code>${escapeHtml(p.name || p.ip)}</code>`;
+    const approve = (p) => `<button onclick="meshSign('${escapeHtml(p.nodekey)}')">Approve</button>`;
+    const waiting = (lock.pending || []).filter(p => !p.denied);
+    const denied = (lock.pending || []).filter(p => p.denied);
+    waiting.forEach((p) => {
+        html += meshRow(`Waiting: ${device(p)}`, approve(p) +
+            ` <button onclick="meshDeny('${escapeHtml(p.nodekey)}')">Deny</button>`);
     });
+    if (waiting.some(p => !p.name)) {
+        html += `<p class="hint">HomeBrain approves the devices of people you share this box with by itself, when the ` +
+            `access rule under Household says Limited. If this one stays here for a minute, check that.</p>`;
+    }
+    if (denied.length) {
+        html += `<details class="mt"><summary class="small">Denied devices (${denied.length})</summary>` +
+            denied.map(p => meshRow(device(p), approve(p))).join('') + `</details>`;
+    }
     html += `<div id="mesh-household" class="mt"></div>` +
         `<div class="inline-row mt">` +
         (st.public ? `<button onclick="meshPublish(false)">Make the apps private</button>` : '') +
@@ -1536,7 +1356,8 @@ async function loadMeshHousehold() {
         `rule, save, then Check access.</p>` +
         `<p><strong>To add someone:</strong> Open Machines, find <code>homebrain</code>, choose ⋯ then ` +
         `Share, then Copy invite link with Reusable off. Send it to one person. They sign in to Tailscale ` +
-        `with their own account and open it, and appear here once they have accepted. To remove someone: ` +
+        `with their own account and open it, and appear here once they have accepted. Their devices need no ` +
+        `approval, also not a new phone. To remove someone: ` +
         `the same Share dialog, Revoke.</p>` +
         `<p><strong>Member</strong> means someone is on your Tailscale network itself and reaches all your ` +
         `devices. Remove them under Users, then share the box with them instead.</p>` +
@@ -1569,7 +1390,7 @@ async function meshPublish(first) {
         title: 'Turn on remote access?',
         body: 'Nextcloud, Home Assistant and Vault restart and move to their private-network addresses. '
             + 'This takes a minute or two. Phones already paired need the new address.',
-        detail: 'The names on your home network (nc-homebrain.local and the others) keep working.',
+        detail: `The names on your home network (${HB.names.nextcloud.home} and the others) keep working.`,
         confirm: 'Turn on',
     } : {
         title: 'Make the apps private?',
@@ -1645,7 +1466,7 @@ async function meshResume() {
 async function meshLock() {
     if (!await hbConfirm({
         title: 'Turn on the lock?',
-        body: 'From now on a new device only joins your Tailscale network after you approve it on this '
+        body: 'From now on a new device of your own only joins your Tailscale network after you approve it on this '
             + 'dashboard. This covers your whole Tailscale network, not only this box.',
         detail: 'You will be shown two secrets once. They are the only way to turn the lock off if this box is lost.',
         confirm: 'Turn on the lock',
@@ -1664,6 +1485,14 @@ async function meshSign(nodekey) {
     if (!d) return;
     if (!d._ok) { meshMsg(d.error || 'Could not approve that device.', true); return; }
     hbToast('Device approved.');
+    loadMesh();
+}
+
+async function meshDeny(nodekey) {
+    const d = await meshPost('/api/mesh/deny', { nodekey });
+    if (!d) return;
+    if (!d._ok) { meshMsg(d.error || 'Could not deny that device.', true); return; }
+    hbToast('Device denied. It stays blocked.');
     loadMesh();
 }
 
@@ -1690,6 +1519,65 @@ async function meshDisconnect() {
 /* =====================================================================
    System configuration
    ===================================================================== */
+
+async function briefingSettings(event) {
+    event?.preventDefault();
+    const form = document.getElementById('briefing-form');
+    const destination = document.getElementById('briefing-destination');
+    const zone = document.getElementById('briefing-zone');
+    const home = document.getElementById('briefing-home');
+    const mailbox = document.getElementById('briefing-mailbox');
+    const status = document.getElementById('briefing-status');
+    const proactive = document.getElementById('briefing-proactive');
+    const preferences = document.getElementById('briefing-preferences');
+    form.querySelector('button').disabled = true;
+    try {
+        const response = await fetch('/api/system/briefing', event ? {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !!destination.value, destination: destination.value,
+                timezone: zone.value.trim(), home: home.checked, mailbox: mailbox.value,
+                proactive: !!proactive?.checked, preferences: preferences?.value }),
+        } : {});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        const { config, destinations, mailboxes, last } = data;
+        function choices(select, names, current) {
+            select.replaceChildren(new Option('Off', ''), ...names.map(name => new Option(name, name)));
+            if (current && !names.includes(current)) select.add(new Option(current + ' (disconnected)', current));
+            select.value = current || '';
+        }
+        choices(destination, destinations, config.destination);
+        choices(mailbox, mailboxes, config.mailbox);
+        zone.value = config.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+        home.checked = !!config.home;
+        if (proactive) {
+            proactive.checked = !!config.proactive;
+            preferences.value = config.preferences || '';
+            proactive.onchange = () => {
+                document.getElementById('briefing-time').hidden = proactive.checked;
+                document.getElementById('briefing-rules').hidden = !proactive.checked;
+            };
+            proactive.onchange();
+        }
+        form.hidden = false;
+        let message = config.enabled ? 'Morning briefing on.' : 'Morning briefing off.';
+        if (config.proactive) message = 'Proactive updates on.';
+        if (config.enabled && !destinations.includes(config.destination)) {
+            message = 'Delivery paused. Reconnect or choose another destination.';
+        } else if (!destinations.length) {
+            message += ' Pair Telegram or connect a sending account and save your owner email.';
+        } else if (config.mailbox && !mailboxes.includes(config.mailbox)) {
+            message += ' Reconnect your invoice mailbox.';
+        }
+        if (config.enabled && last) message += ' ' + last.day + ' · ' + last.status;
+        status.textContent = message;
+        if (event) hbToast('Briefing settings saved.');
+    } catch (error) {
+        status.textContent = error.message || 'Could not load briefing settings.';
+    } finally {
+        form.querySelector('button').disabled = false;
+    }
+}
 
 let nighttimeDirty = false;
 let nighttimeState = null;
@@ -2043,44 +1931,25 @@ async function refreshMediaDelivery() {
         const res = await fetch('/api/media/delivery', { credentials: 'include' });
         if (!res.ok) return;
         const data = await res.json();
-        document.getElementById('media-delivery-card').style.display = '';
-        const select = document.getElementById('media-delivery-target');
-        const key = JSON.stringify([data.targets, data.target]);
-        if (select.dataset.key !== key) {
-            select.replaceChildren(new Option('Disabled', ''));
-            for (const target of data.targets) select.add(new Option(target, target));
-            select.value = data.target;
-            select.dataset.key = key;
-        }
+        const undelivered = data.jobs.filter(j => ['failed', 'unknown', 'blocked'].includes(j.delivery?.state));
+        document.getElementById('media-delivery-card').style.display = undelivered.length ? '' : 'none';
         const list = document.getElementById('media-jobs');
         list.replaceChildren();
-        for (const job of data.jobs) {
+        for (const job of undelivered) {
             const row = document.createElement('div');
-            const status = job.delivery?.state;
-            row.textContent = `${job.model}: ${job.state}${status ? ' · Telegram: ' + status : ''}${job.delivery?.error ? ' · ' + job.delivery.error : ''}`;
-            if (['failed', 'unknown', 'blocked'].includes(status)) {
-                const retry = document.createElement('button');
-                retry.textContent = 'Retry delivery';
-                retry.onclick = async () => {
-                    if (status === 'unknown' && !confirm('Telegram may already have received this message. Send it again?')) return;
-                    await fetch('/api/media/jobs/' + job.id + '/retry-delivery', { method: 'POST', credentials: 'include' });
-                    refreshMediaDelivery();
-                };
-                row.appendChild(retry);
-            }
+            const status = job.delivery.state;
+            row.textContent = `${job.model}: ${status}${job.delivery.error ? ' · ' + job.delivery.error : ''} `;
+            const retry = document.createElement('button');
+            retry.textContent = 'Retry delivery';
+            retry.onclick = async () => {
+                if (status === 'unknown' && !confirm('Telegram may already have received this message. Send it again?')) return;
+                await fetch('/api/media/jobs/' + job.id + '/retry-delivery', { method: 'POST', credentials: 'include' });
+                refreshMediaDelivery();
+            };
+            row.appendChild(retry);
             list.appendChild(row);
         }
     } catch (e) { /* retry on next refresh */ }
-}
-
-async function saveMediaDelivery() {
-    const res = await fetch('/api/media/delivery', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: document.getElementById('media-delivery-target').value }),
-    });
-    const data = await res.json();
-    document.getElementById('media-delivery-msg').textContent = res.ok ? 'Recipient saved.' : data.error;
-    refreshMediaDelivery();
 }
 
 let aiModelsLoaded = false;
@@ -2384,6 +2253,119 @@ function svcChip(label, on, user, canAdd) {
     return `<span class="chip ${on ? 'chip-local' : 'chip-off'}">${label}</span>`;
 }
 
+/* Not a service with a password: it is a Telegram chat, so it can also be
+   taken away here without touching the account. */
+function assistantChip(m, index, ready) {
+    if (m.assistant) {
+        return `<button type="button" class="chip chip-local" onclick="disconnectAssistant(${index})"
+                        title="${m.is_owner ? 'Your own assistant uses these files' : 'Disconnect their assistant'}">${m.is_owner ? 'assistant (you)' : 'assistant'}</button>`;
+    }
+    return ready ? `<button type="button" class="chip chip-add" onclick="connectAssistant(${index})"
+                            title="Give them an assistant on Telegram">assistant +</button>` : '';
+}
+
+/* The bot shows the person a code. The same code appears here, with their name
+   on Telegram, so nobody types it. */
+async function connectAssistant(index) {
+    const m = _household.members[index];
+    try {
+        let res = await fetch('/api/household/assistant', { credentials: 'include' });
+        const bot = await res.json();
+        if (!res.ok) { hbToast(bot.error || 'Could not reach your bot.', 'error'); return; }
+        const mayBeMe = !_household.members.some(x => x.is_owner);
+        const values = await hbModal({
+            title: `Connect ${m.name}’s assistant`,
+            confirmLabel: 'Connect',
+            build: root => {
+                root.innerHTML = `
+                    ${mayBeMe ? `<div class="waiting"><label><input type="checkbox" class="me"> This is me</label></div>
+                    <p class="hint me-hint" hidden>Your own assistant then works with these files too. Your chat stays the same.</p>` : ''}
+                    <div class="them">
+                    <p>They scan this with their phone, or open the link, and tap <strong>Start</strong>.</p>
+                    <img class="qr" alt="QR code" src="${bot.qr}">
+                    <p style="text-align:center"><a href="${bot.url}" target="_blank" rel="noopener">${bot.url.replace('https://', '')}</a></p>
+                    <div class="waiting" role="radiogroup" aria-label="Who wrote to the bot"></div>
+                    </div>`;
+                const me = root.querySelector('.me');
+                if (me) me.onchange = () => {
+                    root.querySelector('.them').hidden = me.checked;
+                    root.querySelector('.me-hint').hidden = !me.checked;
+                };
+                const list = root.querySelector('[role=radiogroup]');
+                let shown = null;
+                const refresh = async () => {
+                    const r = await fetch('/api/household/assistant/waiting', { credentials: 'include' }).catch(() => null);
+                    const people = r && r.ok ? (await r.json()).people : [];
+                    const now = JSON.stringify(people);
+                    if (now === shown) return;
+                    shown = now;
+                    root.parentElement.querySelector('.modal-error').textContent = '';
+                    const picked = list.querySelector('input:checked')?.value;
+                    list.replaceChildren();
+                    const hint = document.createElement('p');
+                    hint.className = 'hint';
+                    hint.textContent = people.length
+                        ? `The name is the one on Telegram and can differ. Check the code: ${m.name}’s chat with the bot shows the same one.`
+                        : 'Waiting for a message to the bot. This can take half a minute.';
+                    for (const p of people) {
+                        const row = document.createElement('label');
+                        const input = document.createElement('input');
+                        const code = document.createElement('code');
+                        input.type = 'radio';
+                        input.name = 'waiting';
+                        input.value = code.textContent = p.code;
+                        input.checked = p.code === picked;
+                        row.append(input, ` ${p.name} `, code);
+                        list.append(row);
+                    }
+                    list.append(hint);
+                };
+                refresh();
+                const timer = setInterval(() => root.isConnected ? refresh() : clearInterval(timer), 2000);
+                return errEl => {
+                    if (me && me.checked) return { owner: true };
+                    const picked = list.querySelector('input:checked');
+                    if (picked) return { code: picked.value };
+                    errEl.textContent = list.querySelector('input') ? 'Choose who to connect.' : 'Nobody has written to the bot yet.';
+                    return null;
+                };
+            },
+        });
+        if (!values) return;
+        hbToast('Connecting…');
+        res = await fetch(`/api/household/members/${encodeURIComponent(m.user)}/assistant`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            credentials: 'include', body: JSON.stringify(values),
+        });
+        const d = await res.json();
+        if (!res.ok) { hbToast(d.error || 'Could not connect them.', 'error'); return; }
+        if (values.owner) {
+            hbToast(`Your assistant now uses ${m.name}’s files.`);
+            loadHousehold();
+            return;
+        }
+        hbToast(`Almost done. The bot tells ${m.name} when they can write.`);
+        setTimeout(loadHousehold, 15000);
+    } catch (e) { hbToast('Could not connect them.', 'error'); }
+}
+
+async function disconnectAssistant(index) {
+    const m = _household.members[index];
+    if (!await hbConfirm({
+        title: m.is_owner ? `Disconnect ${m.name}’s files from your assistant?` : `Disconnect ${m.name}’s assistant?`,
+        body: m.is_owner ? 'Your assistant keeps working, without these files.'
+            : 'It stops answering them, and their reminders stop. It remembers them if you connect it again.',
+        confirm: 'Disconnect',
+    })) return;
+    try {
+        const res = await fetch(`/api/household/members/${encodeURIComponent(m.user)}/assistant`,
+            { method: 'DELETE', credentials: 'include' });
+        if (!res.ok) { hbToast((await res.json()).error || 'Could not disconnect it.', 'error'); return; }
+        hbToast(m.is_owner ? `${m.name}’s files are disconnected.` : `${m.name}’s assistant is disconnected.`);
+        loadHousehold();
+    } catch (e) { hbToast('Could not disconnect it.', 'error'); }
+}
+
 function applyHouseholdFlags(flags) {
     _household.flags = flags || {};
     const vaultCb = document.getElementById('member-svc-vault');
@@ -2479,6 +2461,7 @@ async function loadHousehold() {
                   ${svcChip('files', m.files)}
                   ${svcChip('vault', m.vault, m.user, d.flags && d.flags.backup_unlock)}
                   ${svcChip('home', m.home, m.user, d.flags && d.flags.ha_managed)}
+                  ${assistantChip(m, index, d.flags && d.flags.assistant)}
                   ${m.sealed ? svcChip('sealed', true) : ''}
                 </div>
               </div>
@@ -2957,7 +2940,7 @@ async function removeMember(user, name, hasVault) {
         : '';
     if (!await hbConfirm({
         title: `Remove ${name}?`,
-        body: `Deletes ${user}'s account and everything in their files on this box.${vaultNote} This cannot be undone.`,
+        body: `Deletes ${user}'s account, their assistant and everything in their files on this box.${vaultNote} This cannot be undone.`,
         detail: _household.flags.needs_mesh_app ? 'Revoke their Tailscale share separately in Machines.' : '',
         confirm: 'Remove', danger: true, requireText: 'REMOVE',
     })) return;
@@ -3129,6 +3112,12 @@ async function loadSerialDevices() {
                 opt.innerText = d;
                 sel.appendChild(opt);
             });
+        }
+        if (activeDev !== 'none' && !devices.includes(activeDev)) {
+            const opt = document.createElement('option');
+            opt.value = activeDev;
+            opt.innerText = `${activeDev} (not plugged in)`;
+            sel.appendChild(opt);
         }
         sel.value = activeDev;
     } catch (e) { /* silent */ }
@@ -4229,7 +4218,7 @@ async function showNuclearModal() {
         wide: true,
         confirmLabel: 'Wipe everything',
         focus: '#nuclear-current-pw',
-        build: (root, submit) => {
+        build: root => {
             root.innerHTML = `
                 <div class="notice notice-danger" style="margin-bottom:14px;">
                   <strong>This permanently destroys:</strong>
@@ -4258,8 +4247,6 @@ async function showNuclearModal() {
                   <input type="checkbox" id="nuclear-wipe-runtime">
                   <span>Also delete AI runtime binaries — forces a slow rebuild</span>
                 </label>`;
-            root.querySelector('#nuclear-phrase')
-                .addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
 
             return errEl => {
                 const pw = root.querySelector('#nuclear-current-pw').value;

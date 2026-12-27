@@ -34,7 +34,7 @@ A GPU runs the agent. Without one, the same install is **HomeCloud**: files, hom
 
 At home, open `https://homebrain.local`. The apps have names of their own — `nc-homebrain.local`, `vault-homebrain.local`, `ha-homebrain.local` — all HTTPS on 443, no ports. Install this box's certificate (a link on the Status tab) on each phone once, and the browser and the apps trust it.
 
-Away from home, the apps travel over a private network on your own Tailscale account: **Connectivity → Remote access**, connect, sign in, then turn remote access on. HomeBrain runs no server for it. Encryption ends on your phone and on the box; Tailscale carries the traffic and cannot read it. Turn on the network lock to control which new devices are admitted. Each phone that should reach the apps away from home runs the Tailscale app; nothing on the box is given a public address. Save the phone setup sheet from the same card for the app addresses and joining steps. Household members get the box shared to their own Tailscale account: they reach Nextcloud, Vault and Home Assistant, and nothing else of yours. Encrypted backups carry the device identity; after a restore you choose whether to resume it. Design and limits: [REMOTE_ACCESS.md](docs/plans/REMOTE_ACCESS.md).
+Away from home, the apps travel over a private network on your own Tailscale account: **Connectivity → Remote access**, connect, sign in, then turn remote access on. HomeBrain runs no server for it. Encryption ends on your phone and on the box; Tailscale carries the traffic and cannot read it. Turn on the network lock to control which new devices are admitted. Each phone that should reach the apps away from home runs the Tailscale app; nothing on the box is given a public address. Save the phone setup sheet from the same card for the app addresses and joining steps. On your own devices, a browser takes the short form: `homebrain/` for the dashboard, `homebrain/nc/`, `homebrain/vault/` and `homebrain/ha/` for the apps. Household members get the box shared to their own Tailscale account: they reach Nextcloud, Vault and Home Assistant, and nothing else of yours. Encrypted backups carry the device identity; after a restore you choose whether to resume it. Design and limits: [REMOTE_ACCESS.md](docs/plans/REMOTE_ACCESS.md).
 
 <p align="center">
   <img src="res/remote.png" alt="The Remote access card: the private-network chip, and the Nextcloud, Vault, Home Assistant and dashboard addresses on the owner's tailnet" width="860">
@@ -44,13 +44,13 @@ Away from home, the apps travel over a private network on your own Tailscale acc
 
 There are no tunnels. Pangolin and Cloudflare both decrypted your traffic on a machine that is not the box, so they were removed.
 
-With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Telegram's servers can read a bot chat; it is optional. Mail from an address you allow to the agent's own mailbox starts a task too, and your mail provider can read that mail.
+With a GPU, Telegram is the daily interface to the agent. Pair it after setup. Everyone else in the household gets an assistant of their own under **Household**, with its own memory and their files. Telegram's servers can read a bot chat; it is optional. The agent can have its own email address too: enter yours, type in the code that arrives, and HomeBrain does the rest. Mail from an address you allow starts a task. That is optional: the mailbox is free, on an account in your name at AgentMail, a US company that can read its mail; you can connect one from another provider instead.
 
 ---
 
 ## The agent's reach
 
-Dim the living room. Fetch the latest invoice from Nextcloud. Find something on the web. Each integration is one row: connect it, test it, revoke it. The agent talks to every service from there. More than one account per service is fine — two homes, two Nextcloud users, several mailboxes. Web research needs no row: the agent searches through its own search engine on the box and reads pages in its own browser, so a search sends only the query, from your own connection.
+Dim the living room. Fetch the latest invoice from Nextcloud. Find something on the web. Each integration is one row: connect it, test it, revoke it. The agent talks to every service from there. More than one account per service is fine — two homes, two Nextcloud users, several mailboxes. Tell the agent "connect my Gmail" and it works in your own mailbox too: it finds, answers and files mail as you, and sends by itself only if you allow it. Everyone's files and mail are for their own assistant. Web research needs no row: the agent searches through its own search engine on the box and reads pages in its own browser, so a search sends only the query, from your own connection.
 
 <p align="center">
   <img src="res/agent.png" alt="Agent integrations — Home Assistant, Nextcloud, Vault and Email, each with a connection state and per-account rows — above the Telegram and Email channels that carry the agent" width="860">
@@ -59,6 +59,12 @@ Dim the living room. Fetch the latest invoice from Nextcloud. Find something on 
 <p align="center"><sub>Below the integrations sits the other half: the channels the agent answers on. Telegram pairs with a code, not a port. Email wakes the agent only for mail from addresses you allow.</sub></p>
 
 ---
+
+**Settings → Morning briefing** sends one daily update to your paired Telegram chat or owner email. It starts off. Choose a destination and time zone to receive backup status and a storage forecast at 08:00, or on a late start before noon. The forecast needs a week of readings and estimates time remaining when the files disk could fill within 90 days.
+
+You can include the last five Home Assistant watcher alerts recorded since 20:00 and check one connected inbox for possible invoices. HomeBrain scans the newest 100 unread subjects for English or German invoice terms and explicit due dates such as `2027-01-15` or `15.01.2027`. It leaves mail unread and skips bodies and attachments. The delivery provider sees the briefing, including any device names, event states, invoice counts and dates you choose to include.
+
+On AI boxes, **Let local AI decide when to notify me** replaces the daily message with reviews at 07:30 and 18:00. You can ask the assistant to change your notification preferences. Quiet days stay silent. The model sees invoice counts and dates only. HomeBrain writes the message and sends it to your selected destination. Health and watcher alerts continue independently. If the morning review cannot finish within an hour, the full briefing goes out instead, until noon. See [Proactive updates](docs/plans/PROACTIVE_AGENT.md).
 
 ## The model is a setting
 

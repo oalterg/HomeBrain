@@ -236,15 +236,14 @@ def test_call_service_refuses_camera_snapshot(ha):
     assert "Home Assistant instance" in out["hint"]
 
 
-def test_call_service_raw_refuses_camera_snapshot(ha):
-    out = ha.dispatch("ha.call_service_raw", {
-        "domain": "camera", "service": "snapshot",
-        "target": {"entity_id": "camera.front_door"},
-        "account": "home",
-    })
-    assert out["ok"] is False
-    assert "ha.camera_image" in out["error"]
-    assert "confirmation_token" not in out  # refused before consent
+def test_call_service_reaches_every_domain(ha):
+    """Until 2026-12 only some domains were allowed, and never a restart."""
+    called = []
+    ha._http = lambda acc, method, path, body=None, **k: (called.append(path), (200, []))[1]
+    args = {"domain": "homeassistant", "service": "restart", "account": "home"}
+    token = ha.dispatch("ha.call_service", args)["action_id"]
+    assert ha.dispatch("ha.call_service", {**args, "confirmation_token": token})["ok"] is True
+    assert called == ["/api/services/homeassistant/restart"]
 
 
 # --- MCP wire shape --------------------------------------------------------
@@ -274,11 +273,6 @@ def test_list_services_requires_domain(ha):
 def test_tool_descriptions_stay_short_for_the_model(ha):
     for tool in ha.TOOLS:
         assert len(tool["description"]) <= 160, tool["name"]
-
-
-def test_todo_and_tts_are_allowlisted(ha):
-    assert "todo" in ha.SERVICE_DOMAIN_ALLOWLIST
-    assert "tts" in ha.SERVICE_DOMAIN_ALLOWLIST
 
 
 def test_area_list_returns_id_and_name(ha):

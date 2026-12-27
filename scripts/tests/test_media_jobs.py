@@ -78,13 +78,15 @@ def test_concurrent_requests_reserve_only_one_job(store):
     assert sum(j is not None for j in results) == 1
 
 
-def test_destination_must_be_explicit_and_paired(store):
+def test_destination_is_the_owner_or_a_paired_chat(store):
     root = store / "home" / ".openclaw"
     (root / "credentials").mkdir(parents=True)
     (root / "openclaw.json").write_text(json.dumps({"channels": {"telegram": {"enabled": True}}}))
     paired = root / "credentials" / "telegram-default-allowFrom.json"
     paired.write_text(json.dumps({"allowFrom": ["12345", "67890", "*", "-100456"]}))
     assert media_jobs.telegram_targets() == ["12345", "67890"]
+    assert media_jobs.delivery_target() == "12345"
+    media_jobs.set_delivery_target("")
     assert media_jobs.delivery_target() == ""
     with pytest.raises(ValueError):
         media_jobs.set_delivery_target("55555")

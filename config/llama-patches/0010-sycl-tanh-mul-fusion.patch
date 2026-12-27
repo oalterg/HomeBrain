@@ -11,10 +11,10 @@ single-element activation the dispatcher lists; TANH joins SILU, SIGMOID
 and SOFTPLUS there.
 
 diff --git a/ggml/src/ggml-sycl/element_wise.cpp b/ggml/src/ggml-sycl/element_wise.cpp
-index 247590f7c..ea8135ee5 100644
+index 47067c014..027008473 100644
 --- a/ggml/src/ggml-sycl/element_wise.cpp
 +++ b/ggml/src/ggml-sycl/element_wise.cpp
-@@ -1019,6 +1019,7 @@ static void dispatch_fused_unary_op(ggml_unary_op uop, F && launch) {
+@@ -1015,6 +1015,7 @@ static void dispatch_fused_unary_op(ggml_unary_op uop, F && launch) {
          case GGML_UNARY_OP_SILU:     launch([](float v) { return op_silu(v); });     break;
          case GGML_UNARY_OP_SIGMOID:  launch([](float v) { return op_sigmoid(v); });  break;
          case GGML_UNARY_OP_SOFTPLUS: launch([](float v) { return op_softplus(v); }); break;

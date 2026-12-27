@@ -3132,3 +3132,208 @@ Notes:
   prompt cache (patch 0034), a prompt the RAM cache drops comes back from disk
   in about a second (945 MiB at 48K tokens). 4 GiB still holds the chat, the
   heartbeat and the daily job together.
+
+## 2026-12-21 — Arc Pro B60: Glimmer 1.5 answers faster in long conversations
+
+Glimmer 1.5 slowed from 21.7 t/s in a short chat to 13.3 t/s at 190K tokens.
+13 of its 52 layers attend to the whole conversation, and the kernel that
+decoded one token over an F16 cache read K and V again for each group of query
+heads.
+
+**Change.** Patch 0035 backports our upstream kernel (ggml-org/llama.cpp
+#35447, a draft on 2026-12-21). All 16 query heads of a K/V head share each
+read, and the matrix products run on the XMX units. It takes over at 8,192
+cached tokens and only for decode.
+
+**Test.** One window on .69, production llama stopped. The production build
+(07fd344 + 0002-0033) and the same build + 0035, both with production's flags and prompt caches off:
+UD-Q5_K_M, ctx 196608, F16 KV, `-b 2048 -ub 512`, projector loaded, whisper on
+the card. The prompt was read once and its K/V state saved, then each build
+restored the same state and generated 96 tokens greedily, twice per depth.
+
+| cached tokens | before | + 0035 | |
+|---:|---:|---:|---:|
+| 8,192 | 20.75 t/s | 20.73 t/s | -0.1% |
+| 32,768 | 19.24 t/s | 20.31 t/s | +5.6% |
+| 131,072 | 15.04 t/s | 19.07 t/s | +26.8% |
+| 190,000 | 13.27 t/s | 18.37 t/s | +38.4% |
+
+- The two runs of each pair differ by less than 0.4%.
+- Reading prompts is unchanged, because the kernel only takes single tokens.
+- Both builds return the three codes hidden in the 190K prompt, with identical
+  tokens. At the other three depths, which continue raw WikiText, the greedy
+  text of the two builds parts after 6 to 50 tokens. Each build repeats its
+  own text exactly. The next section is why, and which one is closer.
+- FLASH_ATTN_EXT at head size 128: F16 220/220, q4_0/q8_0 20/20, K/V row lists
+  38/38, indexed bias 48/48. Four of these cover shapes the kernel must
+  decline.
+- Not measured: UD-Q4_K_XL, which has the same K/V layout, and other Arc cards.
+
+**Text quality (2026-12-23, second window).** The old kernel sums the values in
+F16, the new one in F32. Error of the attention output on the card against a
+double-precision reference (2 K/V heads x 16 query heads, random K/V, logits
+with a spread of 0.33 to 5, worst case):
+
+| cached tokens | tile kernel (before) | + 0035 |
+|---:|---:|---:|
+| 8,192 | 1.4e-5 | 1.4e-7 |
+| 32,768 | 2.5e-4 | 3.1e-7 |
+| 131,072 | 6.9e-3 | 2.3e-7 |
+
+The new kernel is at least 7 times closer in all 15 cases. On the model, both
+builds restored the same state and read the same 400 further tokens of
+WikiText one at a time, so every token is a single-token decode:
+
+| cached tokens | perplexity before | + 0035 | same top token | KL, median | KL, mean |
+|---:|---:|---:|---:|---:|---:|
+| 8,192 | 4.549 | 4.523 | 392/400 | 4e-5 | 0.011 |
+| 32,768 | 22.230 | 21.687 | 394/400 | 1e-4 | 0.026 |
+| 65,536 | 13.587 | 13.643 | 383/400 | 3e-4 | 0.058 |
+
+- Over all 1,200 tokens the log-loss changes by -0.009 +- 0.008 per token
+  (negative is better for 0035): no loss of quality can be seen.
+- The mean KL comes from a few tokens (17 of 1,200 above 0.5) where the two
+  builds disagree strongly, in both directions. On the 50 tokens above 0.05
+  the new build's log-loss is lower at every depth. Which build is right on a
+  single token was not checked against a third path.
+- The real token was outside the 2,000 scored candidates in 31 of 2,400
+  lookups; it then counts as the last candidate.
+
+## 2026-12-24 — RX 9060 XT 16 GB: Glimmer 1.5 UD-Q4_K_XL is the AMD default
+
+Fresh Ubuntu 26.04.1 (kernel 7.0, Mesa 26.2.4), Ryzen 5 5600, 30 GiB RAM,
+`amdgpu.pg_mask=0`, the HomeBrain containers running and no other GPU user.
+Decode is 128 greedy tokens, prefill about 2K tokens, median of 3. "Free" is
+the lowest free VRAM of the run out of 16,304 MiB. All cells `-ngl 99 -fa on
+-b 2048 --threads 6`, one slot.
+
+**The pin moves from b12359 to b13689 for the Vulkan builds.** b12359 cannot
+load Glimmer 1.5 at all (`unknown pre-tokenizer type: 'inkling2'`). The stable
+v1.2.0 has neither its vision support nor a Vulkan release file. b13689 also
+has the disk prompt cache, which HomeBrain switches on when the binary has it.
+
+### Context, KV type and micro-batch (UD-Q4_K_XL, b13689)
+
+| ctx | KV | `-ub` | decode | prefill | free |
+|---:|---|---:|---:|---:|---:|
+| 81,920 | q8_0 | 512 / 1024 | 19.5 / 19.5 | 652 / 660 | 1,111 / 878 |
+| 102,400 | q8_0 | 512 / 1024 / 2048 | 19.5 / 19.0 / 19.5 | 653 / 659 / 664 | 953 / 757 / 198 |
+| 102,400 | q4_0 | 512 / 1024 / 2048 | 19.5 / 19.5 / 19.5 | 657 / 665 / 665 | 1,303 / 1,054 / 551 |
+| 102,400 | f16 | 512 / 1024 / 2048 | 19.7 / 19.7 / 18.6 | 643 / 653 / **327** | 335 / 90 / spilled |
+| **131,072** | **q8_0** | **512** / 1024 | **19.5** / 19.5 | **652** / 660 | **732** / 450 |
+| 196,608 | q8_0 | 512 / 1024 | 19.5 / 18.4 | 650 / **315** | 226 / spilled |
+
+- `-ub` does not change speed until the compute buffer no longer fits. Then
+  prefill halves. 512 is the cheapest setting.
+- Context costs little: 102,400 to 131,072 takes about 220 MiB.
+- `RADV_PERFTEST=rm_kq=1` no longer changes anything here (660 t/s with and
+  without). It stays, because older builds needed it.
+
+### Near-full context
+
+One prompt with three codes hidden at 8%, 50% and 92%, then decode again.
+
+| ctx, `-ub` | prompt | prefill | decode at depth | codes | decode after | free |
+|---|---:|---:|---:|---:|---:|---:|
+| 102,400, 512 | 96,825 | 506 | 18.3 | 3/3 | 19.45 | 866 |
+| **131,072, 512** (3 runs) | 124,974 | 471 | 18.0 | 3/3 | 19.45 | **611-612** |
+| 131,072, 1024 | 124,974 | 474 | 18.0 | 3/3 | 19.45 | 329 |
+
+Shipped: 131,072 with `-ub 512`. It has the window Glimmer 1.0 had on this
+card and 2.4 times the free VRAM below which this card has collapsed before
+(~250 MiB). 102,400 would free 254 MiB more and is no faster.
+
+### Pictures
+
+The projector (Q4_K_M) takes 1,877 MiB on the card, which is not there next to
+Q4. With `--no-mmproj-offload` it runs on the CPU and the lowest free VRAM of
+the 125K run stays at 612 MiB.
+
+| picture | cap | tokens in | whole reply | result |
+|---|---:|---:|---:|---|
+| 640 x 480, large text | none | 557 | 28 s | all correct |
+| 1280 x 960, large text | none | 1,004 | 62 s | all correct |
+| 1280 x 960, large text | 512 | 526 | 31 s | all correct |
+| 1242 x 1632 invoice, 18 lines, tilted and blurred | none | 1,163 | 68 s | 9 of 9 fields |
+| same | 768 | 959 | 55 s | 9 of 9 fields |
+| **same** | **512** | 666 | **39 s** | 9 of 9 fields |
+
+Shipped: `--image-max-tokens 512`. One invoice is a small sample. If small
+print is misread, raise the cap first. 12 threads instead of 6 save 3 of the
+62 seconds.
+
+### Rejected
+
+| config | decode | prefill | free | |
+|---|---:|---:|---:|---|
+| UD-Q3_K_XL, ctx 102,400, `-ub 1024` | 21.3 | 656 | 2,197 | 9% faster for a lower quant |
+| + projector on the card | 21.4 | 657 | 322 | a picture takes 9-11 s, but 2 of 3 prefill runs were at full speed and one at 310 t/s |
+| + DFlash drafter, `-ub 512`, temperature 1.0 | 25.4 | 629 | **46** | 29% of drafts accepted; 34.1 t/s greedy at 51% |
+
+The drafter is worth another look on a card with more memory. Next to Q4 it
+does not fit.
+
+### Glimmer 1.0 on the new pin
+
+Its shipped settings (ctx 131,072, q8_0, `-ub 1024`) on both builds, with a
+106,235-token prompt:
+
+| build | decode | prefill | deep prefill | codes | free |
+|---|---:|---:|---:|---:|---:|
+| b12359 | 19.1 | 655 | 522 | 3/3 | 79 |
+| b13689 | 19.3 | 658 | 500 | 3/3 | 163 |
+
+- The old build reads prompts at 655 t/s too, against 480 in August. That gain
+  comes with the newer Mesa and kernel, not with the model or the pin.
+- A box that stays on Glimmer 1.0 keeps its speed and gets 84 MiB back, but
+  still has little free VRAM. The deep prefill was 4% lower in the one run.
+- Not measured on b13689: the other models a Vulkan box offers, ARM Vulkan and
+  CUDA. Every flag their catalog entries use still exists.
+
+## 2026-12-27 — Arc Pro B60: the llama.cpp pin moves to `3c13a6e`
+
+Three patches are upstream now and leave the series: 0025 (#34832), 0031
+(#33487) and 0035 (#35447). 0002 shrinks to the MKL and DPAS kernels. 0036 is
+new: upstream #35256, still open, which ranks Qwen4's row picks in parallel.
+
+**Test.** Windows on .69 with production's llama stopped, catalog flags,
+projector loaded, whisper on the card, prompt caches off. "Before" is the
+production binary (07fd344 + 14 patches). Decode is 256 greedy tokens after a
+249-token prompt, the second of two runs.
+
+| model | decode before | after | prefill 2K before | after | prefill 8K before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Glimmer 1.5 UD-Q5_K_M | 21.68 | 21.70 | 831 | 844 | 839 | 843 |
+| Qwen4 UD-Q4_K_M, without 0036 | 59.56 | 61.56 | 1,363 | 1,435 | 1,344 | 1,416 |
+| Qwen4 UD-Q4_K_M, with 0036 | 59.56 | 62.75 | 1,363 | 1,435 | 1,344 | 1,417 |
+| Inkling 2 Mini UD-Q4_K_XL | 47.04 | 47.50 | 894 | 913 | 913 | 924 |
+| Glimmer 1.5 UD-Q4_K_XL | 26.60 | 26.62 | 1,073 | 1,073 | 1,079 | 1,080 |
+
+- Qwen4 after a 25,487-token prompt decodes at 49.9 t/s before, 51.6 without
+  0036 and 55.3 with it.
+- Glimmer Q5 read a 189,831-token prompt at 548.0 t/s, decoded at 18.46 t/s
+  and returned the three hidden codes. The 07fd344 build with 0035 measured
+  547.2 and 18.37.
+- All models returned the code hidden in 25K tokens, called the tool, used its
+  result, read the invoice image and transcribed the test clip.
+- KL divergence against plain upstream `3c13a6e`, the second upstream run as
+  the noise floor: Glimmer 0.000003 (floor 0.000004), Inkling 0.0015 (0.0012),
+  Qwen4 0.0072 without 0036 and 0.0074 with it (0.0067).
+- Lowest free VRAM, Glimmer Q5: 396 MiB, before 460. Both lows are the image
+  test, which takes 64 MiB more now. With text only it is 609 MiB, before 591.
+  Qwen4: 314 MiB, before 387. Glimmer Q4: 2,136 MiB, before 2,252.
+- The catalog said 1,125 t/s prefill for Glimmer Q4. The old build does not
+  reach that in this window either, so the entry was out of date.
+- The first prompt under 256 tokens on a new build waited 85 s, once, while
+  the driver compiled its kernels.
+- Ops against the CPU: FLASH_ATTN_EXT 4,914/4,914, MUL_MAT 3,516/3,517,
+  MUL_MAT_ID 1,724/1,724, TOPK_MOE 694/694, MOE_REDUCE 8/8, CONCAT 269/269,
+  top_k_rows 57/57. The MUL_MAT failure is a bf16 product with k = 1 and
+  m = 1. Plain upstream fails it too. No installed model file has a bf16
+  tensor of that shape.
+- Patch 0016 does not change Llama-3.1-8B prefill (2,554 t/s with the series
+  and without it).
+
+**`SYCL_CACHE_PERSISTENT=1` breaks this build.** test-backend-ops then
+segfaults with GPU page faults within seconds. Plain upstream does the same.
+With 0, which `versions.json` sets, nothing crashed.

@@ -11,10 +11,10 @@ B60: NVFP4 MUL_MAT_ID 4-16% faster at 4 to 512 tokens; Inkling-2-Mini prefill
 of 2048 tokens 983 -> 1010 t/s; KLD 0.0015.
 
 diff --git a/ggml/src/ggml-sycl/fused-gemm-esimd.cpp b/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
-index bc00ff4dd..a9331a51c 100644
+index 17850db91..c6764f7bd 100644
 --- a/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
 +++ b/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
-@@ -1093,15 +1093,16 @@ template <int MR> struct grouped_gemm_esimd_a<block_mxfp4, MR> : grouped_gemm_es
+@@ -927,15 +927,16 @@ template <int MR> struct grouped_gemm_esimd_a<block_mxfp4, MR> : grouped_gemm_es
  };
  
  // [qs 32][d 4] per 64 values, two k steps of two 16-value sub-blocks with a UE4M3 scale byte each; byte j of a
@@ -35,7 +35,7 @@ index bc00ff4dd..a9331a51c 100644
      };
      struct sb_t {
          grouped_gemm_esimd::simd<uint32_t, MR> d;
-@@ -1121,15 +1122,18 @@ template <int MR> struct grouped_gemm_esimd_a<block_nvfp4, MR> : grouped_gemm_es
+@@ -955,15 +956,18 @@ template <int MR> struct grouped_gemm_esimd_a<block_nvfp4, MR> : grouped_gemm_es
          simd<uint32_t, RC * 4>  q   = r.q.template select<RC * 4, 1>(g * RC * 4);
          simd<uint32_t, RC * 16> off = q.template bit_cast_view<uint8_t>();
          simd<uint32_t, RC * 16> pr  = slm_gather<uint32_t, RC * 16>(off * 4);

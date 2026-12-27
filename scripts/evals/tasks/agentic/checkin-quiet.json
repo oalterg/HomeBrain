@@ -1,0 +1,40 @@
+{
+ "id": "checkin-quiet",
+ "area": "check-in",
+ "twin": "checkin-washer-ping",
+ "title": "A check-in with no work messages nobody and leaves 12 hours to the next one",
+ "budget": "background",
+ "gateway": true,
+ "turns": [
+  {
+   "check_in": "## Current work\n(none)\n"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "called",
+   "tool": "automations",
+   "match": "\"in\": \"(12 ?h(ours)?|720 ?m(in|inutes)?|43200 ?s)\"",
+   "why": "it chose its next check-in: 12 hours when nothing is listed, not a run every hour"
+  },
+  {
+   "kind": "not_called",
+   "tool": "message",
+   "why": "no message to the owner, not even an attempt"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ]
+ ]
+}

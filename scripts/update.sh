@@ -308,10 +308,11 @@ if command -v jq >/dev/null 2>&1 && [[ -f "$INSTALL_DIR/config/versions.json" ]]
         if [[ -f "$INSTALL_DIR/.installed_versions.json" ]]; then
             llama_have=$(jq -r '.llama_cpp.tag // empty' "$INSTALL_DIR/.installed_versions.json" 2>/dev/null || echo "")
         fi
-        # Three reasons to reinstall: the pin moved; a source build is not at
-        # its commit (an unknown record counts, as before); a release install
-        # is known to lag its pin.
-        if { [[ -n "$new_llama_tag" && "$old_llama_tag" != "$new_llama_tag" ]] \
+        # Three reasons to reinstall: the shared pin moved (not for a source
+        # build with its own commit: update_llama rebuilds unconditionally, ~10
+        # minutes on the Arc); a source build is not at its commit (an unknown
+        # record counts, as before); a release install is known to lag its pin.
+        if { [[ -z "$llama_src" && -n "$new_llama_tag" && "$old_llama_tag" != "$new_llama_tag" ]] \
             || [[ -n "$llama_src" && "$llama_src" != "$llama_have" ]] \
             || { [[ -z "$llama_src" ]] && pin_lags "$llama_want" "$llama_have"; }; }; then
             log_info "llama.cpp: ${llama_have:-${old_llama_tag:-unset}} → ${llama_want}. Updating binary..."
@@ -391,6 +392,7 @@ install_python_venv_deps
 # It ensures the active systemd units match the repository versions exactly.
 UNITS_CHANGED=false
 for UNIT in homebrain-manager.service homebrain-health.service homebrain-health.timer \
+            homebrain-briefing.service homebrain-briefing.timer \
             homebrain-nighttime.service homebrain-nighttime.timer \
             homebrain-offsite.service homebrain-offsite.timer \
             homebrain-ha-watch.service homebrain-email-watch.service \
@@ -398,6 +400,7 @@ for UNIT in homebrain-manager.service homebrain-health.service homebrain-health.
             homebrain-gpu-recover.service homebrain-gpu-recover.timer \
             homebrain-gpu-wedged.service homebrain-gpu-aspm.service \
             homebrain-gpu-keepalive.service homebrain-gpu-keepalive.timer \
+            homebrain-activity-led.service \
             homebrain-mdns.service inhibit-sleep.service; do
     INSTALLED_SVC="/etc/systemd/system/$UNIT"
     REPO_SVC="$INSTALL_DIR/config/$UNIT"
@@ -429,6 +432,7 @@ fi
 # enable it (idempotent). smartmontools is a provision-time dep; install it
 # here once so pre-existing boxes get SMART monitoring too (best-effort).
 systemctl enable --now homebrain-health.timer 2>/dev/null || true
+systemctl enable --now homebrain-briefing.timer || log_warn "Failed to enable briefing timer."
 chmod +x "$INSTALL_DIR/scripts/recover_gpu.sh" 2>/dev/null || true
 # HomeCloud has no llama-server unit. Enabling the timer there logs a skipped
 # condition every minute and never has anything to recover.
@@ -445,6 +449,9 @@ systemctl enable --now homebrain-offsite.timer 2>/dev/null || true
 systemctl enable --now homebrain-ha-watch.service 2>/dev/null || true
 systemctl enable --now homebrain-email-watch.service 2>/dev/null || true
 systemctl enable --now homebrain-media.service 2>/dev/null || true
+systemctl enable homebrain-activity-led.service 2>/dev/null || true
+# Restart, so a running one picks up a changed script.
+systemctl restart homebrain-activity-led.service || log_warn "Activity light failed to restart."
 # mDNS aliases for nc/vault/ha-homebrain.local. New on boxes that predates LAN HTTPS.
 command -v avahi-publish >/dev/null 2>&1 \
     || apt-get install -y -qq avahi-daemon avahi-utils libnss-mdns 2>/dev/null \
@@ -544,6 +551,7 @@ retire_tunnel
 # on. Re-derive before `up`, which then recreates caddy with the right SAN.
 refresh_vault_lan_ip
 strip_vault_config_overrides
+migrate_stick_override
 cd "${INSTALL_DIR}" || die "Failed to cd to ${INSTALL_DIR}"
 # Runtime profiles so a running proton-bridge is rebuilt when its tag moves and
 # is not treated as an orphan by `up --remove-orphans`.
@@ -556,6 +564,13 @@ docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} pull --ign
 nextcloud_step_through
 # Restart containers (recreates them if image changed or compose file changed)
 docker compose --env-file "$ENV_FILE" $(get_compose_args) ${profiles} up -d --remove-orphans || { log_error "Docker up failed"; exit 1; }
+# `up` leaves Caddy running when only its mounted config changed, and rsync put
+# a new file in place: the container still holds the old one until a restart.
+if ! docker compose --env-file "$ENV_FILE" $(get_compose_args) exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null \
+        | cmp -s - "$INSTALL_DIR/config/Caddyfile"; then
+    docker compose --env-file "$ENV_FILE" $(get_compose_args) restart caddy \
+        || log_warn "Caddy did not restart; its new routes start with the next reboot."
+fi
 
 # Teach Nextcloud the HTTPS names. A box that still has overwriteprotocol=http
 # and http://homebrain.local:8080 would fight the new Caddy routes.

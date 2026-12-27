@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the owner's local briefing schedule
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=5s
+WakeSystem=false
+
+[Install]
+WantedBy=timers.target

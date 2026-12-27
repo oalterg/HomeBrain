@@ -215,9 +215,7 @@ fi
 
 echo "== model profile resolution =="
 
-# Same jq expressions setup_llama_server uses, against the real config. The
-# regression that matters: every committed model must resolve exactly as it did
-# before profiles existed when read on the production platform tag.
+# Same jq expressions setup_llama_server uses, against the real config.
 MODELS="$SCRIPT_DIR/../../config/platform_models.json"
 if ! command -v jq >/dev/null 2>&1; then
     bad "jq not available — cannot check profile resolution"
@@ -232,85 +230,12 @@ else
     }
     unprofiled() { jq -r --arg id "$1" ".models[] | select(.id == \$id) | .$2 // \"\"" "$MODELS"; }
 
-    drift=0
-    for id in $(jq -r '.models[].id' "$MODELS"); do
-        for field in context_window extra_flags min_healthy_vram_mb; do
-            if [[ "$(resolve "$id" x86_64-vulkan "$field")" != "$(unprofiled "$id" "$field")" ]]; then
-                bad "x86_64-vulkan resolution drifted for ${id}.${field}"
-                drift=1
-            fi
-        done
-    done
-    [[ "$drift" -eq 0 ]] && ok "all committed models resolve unchanged on x86_64-vulkan"
-
-    # And the mechanism actually does something on a platform that declares one.
-    ctx_x86="$(resolve Qwen3.6-35B-A3B-UD-Q5_K_XL x86_64-vulkan context_window)"
-    ctx_arm="$(resolve Qwen3.6-35B-A3B-UD-Q5_K_XL aarch64-cuda context_window)"
-    if [[ "$ctx_x86" == "81920" && "$ctx_arm" == "131072" ]]; then
-        ok "aarch64-cuda profile overrides context_window (81920 -> 131072)"
-    else
-        bad "aarch64-cuda override: want 81920/131072, got ${ctx_x86}/${ctx_arm}"
-    fi
-
-    # The CPU-expert offload exists only because 16 GB cannot hold the model.
-    if resolve Qwen3.6-35B-A3B-UD-Q5_K_XL aarch64-cuda extra_flags | grep -q '\-ot '; then
-        bad "aarch64-cuda profile still carries the 16 GB -ot expert offload"
-    else
-        ok "aarch64-cuda profile drops the -ot expert offload"
-    fi
-
-    # A model with no profiles block must fall through to its own values.
-    if [[ "$(resolve Qwen3.8-27B-UD-IQ4_XS aarch64-cuda context_window)" == "81920" ]]; then
+    # A model without a profile for the tag must fall through to its own values.
+    q5_ctx="$(resolve Muse-Glimmer-1.5-30B-UD-Q5_K_M x86_64-sycl context_window xe)"
+    if [[ "$q5_ctx" == "$(unprofiled Muse-Glimmer-1.5-30B-UD-Q5_K_M context_window)" && "$q5_ctx" == "196608" ]]; then
         ok "model without a profile falls back to its top-level values"
     else
-        bad "unprofiled model did not fall back on an unknown tag"
-    fi
-
-    # Q5 is the Arc window, and only on the SYCL tag. The shared Vulkan tag must
-    # not pick it up, or the 9060 XT would grow a 131072 context it cannot hold.
-    q5_amd="$(resolve Qwen3.8-27B-UD-Q5_K_XL x86_64-vulkan context_window amdgpu)"
-    q5_xe="$(resolve Qwen3.8-27B-UD-Q5_K_XL x86_64-sycl context_window xe)"
-    if [[ "$q5_amd" == "8192" && "$q5_xe" == "131072" ]]; then
-        ok "Qwen3.8 Q5 context is 131072 on sycl/xe and 8192 on amdgpu"
-    else
-        bad "Qwen3.8 Q5 context: want amdgpu 8192 / sycl-xe 131072, got ${q5_amd}/${q5_xe}"
-    fi
-
-    q4_ctx="$(resolve Qwen3.8-27B-UD-Q4_K_XL x86_64-sycl context_window xe)"
-    q4_flags="$(resolve Qwen3.8-27B-UD-Q4_K_XL x86_64-sycl extra_flags xe)"
-    if [[ "$q4_ctx" == "131072" && "$q4_flags" == *"-b 4096 -ub 2048"* ]]; then
-        ok "Qwen3.8 Q4 on sycl/xe is ctx 131072 with -b 4096 -ub 2048"
-    else
-        bad "Qwen3.8 Q4 sycl profile: want ctx 131072 and -b 4096 -ub 2048, got ctx ${q4_ctx} flags ${q4_flags}"
-    fi
-
-    q5m_ctx="$(resolve Qwen3.8-27B-UD-Q5_K_M x86_64-sycl context_window xe)"
-    q5m_amd="$(resolve Qwen3.8-27B-UD-Q5_K_M x86_64-vulkan context_window amdgpu)"
-    q5m_flags="$(resolve Qwen3.8-27B-UD-Q5_K_M x86_64-sycl extra_flags xe)"
-    if [[ "$q5m_ctx" == "131072" && "$q5m_amd" == "8192" && "$q5m_flags" == *"-b 4096 -ub 2048"* && "$q5m_flags" == *"q8_0"* ]]; then
-        ok "Qwen3.8 Q5_K_M is ctx 131072 q8_0 on sycl/xe and 8192 on amdgpu"
-    else
-        bad "Qwen3.8 Q5_K_M profile: want sycl 131072 q8_0 / amd 8192, got ctx ${q5m_ctx}/${q5m_amd} flags ${q5m_flags}"
-    fi
-
-    gl_ctx="$(resolve Muse-Glimmer-30B-UD-Q5_K_M x86_64-sycl context_window xe)"
-    gl_amd="$(resolve Muse-Glimmer-30B-UD-Q5_K_M x86_64-vulkan context_window amdgpu)"
-    gl_flags="$(resolve Muse-Glimmer-30B-UD-Q5_K_M x86_64-sycl extra_flags xe)"
-    gl_mmproj="$(jq -r --arg id Muse-Glimmer-30B-UD-Q5_K_M '.models[] | select(.id == $id) | .profiles["x86_64-sycl-xe"].mmproj_filename // empty' "$MODELS")"
-    gl_mmproj_top="$(jq -r --arg id Muse-Glimmer-30B-UD-Q5_K_M '.models[] | select(.id == $id) | .mmproj_filename // empty' "$MODELS")"
-    if [[ "$gl_ctx" == "131072" && "$gl_amd" == "8192" && "$gl_flags" == *"-b 4096 -ub 2048"* && "$gl_flags" == *"--cache-type-k f16 --cache-type-v f16"* && "$gl_flags" == *"reasoning_strength"* && "$gl_mmproj" == "mmproj-Muse-Glimmer-30B-Q8_0.gguf" && -z "$gl_mmproj_top" ]]; then
-        ok "Glimmer Q5_K_M is ctx 131072 with the Q8 projector on sycl/xe only"
-    else
-        bad "Glimmer Q5_K_M profile: want sycl 131072 + Q8 mmproj, amd 8192, got ctx ${gl_ctx}/${gl_amd} mmproj ${gl_mmproj:-none} top ${gl_mmproj_top:-none}"
-    fi
-
-    xl_ctx="$(resolve Muse-Glimmer-30B-UD-Q5_K_XL x86_64-sycl context_window xe)"
-    xl_amd="$(resolve Muse-Glimmer-30B-UD-Q5_K_XL x86_64-vulkan context_window amdgpu)"
-    xl_flags="$(resolve Muse-Glimmer-30B-UD-Q5_K_XL x86_64-sycl extra_flags xe)"
-    if [[ "$xl_ctx" == "131072" && "$xl_amd" == "8192" && "$xl_flags" == *"-b 4096 -ub 2048"* && "$xl_flags" == *"q8_0"* && "$xl_flags" == *"reasoning_strength"* ]]; then
-        ok "Glimmer Q5_K_XL is ctx 131072 q8_0 on sycl/xe and 8192 on amdgpu"
-    else
-        bad "Glimmer Q5_K_XL profile: want sycl 131072 q8_0 / amd 8192, got ctx ${xl_ctx}/${xl_amd} flags ${xl_flags}"
+        bad "Glimmer 1.5 Q5 on the Arc: want its top-level ctx 196608, got ${q5_ctx}"
     fi
 
     cat_default="$(jq -r '.default' "$MODELS")"
@@ -319,6 +244,17 @@ else
         ok "Glimmer 1.5 Q5 is the HomeBrain and Arc default"
     else
         bad "defaults: want Glimmer 1.5 Q5 for the catalog and Arc, got ${cat_default} / ${arc_default}"
+    fi
+
+    # The 16 GB AMD card: the projector stays off the card (it takes 1,877 MiB
+    # where 611 are free), and Arc's f16 KV and 196K window must not leak in.
+    amd_default="$(jq -r '.platform_defaults["x86_64-vulkan"]' "$MODELS")"
+    amd_ctx="$(resolve Muse-Glimmer-1.5-30B-UD-Q4_K_XL x86_64-vulkan context_window amdgpu)"
+    amd_flags="$(resolve Muse-Glimmer-1.5-30B-UD-Q4_K_XL x86_64-vulkan extra_flags amdgpu)"
+    if [[ "$amd_default" == "Muse-Glimmer-1.5-30B-UD-Q4_K_XL" && "$amd_ctx" == "131072" && "$amd_flags" == *"--no-mmproj-offload"* && "$amd_flags" == *"--cache-type-k q8_0 --cache-type-v q8_0"* && "$amd_flags" == *"-ub 512 "* ]]; then
+        ok "Glimmer 1.5 Q4 is the AMD default: ctx 131072, q8_0, pictures on the CPU"
+    else
+        bad "AMD default: got ${amd_default} ctx ${amd_ctx} flags ${amd_flags}"
     fi
 
     # Glimmer 1.5's template writes today's date at token 39 unless current_date
@@ -331,6 +267,14 @@ else
             ok "${g15} passes an empty current_date, so its prompts survive the date change"
         else
             bad "${g15}: --chat-template-kwargs must set current_date to \"\", got '${g15_kwargs}'"
+        fi
+        # Low, not high: in the agent evals on .69 (2026-12-21, one trial each)
+        # low passed 13/17 tasks with a 38 s median reply, high 8/17 with 73 s,
+        # and high was not more often right (16/17 against 17/17).
+        if [[ "$(jq -r '.reasoning_effort' <<< "$g15_kwargs" 2>/dev/null)" == "low" ]]; then
+            ok "${g15} runs at low reasoning effort"
+        else
+            bad "${g15}: want reasoning_effort low, got '${g15_kwargs}'"
         fi
     done
 
@@ -433,6 +377,8 @@ status_log="$TMP/status-log"
 mkdir -p "$status_opt" "$status_log"
 printf '\n' > "$status_opt/.env"
 status_bin="$(stub_path x86_64)"
+printf '#!/bin/sh\nexit "${SETUP_UNIT_RC:-0}"\n' > "$status_bin/systemctl"
+chmod +x "$status_bin/systemctl"
 status_json() {
     # Absolute bash: the PATH assignment applies to this command, so a bare
     # `bash` would be looked up in the stub dir and miss.
@@ -451,6 +397,14 @@ if [[ "$(printf '%s' "$running_json" | status_field llama_server)" == "installin
 else
     bad "running state file: want installing/installing, got ${running_json:-<empty>}
           $(cat "$status_log/err" 2>/dev/null)"
+fi
+
+cut_json="$(export SETUP_UNIT_RC=3; status_json || true)"
+if [[ "$(printf '%s' "$cut_json" | status_field llama_server)" == "failed" \
+   && "$(printf '%s' "$cut_json" | status_field openclaw)" == "failed" ]]; then
+    ok "a setup cut off by a reboot reports failed, so the button comes back"
+else
+    bad "setup cut off by a reboot: want failed/failed, got ${cut_json:-<empty>}"
 fi
 
 printf 'failed\n' > "$status_opt/.ai_setup_state"

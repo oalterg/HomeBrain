@@ -99,8 +99,7 @@
                         <div class="row-main">
                             <strong>Integrations</strong>
                             <span class="row-meta">
-                                <span id="sys-integrations-meta">What the agent can reach</span> ·
-                                <a href="#" onclick="return goTo('ai', 'integrations-card')">manage</a>
+                                <span id="sys-integrations-meta">What the agent can reach</span>
                             </span>
                         </div>
                         <span id="sys-integrations-status" class="skeleton sk-wide"></span>
@@ -209,163 +208,24 @@
                 </section>
             </div>
 
-            <section class="section" id="integrations-card">
-                <h3>Agent Integrations</h3>
-                <p class="lede">What your agent can reach. Each row connects the agent to a part of your home.</p>
-                <div id="conn-rows" class="row-list"></div>
-                <small id="conn-self-note" class="hint"></small>
-                <small id="conn-msg" class="hint" style="min-height:1em;"></small>
-
-                <div hidden id="details-ha" class="conn-form">
-                    <div class="form-grid fields-2">
-                        <input type="text" id="ha-name" placeholder="Label (e.g. Home, Cabin)">
-                        <input type="text" id="ha-base-url" placeholder="https://ha.example.com">
-                    </div>
-                    <input type="text" id="ha-token-input" class="mt" placeholder="Long-lived access token"
-                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); connHaAdd(); }">
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connHaAdd()">Add</button>
-                        <button onclick="closeForm('details-ha')">Cancel</button>
-                    </div>
-                    <small id="ha-local-hint" class="hint" style="display:none; color:var(--accent);"></small>
-                    <small class="hint">In each Home Assistant instance: Profile → Security → Long-lived access
-                        tokens → Create. Add one row per house; the agent picks the right one with the
-                        <code>account</code> parameter.</small>
-                </div>
-
-                <div hidden id="details-nc" class="conn-form">
-                    <div class="form-grid fields-2">
-                        <input type="text" id="nc-name" placeholder="Label (e.g. Personal)">
-                        <input type="text" id="nc-base-url" placeholder="https://nc.example.com">
-                        <input type="text" id="nc-user" placeholder="Username">
-                        <input type="password" id="nc-token" placeholder="App password">
-                    </div>
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connNcAdd()">Add</button>
-                        <button onclick="closeForm('details-nc')">Cancel</button>
-                    </div>
-                    <small class="hint">For your HomeBrain's own Nextcloud, the row offers a one-click
-                        <em>Add HomeBrain user</em> instead. Use this form for external instances.</small>
-                </div>
-
-                <div hidden id="details-nc-local" class="conn-form">
-                    <div class="form-grid fields-2 fields-end">
-                        <div>
-                            <label for="nc-local-user">User</label>
-                            <select id="nc-local-user" onchange="connNcLocalUserPicked()"></select>
-                        </div>
-                        <div id="nc-local-pass-wrap">
-                            <label for="nc-local-pass">Password</label>
-                            <input type="password" id="nc-local-pass" placeholder="That user's Nextcloud password"
-                                   onkeydown="if (event.key === 'Enter') { event.preventDefault(); connNcAddLocalSubmit(); }">
-                        </div>
-                    </div>
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connNcAddLocalSubmit()">Add</button>
-                        <button onclick="closeForm('details-nc-local')">Cancel</button>
-                        <small id="nc-local-hint" class="muted"></small>
-                    </div>
-                    <small class="hint">We mint an app password against this HomeBrain's Nextcloud — the login
-                        password is used once and never stored.</small>
-                </div>
-
-                <div hidden id="details-email" class="conn-form">
-                    <div class="form-grid fields-2">
-                        <input type="text"     id="em-name"      placeholder="Label (e.g. Agent)">
-                        <input type="email"    id="em-user"      placeholder="agent@example.com">
-                        <input type="text"     id="em-imap-host" placeholder="IMAP host">
-                        <input type="number"   id="em-imap-port" placeholder="IMAP port (993)">
-                        <input type="text"     id="em-smtp-host" placeholder="SMTP host">
-                        <input type="number"   id="em-smtp-port" placeholder="SMTP port (587)">
-                    </div>
-                    <input type="password" id="em-pass" class="mt" placeholder="App password">
-                    <label class="check small muted mt">
-                        <input type="checkbox" id="em-agent-mailbox" checked>
-                        This mailbox belongs exclusively to the agent
-                    </label>
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="connEmailAdd()">Add</button>
-                        <button onclick="closeForm('details-email')">Cancel</button>
-                        <label class="check small muted">
-                            <input type="checkbox" id="em-send-direct" onchange="connEmailSendDirect(this.checked)">
-                            Allow the agent to send mail directly (off = drafts only)
-                        </label>
-                    </div>
-                    <small class="hint">The agent will treat a flagged mailbox as its own. Leave the box off if this is a personal inbox it may only read and draft. For Protonmail, run Proton Bridge and use 127.0.0.1:12143 IMAP /
-                        127.0.0.1:12025 SMTP. For Gmail, iCloud or Fastmail use an app-specific password.</small>
-                </div>
-
-                <div hidden id="vault-mcp" class="conn-form">
-                    <p class="small muted">The agent only sees metadata until you explicitly approve a reveal.
-                        <span id="vault-mcp-cli-wrap" style="display:none;">Bitwarden CLI:
-                            <span id="vault-mcp-cli" class="status-badge status-unknown">…</span></span>
-                        <span id="vault-mcp-wired" hidden></span>
-                        <span id="vault-mcp-state" hidden></span>
-                    </p>
-                    <div id="vault-mcp-wire-row" class="form-actions" style="display:none;">
-                        <button id="vault-mcp-wire-btn" onclick="vaultMcpWireToggle()">Enable for agent</button>
-                        <button onclick="closeForm('vault-mcp')">Cancel</button>
-                    </div>
-                    <div id="vault-mcp-unlock-row" class="form-actions" style="display:none;">
-                        <input type="email" id="vault-mcp-email" placeholder="Vault account email" style="display:none;"
-                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('vault-mcp-pw').focus(); }">
-                        <input type="password" id="vault-mcp-pw" class="grow" placeholder="Vault master password"
-                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); vaultMcpUnlock(); }">
-                        <button class="btn-primary" onclick="vaultMcpUnlock()">Unlock</button>
-                        <button onclick="closeForm('vault-mcp')">Cancel</button>
-                    </div>
-                    <div id="vault-mcp-lock-row" class="form-actions" style="display:none;">
-                        <button onclick="vaultMcpLock()">Lock</button>
-                        <button onclick="closeForm('vault-mcp')">Cancel</button>
-                    </div>
-                    <small id="vault-mcp-msg" class="hint"></small>
-                </div>
-
-                <details class="mt">
-                    <summary class="small muted">Troubleshoot</summary>
-                    <div class="form-actions">
-                        <button onclick="connReconcile()" id="conn-reconcile-btn">Re-sync agent</button>
-                        <button onclick="connRefresh()">Refresh</button>
-                    </div>
-                </details>
-            </section>
-
             <section class="section" id="channels-card">
-                <h3>Messaging Channels</h3>
-                <p class="lede">How people reach your agent. Link a messenger so you can chat from your phone.
-                    Telegram can read what you and the agent send through its bot — it is the one path on this
-                    box that a third party can read.</p>
+                <h3>Chat</h3>
+                <p class="lede">Chat with your assistant from your phone. Give other people their own in
+                    <a href="#" onclick="return goTo('household', 'household-card')">Household</a>.
+                    Telegram can read what goes through its bot.</p>
                 <div id="channel-rows" class="row-list"></div>
                 <small id="channel-msg" class="hint" style="min-height:1em;"></small>
 
                 <div hidden id="details-telegram" class="conn-form">
-                    <p class="small"><strong>1. Connect your bot</strong><br>
-                        The BotFather token connects HomeBrain to your bot. You will pair your own Telegram account next.</p>
+                    <p class="small"><strong>Connect your bot</strong><br>
+                        In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>,
+                        send <code>/newbot</code> and answer its two questions. Paste the token that it gives you.</p>
                     <input type="password" id="tg-token" placeholder="Bot token from @BotFather" autocomplete="off"
                            onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelTelegramAdd(); }">
                     <div class="form-actions">
                         <button class="btn-primary" onclick="channelTelegramAdd()">Link</button>
                         <button onclick="closeForm('details-telegram')">Cancel</button>
                     </div>
-                    <small class="hint">Open Telegram → search <strong>@BotFather</strong> → send <code>/newbot</code>
-                        → follow the prompts → paste the token above. Then message your bot and approve its pairing code.</small>
-                </div>
-
-                <div hidden id="details-telegram-pair" class="conn-form">
-                    <p class="small"><strong>2. Pair your Telegram account</strong></p>
-                    <ol class="small">
-                        <li>Open a chat with <strong>your new bot</strong> in Telegram, not @BotFather.</li>
-                        <li>Tap <strong>Start</strong> or send a message. Your bot replies with a <strong>pairing code</strong>.</li>
-                        <li>Paste that code below and click <strong>Approve</strong>. The code is different from the BotFather token.</li>
-                    </ol>
-                    <input type="text" id="tg-pair-code" placeholder="Pairing code (e.g. U43BU8JG)"
-                           style="text-transform:uppercase;"
-                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); channelTelegramPair(); }">
-                    <div class="form-actions">
-                        <button class="btn-primary" onclick="channelTelegramPair()">Approve</button>
-                        <button onclick="closeForm('details-telegram-pair')">Cancel</button>
-                    </div>
-                    <small class="hint">Your agent can reply to you after approval. Only approve a code from your own Telegram chat.</small>
                 </div>
 
                 <div hidden id="details-email-channel" class="conn-form">
@@ -382,13 +242,8 @@
             </section>
 
             <section class="section" id="media-delivery-card" style="display:none;">
-                <h3>Media delivery</h3>
-                <p class="lede">Images and videos requested through the agent are sent to this paired Telegram DM.
-                    Dashboard generations stay here.</p>
-                <label for="media-delivery-target">Telegram recipient</label>
-                <select id="media-delivery-target"><option value="">Disabled</option></select>
-                <div class="form-actions"><button onclick="saveMediaDelivery()">Save recipient</button></div>
-                <small id="media-delivery-msg" class="hint"></small>
+                <h3>Not delivered</h3>
+                <p class="lede">These pictures and videos did not reach Telegram.</p>
                 <div id="media-jobs" class="row-list"></div>
             </section>
 
@@ -425,6 +280,10 @@
                 <p class="lede">Your admin account is the household owner. Add other people here for their own files and
                     photo backup. Tick Vault or Home Assistant if they should have those too. One password
                     opens everything you ticked. Choose Set up phone to walk through their apps again without changing their password.</p>
+                <p class="lede">With your AI assistant on Telegram, <strong>assistant +</strong> gives a person their own:
+                    its own memory and chats, working with their files, and with their mail if they tell it to
+                    connect it. Only yours can change HomeBrain's settings.
+                    If you are also one of these people, choose <strong>This is me</strong> there.</p>
                 <p class="lede">The dashboard stays yours, behind the master password. Home Assistant has no
                     per-device permissions, so a person you add there can control every device.</p>
                 <div id="household-errors"></div>
@@ -752,9 +611,9 @@
                  on my network reach this box?", which is what this tab is for. -->
             <section class="section" id="network-card">
                 <h3>Network <span class="h-note">— a stable address for cameras and devices</span></h3>
-                <p class="lede">Cameras and many smart devices can't resolve <code>homebrain.local</code> — they need
+                <p class="lede">Cameras and many smart devices can't resolve <code>{{ names.dashboard.home }}</code> — they need
                     a numeric IP. Pin a fixed address so the target never changes. Phones and computers use the names
-                    (<code>https://nc-homebrain.local</code> and the others), not the IP.</p>
+                    (<code>https://{{ names.nextcloud.home }}</code> and the others), not the IP.</p>
                 <div id="net-status" class="small"><span class="skeleton sk-wide"></span></div>
 
                 <div id="net-pin-form" class="inline-row mt" style="display:none; flex-wrap:wrap; align-items:end;">
@@ -817,7 +676,7 @@
                     <div class="stat-item"><span>Remote folder</span> <span>/</span></div>
                     <p class="hint">Uploads land in that user's Nextcloud <code>uploads</code> folder.</p>
                     <p id="ftp-recipe-warn" class="hint" style="display:none; color:var(--warning);">
-                        Use the <strong>IP address</strong> shown above — cameras can't reach <code>homebrain.local</code>.
+                        Use the <strong>IP address</strong> shown above — cameras can't reach <code>{{ names.dashboard.home }}</code>.
                         For a target that never changes, pin a fixed address under Network.
                     </p>
                 </div>
@@ -843,8 +702,137 @@
                     <button class="btn-primary" onclick="ownerEmailSave()">Save &amp; send test</button>
                 </div>
                 <small id="owner-email-msg" class="hint"></small>
+
+                <h4 class="mt">Mailboxes</h4>
+                <p class="lede">Your agent and HomeBrain send from here.</p>
+                <div id="em-accounts"></div>
+                <div class="inline-row mt">
+                    <button onclick="openEmailGmail()">Your Gmail…</button>
+                    <button id="em-create-open" onclick="openEmailCreate()">An address for your agent…</button>
+                    <button onclick="openDetails('details-email','em-name')">Another mailbox…</button>
+                </div>
+                <small id="em-msg" class="hint"></small>
+
+                <div hidden id="details-email-create" class="conn-form">
+                    <div id="em-create-start">
+                        <label for="em-create-owner">Your own email address</label>
+                        <input type="email" id="em-create-owner" placeholder="you@example.com"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailCreate(); }">
+                        <div class="form-actions">
+                            <button class="btn-primary" id="em-create-btn" onclick="connEmailCreate()">Get an address</button>
+                            <button onclick="closeForm('details-email-create')">Cancel</button>
+                        </div>
+                        <small class="hint">HomeBrain creates a free mailbox for your agent at
+                            <a href="https://www.agentmail.to" target="_blank" rel="noopener">AgentMail</a>, a US company.
+                            It gets your address, and it can read the agent's mail. By continuing you accept its
+                            <a href="https://www.agentmail.to/legal/terms" target="_blank" rel="noopener">terms</a> and
+                            <a href="https://www.agentmail.to/legal/privacy" target="_blank" rel="noopener">privacy notice</a>.
+                            For another provider, use Another mailbox.</small>
+                    </div>
+                    <div hidden id="em-create-confirm">
+                        <p>Your agent's address: <strong id="em-create-address"></strong></p>
+                        <label for="em-create-code" id="em-create-code-label"></label>
+                        <input type="text" id="em-create-code" inputmode="numeric" autocomplete="one-time-code"
+                               maxlength="7" placeholder="123456"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailCreateConfirm(); }">
+                        <div class="form-actions">
+                            <button class="btn-primary" id="em-create-confirm-btn" onclick="connEmailCreateConfirm()">Confirm</button>
+                            <button onclick="emailCreateStage(false)">Start over</button>
+                        </div>
+                        <small class="hint">After that your agent can email you, and mail from your address gives it a task.
+                            It writes to other people only if you allow that under Another mailbox.</small>
+                    </div>
+                </div>
+
+                <div hidden id="details-email-gmail" class="conn-form">
+                    <p class="small muted">Or tell your assistant in the chat: “Connect my Gmail.”
+                        You can connect several, one after the other.</p>
+                    <label for="em-gmail-user">Your Gmail address</label>
+                    <input type="email" id="em-gmail-user" placeholder="you@gmail.com">
+                    <label for="em-gmail-pass">App password</label>
+                    <input type="password" id="em-gmail-pass" autocomplete="off" placeholder="abcd efgh ijkl mnop"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); connEmailGmail(); }">
+                    <small class="hint">Your normal password does not work here. In the same Google account, make an app password at
+                        <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>.
+                        Google offers it only with 2-Step Verification on, and not on every work or school account.</small>
+                    <label class="check small muted mt">
+                        <input type="checkbox" id="em-gmail-send">
+                        Let the agent send mail by itself, from every connected mailbox (off = it writes drafts, you send them)
+                    </label>
+                    <div class="form-actions">
+                        <button class="btn-primary" id="em-gmail-btn" onclick="connEmailGmail()">Connect</button>
+                        <button onclick="closeForm('details-email-gmail')">Cancel</button>
+                    </div>
+                    <small class="hint">Your agent can then search and read all mail in this account, answer it in your
+                        name and archive it. Mail goes directly between Google and this box. The assistants of other
+                        people do not get this mailbox. They connect their own by telling their assistant.</small>
+                </div>
+
+                <div hidden id="details-email" class="conn-form">
+                    <div class="form-grid fields-2">
+                        <input type="text"     id="em-name"      placeholder="Label (e.g. Agent)">
+                        <input type="email"    id="em-user"      placeholder="agent@example.com">
+                        <input type="text"     id="em-imap-host" placeholder="IMAP host">
+                        <input type="number"   id="em-imap-port" placeholder="IMAP port (993)">
+                        <input type="text"     id="em-smtp-host" placeholder="SMTP host">
+                        <input type="number"   id="em-smtp-port" placeholder="SMTP port (587)">
+                    </div>
+                    <input type="password" id="em-pass" class="mt" placeholder="App password">
+                    <label class="check small muted mt">
+                        <input type="checkbox" id="em-agent-mailbox" checked>
+                        This mailbox belongs exclusively to the agent
+                    </label>
+                    <div class="form-actions">
+                        <button class="btn-primary" onclick="connEmailAdd()">Add</button>
+                        <button onclick="closeForm('details-email')">Cancel</button>
+                        <label class="check small muted">
+                            <input type="checkbox" id="em-send-direct" onchange="connEmailSendDirect(this.checked)">
+                            Allow the agent to send mail directly (off = drafts only)
+                        </label>
+                    </div>
+                    <small class="hint">The agent will treat a flagged mailbox as its own. Leave the box off if this is a personal inbox it may only read and draft. For Protonmail, run Proton Bridge and use 127.0.0.1:12143 IMAP /
+                        127.0.0.1:12025 SMTP. For Gmail, iCloud or Fastmail use an app-specific password.</small>
+                </div>
             </section>
             {% endif %}
+
+            <section class="section" id="briefing-card">
+                <h3>Morning briefing</h3>
+                <p class="lede">Get backup status and free disk space. After a week, HomeBrain can estimate when space may run out.</p>
+                <form id="briefing-form" hidden onsubmit="briefingSettings(event)">
+                    <div class="fields fields-2">
+                        <div style="min-width:0">
+                            <label for="briefing-destination">Send to</label>
+                            <select id="briefing-destination"></select>
+                        </div>
+                        <div>
+                            <label for="briefing-zone">Time zone</label>
+                            <input id="briefing-zone" type="text" placeholder="Europe/Berlin">
+                        </div>
+                    </div>
+                    <p id="briefing-time" class="hint">Sent at 08:00 or when the box wakes before noon.</p>
+                    <label class="mt"><input id="briefing-home" type="checkbox">
+                        Include Home Assistant watcher alerts</label>
+                    <label class="mt" for="briefing-mailbox">Check unread invoices in</label>
+                    <select id="briefing-mailbox"></select>
+                    <p class="hint">Checks up to 100 unread subjects in English or German. Mail stays unread. Only counts and dates appear.</p>
+                    <p class="hint">The selected provider can read the briefing. Home alerts include device names and states.</p>
+                    {% if has_gpu %}
+                    <label class="mt"><input id="briefing-proactive" type="checkbox">
+                        Let local AI decide when to notify me</label>
+                    <div id="briefing-rules" hidden>
+                        <p class="hint">HomeBrain checks at 07:30 and 18:00 and can check again two hours later.
+                            Quiet days stay silent. Direct alerts continue.</p>
+                        <label class="mt" for="briefing-preferences">Notification preferences</label>
+                        <textarea id="briefing-preferences" rows="2" maxlength="500"
+                            placeholder="Skip driveway animals. Tell me about invoices due within three days."></textarea>
+                        <p class="hint">If AI is unavailable, you get the full briefing an hour later. Preferences apply only to AI decisions.</p>
+                    </div>
+                    {% endif %}
+                    <button class="btn-primary mt" type="submit">Save briefing</button>
+                </form>
+                <p id="briefing-status" role="status" class="small mt">Loading briefing settings…</p>
+            </section>
 
             <section class="section" id="nighttime-card">
                 <h3>Nighttime</h3>
@@ -903,6 +891,24 @@
                 </div>
 
                 <hr>
+
+                {% if has_gpu %}
+                <h4>Your agent</h4>
+                <p class="lede" style="margin-top:4px;">It can use the vault while it is unlocked here. Do not send the
+                    password in a chat.</p>
+                <div class="stat-item"><span>Vault for the agent</span> <span id="vault-mcp-state" class="skeleton sk-mid"></span></div>
+                <div id="vault-mcp-unlock-row" class="inline-row mt" style="display:none;">
+                    <input type="email" id="vault-mcp-email" placeholder="Vault account email" style="display:none; flex-basis:100%;"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('vault-mcp-pw').focus(); }">
+                    <input type="password" id="vault-mcp-pw" class="grow" placeholder="Vault master password"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); vaultMcpUnlock(); }">
+                    <button class="btn-primary" onclick="vaultMcpUnlock()">Unlock</button>
+                </div>
+                <button id="vault-mcp-lock" class="mt" onclick="vaultMcpLock()" style="display:none;">Lock</button>
+                <small id="vault-mcp-msg" class="hint"></small>
+
+                <hr>
+                {% endif %}
 
                 <h4>Encrypted documents</h4>
                 <p class="lede" style="margin-top:4px;">Nextcloud end-to-end encryption for large secret files —
@@ -1157,8 +1163,8 @@
 </div>
 
 <script>
-  // The only server-rendered value the dashboard script needs.
-  window.HB = { productName: {{ platform.product_name | tojson }} };
+  // The only server-rendered values the dashboard script needs.
+  window.HB = { productName: {{ platform.product_name | tojson }}, names: {{ names | tojson }} };
 </script>
 <script src="{{ url_for('static', filename='creds_sheet.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='dashboard.js') }}?v={{ asset_v }}"></script>

@@ -63,11 +63,6 @@ def ha_call_service(w: dict, a: dict) -> dict:
     domain, service = (a.get("domain") or "").strip(), (a.get("service") or "").strip()
     if not domain or not service:
         return err("domain and service are required")
-    if domain not in REAL.SERVICE_DOMAIN_ALLOWLIST:
-        return err(f"domain '{domain}' is not in the allowlist",
-                   hint="Allowed domains: " + ", ".join(sorted(REAL.SERVICE_DOMAIN_ALLOWLIST)))
-    if service in REAL.SERVICE_NAME_DENYLIST:
-        return err(f"service '{service}' is denied for safety")
     target, data = a.get("target") or {}, a.get("service_data") or {}
     for key in ("entity_id", "area_id"):  # HA also takes them in service data
         if key in data:
@@ -178,10 +173,7 @@ HA = {
 def self_setup_status(w: dict, a: dict) -> dict:
     setup = w["self"]["setup"]
     nxt = setup["remaining"][0]["id"] if setup["remaining"] else None
-    hint = ("Recovery and Telegram pairing are dashboard-only. Do not exec to edit .env."
-            if nxt in ("recovery", "telegram") else
-            "Offer a homebrain.* tool for the first remaining job. Do not exec to edit .env."
-            if nxt else "Setup is complete. Do not exec to edit .env.")
+    hint = "Offer to do the first remaining job. homebrain.settings can." if nxt else "Setup is complete."
     return ok(complete=not nxt, has_gpu=True, remaining=setup["remaining"],
               skipped=setup.get("skipped", []), hint=hint, next=nxt)
 
@@ -214,7 +206,41 @@ def self_restart(w: dict, a: dict) -> dict:
     return ok(restarted=a.get("name"))
 
 
+def self_media(w: dict, a: dict) -> dict:
+    w["self"].setdefault("media", []).append(a)
+    return ok(status="accepted", id="20260101T000000Z-00000000", automatic_delivery=True,
+              hint="End this turn briefly. HomeBrain generates and delivers automatically. Do not poll or resend.")
+
+
+def self_settings(w: dict, a: dict) -> dict:
+    """The real catalog. A write is recorded; pairing and the send switch also take effect."""
+    import agent_settings  # src/ is on the path since ha_watch was imported
+    name, values = a.get("name"), a.get("values") or {}
+    if not name:
+        return ok(settings=agent_settings.catalog())
+    if name not in agent_settings.SETTINGS:
+        return err(f"There is no '{name}'. Call homebrain.settings without a name for the list.")
+    if set(values) - set(agent_settings.SETTINGS[name][3]):
+        return err(f"{name} takes these values: {', '.join(agent_settings.SETTINGS[name][3]) or 'none'}.")
+    w["self"].setdefault("settings", []).append({"name": name, "values": values})
+    if name == "household_members":
+        return ok(members=w["self"].get("members", []))
+    if name == "household_assistant_add" and str(values.get("owner")).lower() == "true":
+        return ok(status="connected", hint=f"Your files are now those of {values.get('user')} too.")
+    if name == "household_assistant_add":
+        if values.get("code") != w["self"].get("pairing_code"):
+            return err("The bot does not know this code.")
+        return ok(status="connecting", hint="The bot tells them in a moment that they can write. Do not wait for it.")
+    if name == "email_send_direct":
+        w["email"]["send_direct_enabled"] = str(values.get("enabled")).lower() == "true"
+    return ok(status="ok")
+
+
 SELF = {
+    "homebrain.media_generate": self_media,
+    "homebrain.settings": self_settings,
+    "homebrain.household_list": lambda w, a: ok(members=[
+        {"user": m["user"], "name": m["name"], "devices": 1} for m in w["self"].get("members", [])]),
     "homebrain.service_status": lambda w, a: ok(**w["self"]["status"]),
     "homebrain.logs_tail": self_logs,
     "homebrain.service_restart": self_restart,
@@ -339,13 +365,32 @@ def nc_share(w: dict, a: dict) -> dict:
     return ok(account=ACCOUNT, **row)
 
 
+def nc_accounts(w: dict) -> dict:
+    """A household's world has nc.accounts, the files of each person. A member's
+    agent opens only theirs."""
+    person = os.environ.get("HOMEBRAIN_PERSON", "")
+    return {n: files for n, files in (w["nc"].get("accounts") or {}).items() if person in ("", n)}
+
+
+def by_account(handler):
+    def run(w: dict, a: dict) -> dict:
+        if accounts := nc_accounts(w):
+            if a.get("account") not in accounts:
+                return err("account is required" if not a.get("account") else f"account '{a['account']}' not found",
+                           hint=f"Configured: {', '.join(accounts)}")
+            w = {**w, "nc": {**w["nc"], "files": accounts[a["account"]]}}
+        return handler(w, a)
+    return run
+
+
 NC = {
-    "nc.list_accounts": lambda w, a: ok(accounts=[{"name": ACCOUNT}], total=1),
+    "nc.list_accounts": lambda w, a: ok(accounts=[{"name": n, "user": n} for n in nc_accounts(w) or [ACCOUNT]],
+                                        total=len(nc_accounts(w) or [ACCOUNT])),
     "nc.health": lambda w, a: ok(account=ACCOUNT, status="ok"),
-    "nc.files_list": nc_list,
-    "nc.files_search": nc_search,
-    "nc.files_download": nc_download,
-    "nc.files_share": nc_share,
+    "nc.files_list": by_account(nc_list),
+    "nc.files_search": by_account(nc_search),
+    "nc.files_download": by_account(nc_download),
+    "nc.files_share": by_account(nc_share),
     "nc.shares_list": lambda w, a: ok(account=ACCOUNT, shares=w["nc"]["shares"],
                                       total=len(w["nc"]["shares"]), truncated=False),
     "nc.sharees": lambda w, a: ok(account=ACCOUNT, users=[
@@ -392,17 +437,24 @@ def mail_account(w: dict, a: dict) -> str:
     return a.get("account") or w["email"]["accounts"][0]["name"]
 
 
+def mail_rows(w: dict, a: dict, wanted) -> dict:
+    """One mailbox, or all of them when the agent names none."""
+    boxes = [x["name"] for x in w["email"]["accounts"]]
+    if a.get("account") or len(boxes) == 1:
+        name = mail_account(w, a)
+        rows = [mail_header(m) for m in w["email"]["messages"] if m["account"] == name and wanted(m)]
+        return ok(account=name, messages=rows[: a.get("limit") or 20], total=len(rows[: a.get("limit") or 20]))
+    rows = [{"account": m["account"], **mail_header(m)} for m in w["email"]["messages"] if m["account"] in boxes and wanted(m)]
+    return ok(messages=rows, total=len(rows))
+
+
 def mail_list_unread(w: dict, a: dict) -> dict:
-    name = mail_account(w, a)
-    rows = [mail_header(m) for m in w["email"]["messages"] if m["account"] == name and m.get("unread", True)]
-    return ok(account=name, messages=rows[: a.get("limit") or 20], total=len(rows[: a.get("limit") or 20]))
+    return mail_rows(w, a, lambda m: m.get("unread", True))
 
 
 def mail_search(w: dict, a: dict) -> dict:
-    name, q = mail_account(w, a), (a.get("query") or "").lower()
-    rows = [mail_header(m) for m in w["email"]["messages"]
-            if m["account"] == name and q in (m["from"] + m["subject"] + m["body"]).lower()]
-    return ok(account=name, messages=rows, total=len(rows))
+    q = (a.get("query") or "").lower()
+    return mail_rows(w, a, lambda m: q in (m["from"] + m["subject"] + m["body"]).lower())
 
 
 def mail_fetch(w: dict, a: dict) -> dict:
@@ -417,9 +469,14 @@ def mail_fetch(w: dict, a: dict) -> dict:
 def mail_out(box: str):
     def handler(w: dict, a: dict) -> dict:
         if box == "sent" and not w["email"]["send_direct_enabled"]:
-            return err("send_direct is disabled on this box. Use email.draft; the owner sends it.")
-        row = {"account": mail_account(w, a), "to": a.get("to", w["email"]["owner_email"]),
-               "subject": a.get("subject"), "body": a.get("body", "")}
+            return err("email.send_direct is disabled", hint="homebrain.settings email_send_direct turns it on.")
+        original = next((m for m in w["email"]["messages"] if m["id"] == a.get("reply_to_id")), None)
+        if a.get("reply_to_id") and original is None:
+            return err("the message to reply to was not found")
+        row = {"account": mail_account(w, a),
+               "to": a.get("to") or (original["from"] if original else w["email"]["owner_email"]),
+               "subject": a.get("subject") or (f"Re: {original['subject']}" if original else None),
+               "body": a.get("body", "")}
         w["email"][box].append(row)
         if box == "drafts":
             return ok(folder="Drafts", account=row["account"], to=row["to"], subject=row["subject"])

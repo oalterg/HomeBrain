@@ -30,7 +30,7 @@ you can decide the order to burn them in.
 | 3 | **Home Assistant long-lived token** (berlin, valid into 2036) | Full HA REST/WebSocket API | Every device HA controls — locks, cameras, alarms — plus anything HA is configured to shell out to. Does not expire on its own. |
 | 4 | **Registrar secret** (+ URL) | `Authorization: Bearer` on the registrar Cloudflare Worker | Creates Zitadel accounts in your org at will. Account-creation abuse against the identity provider, billed to you. HomeBrain no longer calls the registrar, so no box needs this secret; the deployed Worker is what keeps it useful. |
 | 5 | **Pangolin `NEWT_ID` / `NEWT_SECRET`** (in the provisioning command lines) | Connects a tunnel client as *your site* | Impersonating the box at the tunnel edge — traffic for your domain can be answered by someone else's machine. HomeBrain no longer runs a tunnel, so no box needs this pair; the site in the Pangolin control plane is what keeps it useful. |
-| 6 | **SSH logins** for the production and test boxes | Shell on the box, and the boxes' SSH passwords are weak (`admin`) | Root, via the `docker` group. See the trust-boundary note in `AGENTS.md`. |
+| 6 | **SSH logins** for the production and test boxes | Shell on the box, and the boxes' SSH passwords are weak (`admin`) | Root, via the `docker` group. See section 1 of [`plans/INBOUND_AGENT_CONTENT.md`](plans/INBOUND_AGENT_CONTENT.md). |
 | 7 | **Factory password** (`42`, in the provisioning command lines) | The box before setup completes, and during the handover window | Low on a long-provisioned box; high on a freshly reset one. |
 | 8 | **An account pair** (`OliAidana` + password) | Unclear from the file | I could not identify the service from the file, and did not guess. You know what it is — rotate it or strike it from this list. |
 
@@ -77,9 +77,9 @@ as it was rather than half-rotated.
 - The old password is rejected everywhere.
 
 ### 3. Home Assistant long-lived token
-In Home Assistant: profile → **Security → Long-lived access tokens** → delete the token → create a
-new one. Then Dashboard → **Settings → Agent Integrations → Home Assistant** and store the new
-token, so the agent keeps working.
+In Home Assistant: profile → **Security → Long-lived access tokens** → delete the token. If it is
+"HomeBrain assistant", then tell your agent to disconnect Home Assistant and to connect everything
+again. HomeBrain creates a new token.
 
 **Verify:** the old token returns `401` from `GET /api/` on the HA base URL, and the new one
 returns `200`. A revoked HA token fails immediately — there is no cache to wait out.

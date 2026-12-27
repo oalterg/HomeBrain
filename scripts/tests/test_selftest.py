@@ -363,10 +363,11 @@ FILTER_APPS = [
     "-N HOMEBRAIN_TAILNET",
     "-A HOMEBRAIN_TAILNET -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN",
     "-A HOMEBRAIN_TAILNET -p tcp -m multiport --dports 9443,8443,10000,4443 -j RETURN",
+    "-A HOMEBRAIN_TAILNET -p tcp -m tcp --dport 80 -j RETURN",
     "-A HOMEBRAIN_TAILNET -p icmp -j RETURN",
     "-A HOMEBRAIN_TAILNET -j DROP",
 ]
-FILTER_SSH = FILTER_APPS[:3] + ["-A HOMEBRAIN_TAILNET -p tcp -m tcp --dport 22 -j RETURN"] + FILTER_APPS[3:]
+FILTER_SSH = FILTER_APPS[:4] + ["-A HOMEBRAIN_TAILNET -p tcp -m tcp --dport 22 -j RETURN"] + FILTER_APPS[4:]
 
 
 def test_no_private_network_client_skips_the_filter():

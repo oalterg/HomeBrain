@@ -83,8 +83,10 @@ The feature is intentionally **destructive and irreversible**. It is protected b
 - Any `VAULT_ADMIN_TOKEN`, nonces, derived keys, etc.
 
 **Systemd / Runtime**
-- llama-server and whisper-server systemd units (stop + disable best-effort)
-- OpenClaw user-level units and runtime state for the `homebrain` user
+- llama-server, whisper-server and whisper-proxy systemd units, the OpenClaw user unit and the `openclaw` package. With the package and the llama-server unit left, the next setup takes the AI stack for installed and skips it.
+- What the assistant kept outside `.openclaw`: `.openclaw.update-captures`, `ai-runtime/llama-prompt-cache` (also when the runtime is kept), generated pictures and videos
+- `/var/lib/homebrain`, except locks, GPU recovery stamps, `nighttime.json` (reset to defaults) and `backup_epoch.json` (rewritten)
+- Logs: everything in `/var/log/homebrain` except `nuclear_reset.log`, the journal and syslog
 
 **Explicitly NOT Touched**
 - `/mnt/backup` and its fstab entry (resolved decision #3)

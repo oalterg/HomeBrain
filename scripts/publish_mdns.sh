@@ -2,6 +2,8 @@
 # Flat .local names work with nss-mdns's two-label limit. Republish when the
 # multicast route's source changes; never select a Docker/loopback address.
 set -euo pipefail
+# homebrain.local is the box's own hostname, which avahi announces by itself.
+names=$(jq -er 'del(.dashboard)[].home' "$(dirname "$0")/../config/names.json")
 pids=()
 cleanup() {
     if ((${#pids[@]})); then
@@ -25,7 +27,7 @@ while true; do
         cleanup
         current_ip="$ip"
         if [[ -n "$ip" ]]; then
-            for name in nc-homebrain.local vault-homebrain.local ha-homebrain.local; do
+            for name in $names; do
                 avahi-publish -a -R "$name" "$ip" &
                 pids+=($!)
             done

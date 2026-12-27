@@ -142,10 +142,25 @@ jobs:
           # --with-deps runs apt-get install on the runner's package lists, which can be stale (fonts-* "Unable to locate package")
           sudo apt-get update -qq
           python3 -m playwright install --with-deps chromium
+      - name: Morning briefing in Chromium (simulated inbox, disk and notification delivery)
+        run: python3 scripts/e2e/morning_briefing.py
+      - name: Agent email address in Chromium (simulated AgentMail)
+        run: python3 scripts/e2e/agent_address.py
+      - name: Let the agent work in the owner's Gmail (stand-in server)
+        run: python3 scripts/e2e/owner_gmail.py
       - name: Nighttime browser, HTTP, MCP and controller E2E (simulated hardware)
         run: python3 scripts/e2e/nighttime.py
       - name: Household phone setup in Chromium (simulated services)
         run: python3 scripts/e2e/household_onboarding.py
+      - name: Restore asks for the backup's password in Chromium (simulated restore)
+        run: python3 scripts/e2e/restore_dialog.py
+
+  factory-reset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Factory reset end to end (wipes this runner)
+        run: sudo bash scripts/tests/test_nuclear_reset.sh --wipe-this-machine
 
   compose:
     runs-on: ubuntu-latest
@@ -174,4 +189,4 @@ jobs:
         run: |
           sudo bash scripts/tests/test_tailnet_firewall.sh
           # its servers must not outlive it: on a box they keep the login open, and shutdown refuses
-          if pgrep -af 'python3 (- (22|9443|8099)|-m http.server 8088)'; then echo "test servers left running"; exit 1; fi
+          if pgrep -af 'python3 (- (22|80|443|9443|8099)|-m http.server 8088)'; then echo "test servers left running"; exit 1; fi

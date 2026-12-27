@@ -416,8 +416,8 @@ start_ai_auto_setup() {
     fi
 
     # Platform default only when the owner has not chosen a model. An existing
-    # AI_MODEL_ID is left alone; setup_llama_server still remaps the withdrawn
-    # Qwen Arc placeholder onto Glimmer UD-Q5_K_XL.
+    # AI_MODEL_ID is left alone; setup_llama_server moves retired models to the
+    # platform default.
     if [[ -z "${AI_MODEL_ID:-}" ]]; then
         local models_file="$INSTALL_DIR/config/platform_models.json"
         if [[ -f "$models_file" ]] && command -v jq >/dev/null 2>&1; then
@@ -711,7 +711,7 @@ ensure_homebrain_user() {
 # root. That gap bought no safety and pushed the agent toward the escape hatch.
 #
 # Make it explicit instead. The real boundary is the Telegram allowFrom pairing
-# and the loopback-bound gateway — see the trust-boundary note in AGENTS.md.
+# and the loopback-bound gateway — see docs/plans/INBOUND_AGENT_CONTENT.md.
 ensure_homebrain_sudo() {
     local dest="/etc/sudoers.d/homebrain"
     local tmp
@@ -1048,6 +1048,40 @@ install_gpu_power_units() {
 
 # --- Docker Helpers ---
 # Helper to get all active compose files
+# Home Assistant's serial stick (Zigbee, Z-Wave), as the compose override. Not
+# `devices:`: Docker refuses to start a container when a device listed there is
+# missing, so an unplugged stick kept Home Assistant down and failed every
+# update. A device node plus a cgroup rule gives the same access to that one
+# port; while the stick is out, opening it fails and Home Assistant retries.
+write_stick_override() {
+    local dev="$1" num
+    case "$dev" in
+        /dev/ttyUSB0) num="188 0" ;;
+        /dev/ttyACM0) num="166 0" ;;
+        /dev/ttyAMA0) num="204 64" ;;
+        *) return 1 ;;
+    esac
+    cat > "$OVERRIDE_FILE" <<EOF
+services:
+  homeassistant:
+    device_cgroup_rules:
+      - "c ${num/ /:} rw"
+    entrypoint: ["/bin/sh", "-c", "[ -e $dev ] || mknod -m 660 $dev c $num; exec /init"]
+EOF
+}
+
+# Boxes set up before that carry the `devices:` form. Only a file that is
+# exactly what HomeBrain wrote: an owner may have added to theirs.
+migrate_stick_override() {
+    local dev
+    for dev in /dev/ttyUSB0 /dev/ttyACM0 /dev/ttyAMA0; do
+        if [[ "$(cat "$OVERRIDE_FILE" 2>/dev/null)" == $'services:\n  homeassistant:\n    devices:\n      - '"$dev:$dev" ]]; then
+            write_stick_override "$dev"
+            log_info "Home Assistant no longer needs $dev plugged in to start."
+        fi
+    done
+}
+
 get_compose_args() {
     local args="-f $COMPOSE_FILE"
     if [[ -f "$OVERRIDE_FILE" ]]; then
@@ -1290,7 +1324,11 @@ wait_for_apt_lock() {
     done
 }
 
-# Point nc/vault/ha-homebrain.local at loopback so tools on this box
+# name_of <app> <home|short|port> — from config/names.json, the one list of the
+# names and ports this box answers on (src/names.py explains the fields).
+name_of() { jq -er ".$1.$2" "$INSTALL_DIR/config/names.json"; }
+
+# Point the apps' home names at loopback so tools on this box
 # (bw CLI, curl) resolve the names without waiting on mDNS. Phones get
 # the LAN IP from the Avahi publisher, not from here.
 #
@@ -1299,11 +1337,12 @@ ensure_lan_hosts() {
     local dest="${LAN_HOSTS_FILE:-/etc/hosts}"
     local begin="# BEGIN homebrain-lan"
     [[ -f "$dest" && -w "$dest" ]] || return 0
-    local contents
+    local contents apps
+    # Without the list, keep the block that is there.
+    apps="$(name_of nextcloud home) $(name_of vault home) $(name_of homeassistant home)" || return 0
     contents=$(sed '/^# BEGIN homebrain-lan$/,/^# END homebrain-lan$/d' "$dest")
     printf '%s\n' "$contents" > "$dest"
-    printf '\n%s\n127.0.0.1 nc-homebrain.local vault-homebrain.local ha-homebrain.local\n%s\n' \
-        "$begin" "# END homebrain-lan" >> "$dest"
+    printf '\n%s\n127.0.0.1 %s\n%s\n' "$begin" "$apps" "# END homebrain-lan" >> "$dest"
     return 0
 }
 
@@ -1329,8 +1368,9 @@ refresh_vault_lan_ip() {
     if is_local_mode; then
         case "${VAULT_DOMAIN:-}" in
             ''|https://homebrain.local:8443|https://homebrain.local|https://vault.homebrain.local)
-                update_env_var "VAULT_DOMAIN" "https://vault-homebrain.local"
-                export VAULT_DOMAIN="https://vault-homebrain.local"
+                VAULT_DOMAIN="https://$(name_of vault home)"
+                export VAULT_DOMAIN
+                update_env_var "VAULT_DOMAIN" "$VAULT_DOMAIN"
                 ;;
         esac
     fi
@@ -1536,14 +1576,16 @@ print(next((c['data']['username'] for c in d['credentials']
 }
 
 # The owner's time zone, as set in Home Assistant (Settings > System >
-# General), or "" when HA is not running. The box itself runs on UTC.
+# General), or "" when HA is not running. The box itself runs on UTC. Never
+# an error: with HA stopped, `docker exec` failing here ended setup_openclaw
+# (set -e) right after the new OpenClaw was installed, before its config.
 ha_time_zone() {
     local cid
     cid=$(get_ha_cid)
     [[ -n "$cid" ]] || return 0
     docker exec "$cid" python3 -c "
 import json
-print(json.load(open('/config/.storage/core.config'))['data'].get('time_zone') or '')" 2>/dev/null | tr -d '\r\n'
+print(json.load(open('/config/.storage/core.config'))['data'].get('time_zone') or '')" 2>/dev/null | tr -d '\r\n' || true
 }
 
 ha_login_works() {
@@ -1774,17 +1816,20 @@ configure_nc_ha_proxy_settings() {
     # switching modes keeps LAN and public links on the requested hostname.
     # 1. Update Nextcloud Trusted Proxies
     if [[ -n "$nc_cid" ]]; then
+        local nc_name box_name
+        nc_name=$(name_of nextcloud home) || die "config/names.json does not name Nextcloud."
+        box_name=$(name_of dashboard home) || die "config/names.json does not name the dashboard."
         docker exec --user www-data "$nc_cid" php occ config:system:delete overwritehost || die "Failed to clear overwritehost."
         if is_local_mode; then
             # Local mode: HTTPS names on 443, no ports. Pairing is
-            # https://nc-homebrain.local for the life of that pairing.
+            # the home name for the life of that pairing.
             local lan_ip
             lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
             docker exec --user www-data "$nc_cid" php occ config:system:set overwriteprotocol --value=https || die "Failed to set overwriteprotocol."
-            docker exec --user www-data "$nc_cid" php occ config:system:set overwrite.cli.url --value="https://nc-homebrain.local" || true
+            docker exec --user www-data "$nc_cid" php occ config:system:set overwrite.cli.url --value="https://$nc_name" || true
             docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 1 --value="localhost" || die "Failed to set trusted_domains localhost."
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="nc-homebrain.local" || die "Failed to set trusted_domains nc-homebrain.local."
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="homebrain.local" || die "Failed to set trusted_domains homebrain.local."
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="$nc_name" || die "Failed to set trusted_domains $nc_name."
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="$box_name" || die "Failed to set trusted_domains $box_name."
             if [[ -n "$lan_ip" ]]; then
                 docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 4 --value="$lan_ip" || die "Failed to set trusted_domains LAN IP."
             fi
@@ -1800,8 +1845,8 @@ configure_nc_ha_proxy_settings() {
             docker exec --user www-data "$nc_cid" php occ config:system:set overwriteprotocol --value=https || die "Failed to set overwriteprotocol."
             docker exec --user www-data "$nc_cid" php occ config:system:set overwrite.cli.url --value="https://${NEXTCLOUD_TRUSTED_DOMAINS}" || true
             docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 1 --value="$NEXTCLOUD_TRUSTED_DOMAINS" || die "Failed to set trusted_domains 1."
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="nc-homebrain.local" || true
-            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="homebrain.local" || true
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 2 --value="$nc_name" || true
+            docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 3 --value="$box_name" || true
             if [[ -n "$lan_ip" ]]; then
                 docker exec --user www-data "$nc_cid" php occ config:system:set trusted_domains 4 --value="$lan_ip" || true
             fi
@@ -2286,7 +2331,8 @@ ensure_rclone() {
     if ! curl -fsSL --retry 3 -o "$tmp/rclone.zip" "$url"; then
         rm -rf "$tmp"; log_warn "Could not download rclone from $url"; return 1
     fi
-    if ! unzip -q -o "$tmp/rclone.zip" -d "$tmp"; then
+    # python3 is always here; unzip is not on a fresh Ubuntu or Debian.
+    if ! python3 -m zipfile -e "$tmp/rclone.zip" "$tmp"; then
         rm -rf "$tmp"; log_warn "Could not unpack the rclone download."; return 1
     fi
     local bin
@@ -2509,6 +2555,7 @@ offsite_mirror() {
         rm -f "$OFFSITE_RUN_FILE" 2>/dev/null || true
         offsite_state_write true
         log_info "Off-site mirror complete."
+        if [[ "${OFFSITE_ONLY:-false}" == "true" ]]; then offsite_drop_local; fi
         return 0
     fi
     rm -f "$OFFSITE_RUN_FILE" 2>/dev/null || true
@@ -2517,7 +2564,28 @@ offsite_mirror() {
     return 1
 }
 
-# What is actually sitting on the remote, as {"fulls":N,"snapshots":N,"bytes":N}
+# OFFSITE_ONLY: delete each local full archive that the remote holds under the
+# same name with the same size. Anything the remote cannot confirm stays.
+# Under the backup lock: restore.sh holds it while it reads an archive that it
+# fetched into this same directory. A busy lock leaves the job to the next run.
+offsite_drop_local() {
+    local listing size name
+    exec 202>"${HOMEBRAIN_BACKUP_LOCK:-/var/run/homebrain-backup.lock}"
+    flock -n 202 || { exec 202>&-; return 0; }
+    listing=$(offsite_list 2>/dev/null) || listing="[]"
+    while read -r size name; do
+        jq -e --arg n "$name" --argjson s "$size" \
+            'any(.[]; .Name == $n and .Size == $s)' <<<"$listing" >/dev/null 2>&1 || continue
+        rm -f -- "$BACKUP_MOUNTDIR/$name"
+        log_info "Removed the local copy of $name: it is off-site."
+    done < <(find "$BACKUP_MOUNTDIR" -maxdepth 1 -type f \
+        \( -name 'homebrain_backup*.tar.gz*' -o -name 'nextcloud_backup*.tar.gz*' \) \
+        ! -name 'homebrain_backup_system_*' -printf '%s %f\n')
+    exec 202>&-
+}
+
+# What is actually sitting on the remote, as
+# {"fulls":N,"snapshots":N,"bytes":N,"newest":ModTime of the newest full}
 # — or empty when the remote cannot be listed.
 #
 # Counted here rather than in the dashboard because /api/backup/offsite/status
@@ -2531,7 +2599,8 @@ offsite_inventory() {
     jq -c '{
         fulls:     ([.[] | select(.Name | contains("_system_") | not)] | length),
         snapshots: ([.[] | select(.Name | contains("_system_"))]       | length),
-        bytes:     ([.[].Size] | add // 0)
+        bytes:     ([.[].Size] | add // 0),
+        newest:    ([.[] | select(.Name | contains("_system_") | not) | .ModTime] | max)
     }' <<<"$listing" 2>/dev/null
 }
 

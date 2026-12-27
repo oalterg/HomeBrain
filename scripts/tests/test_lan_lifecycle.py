@@ -22,6 +22,7 @@ def test_mode_switch_removes_persisted_nextcloud_hostname():
     function = source[start:source.index('\n}\n', start) + 3]
     script = function + r'''
 get_nc_cid() { echo nc; }
+name_of() { echo "$1.local"; }
 get_ha_cid() { :; }
 is_local_mode() { [ "$MODE" = local ]; }
 hostname() { echo 192.168.1.10; }
@@ -53,7 +54,7 @@ done
 def test_hosts_migrates_old_managed_block_and_is_idempotent(tmp_path):
     hosts = tmp_path / 'hosts'
     hosts.write_text('127.0.0.1 localhost\n# BEGIN homebrain-lan\n127.0.0.1 nc.homebrain.local vault.homebrain.local ha.homebrain.local\n# END homebrain-lan\n')
-    env = dict(os.environ, LOG_DIR=str(tmp_path / 'log'), LAN_HOSTS_FILE=str(hosts))
+    env = dict(os.environ, LOG_DIR=str(tmp_path / 'log'), LAN_HOSTS_FILE=str(hosts), INSTALL_DIR=str(ROOT))
     subprocess.run(['bash', '-c', 'source scripts/common.sh; ensure_lan_hosts; ensure_lan_hosts'], cwd=ROOT, env=env, check=True)
     assert hosts.read_text().count('nc-homebrain.local') == 1
     assert '127.0.0.1 localhost' in hosts.read_text()

@@ -1,0 +1,9 @@
+[Unit]
+Description=Prepare the owner's HomeBrain briefing
+After=network-online.target
+ConditionPathExists=/var/lib/homebrain/briefing.json
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homebrain/venv/bin/python3 /opt/homebrain/scripts/briefing.py
+TimeoutStartSec=180
