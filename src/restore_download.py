@@ -11,6 +11,7 @@ import tempfile
 import time
 
 import backup_crypto
+import names
 import recovery
 
 
@@ -22,8 +23,8 @@ def send(ws, **data):
     ws.send(json.dumps(data))
 
 
-def receive(ws):
-    message = ws.receive(timeout=600)
+def receive(ws, timeout=600):
+    message = ws.receive(timeout=timeout)
     if not message:
         raise RestoreError("Recovery session expired. Connect again.")
     data = json.loads(message)
@@ -125,8 +126,9 @@ def remote_config(data, proxy):
     user = data.get("user", "")
     if proxy:
         kind, user = "webdav", "replica"
-        if not re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:9443/remote\.php/dav/files/replica/?", host):
-            raise RestoreError("Enter the private HTTPS WebDAV URL from Receive Backups, including port 9443.")
+        port = names.NAMES["nextcloud"]["port"]
+        if not re.fullmatch(rf"https://[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:{port}/remote\.php/dav/files/replica/?", host):
+            raise RestoreError(f"Enter the private HTTPS WebDAV URL from Receive Backups, including port {port}.")
     if not host or kind not in ("webdav", "sftp", "s3"):
         raise RestoreError("Enter the off-site type and address.")
     env = dict(os.environ, OFFSITE_TYPE=kind, OFFSITE_HOST=host, OFFSITE_USER=user,
@@ -207,7 +209,9 @@ def verify(ws, archive):
     # A bad unlock can be retried without downloading the archive again.
     while True:
         send(ws, unlock=True)
-        secret = receive(ws).get("secret", "").strip()
+        # A download can take hours. Never discard it because nobody was there
+        # to type the secret; closing the page still ends the session.
+        secret = receive(ws, timeout=None).get("secret", "").strip()
         phrase = recovery.looks_like_recovery_phrase(secret)
         if not phrase and not recovery.is_valid_new_password(secret):
             send(ws, retry="Enter the master password or recovery phrase.")

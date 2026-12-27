@@ -1511,7 +1511,7 @@ def setup_download(ws):
             os.fsync(lock.fileno())
             archive, unlock = restore_download.fetch(ws, SCRIPT_UTILITIES, stage)
             restore_download.send(ws, ready=True)
-            if restore_download.receive(ws).get("action") != "install":
+            if restore_download.receive(ws, timeout=None).get("action") != "install":
                 return
             request_data = {"source": "local", "archive": archive.name, "unlock": unlock}
             result = begin_setup({"restore": request_data}, staged=archive)
@@ -1549,11 +1549,7 @@ def begin_setup(data, staged=None):
     if task_running():
         return jsonify({"error": "Task running"}), 409
 
-    # 1. Mark setup as started
-    with open(SETUP_STARTED_MARKER, "w") as f:
-        f.write(str(int(time.time())))
-
-    # 2. Bootstrap .env file
+    # 1. Bootstrap .env file
     ensure_env_file()
     # The file may already exist after a storage scan. Fill missing values
     # without overriding a redeploy.
@@ -1628,6 +1624,11 @@ def begin_setup(data, staged=None):
         restore_pass_env = f"RESTORE_PASSPHRASE_FILE={shlex.quote(pass_path)} "
         with open(RESTORING_MARKER, "w") as f:
             f.write(restore_archive)
+
+    # Mark setup as started once the request is known to be good. A mistyped
+    # secret must leave the wizard open.
+    with open(SETUP_STARTED_MARKER, "w") as f:
+        f.write(str(int(time.time())))
 
     env_config = get_env_config()
 

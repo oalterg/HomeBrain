@@ -19,7 +19,7 @@ def main():
     archive = os.environ["HB_ARCHIVE"]
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=args.headless)
-        page = browser.new_page()
+        page = browser.new_page(ignore_https_errors=True)  # the box signs its own home address
         assert page.request.post(base + "/login", form={"password": os.environ["HB_FACTORY_PASSWORD"]}).ok
         page.goto(base)
         page.check("#chk-restore")

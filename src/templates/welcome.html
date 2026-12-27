@@ -123,7 +123,7 @@
             el('os-user').value = replica ? 'replica' : '';
             el('os-user').readOnly = replica;
             el('os-host').value = '';
-            el('os-host').placeholder = replica ? 'https://receiver.example.ts.net:9443/remote.php/dav/files/replica' : 'Host or URL';
+            el('os-host').placeholder = replica ? 'https://receiver.example.ts.net:{{ names.nextcloud.port }}/remote.php/dav/files/replica' : 'Host or URL';
             el('os-path').value = '';
         }
 
