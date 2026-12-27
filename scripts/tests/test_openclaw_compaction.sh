@@ -109,8 +109,7 @@ run_patch() {   # run_patch <ctx-arg> <model-id> ; echoes the patched file path
     printf '%s\n' "$cfg"
 }
 
-GLIMMER="Muse-Glimmer-30B-UD-Q4_K_XL"
-QWEN27="Qwen3.8-27B-UD-IQ4_XS"
+GLIMMER="Muse-Glimmer-1.5-30B-UD-Q4_K_XL"
 
 echo "== the jq program runs at all =="
 cfg="$(run_patch 131072 "$GLIMMER")"
@@ -195,21 +194,18 @@ case "$got" in
     *)  bad "thinkingDefault is inside the schema enum" "got \"$got\"" ;;
 esac
 
-# The 35B-A3B caps thinking with --reasoning-budget and pins no level kwarg.
-# It must clear the key rather than inherit the previous model's, or switching
-# models leaves OpenClaw claiming a level nothing set.
-cfg35="$TEST_DIR/../../config/platform_models.json"
-if jq -e '.models[] | select(.id == "Qwen3.6-35B-A3B-UD-Q5_K_XL")' "$cfg35" >/dev/null 2>&1; then
-    cfgnb="$TMP_ROOT/nolevel.json"
-    write_fixture "$cfgnb"
-    jq '.agents.defaults.thinkingDefault = "xhigh"' "$cfgnb" > "$cfgnb.t" && mv "$cfgnb.t" "$cfgnb"
-    patch_openclaw_config "$cfgnb" "Qwen3.6-35B-A3B-UD-Q5_K_XL" 81920 >/dev/null 2>&1
-    leftover=$(jq -r '.agents.defaults.thinkingDefault // "<removed>"' "$cfgnb")
-    if [[ "$leftover" == "<removed>" ]]; then
-        ok "a model pinning no level clears thinkingDefault instead of inheriting"
-    else
-        bad "a model pinning no level clears thinkingDefault" "stale value survived: \"$leftover\""
-    fi
+# A model the catalog pins no level for (here: one it does not know) must clear
+# the key rather than inherit the previous model's, or switching models leaves
+# OpenClaw claiming a level nothing set.
+cfgnb="$TMP_ROOT/nolevel.json"
+write_fixture "$cfgnb"
+jq '.agents.defaults.thinkingDefault = "xhigh"' "$cfgnb" > "$cfgnb.t" && mv "$cfgnb.t" "$cfgnb"
+patch_openclaw_config "$cfgnb" "owner-model" 81920 >/dev/null 2>&1
+leftover=$(jq -r '.agents.defaults.thinkingDefault // "<removed>"' "$cfgnb")
+if [[ "$leftover" == "<removed>" ]]; then
+    ok "a model pinning no level clears thinkingDefault instead of inheriting"
+else
+    bad "a model pinning no level clears thinkingDefault" "stale value survived: \"$leftover\""
 fi
 
 echo "== a single generation still fits one model call =="
@@ -423,7 +419,7 @@ do
 done
 
 echo "== the context window is the one llama-server runs =="
-cfg81920="$(run_patch 81920 "$QWEN27")"
+cfg81920="$(run_patch 81920 "$GLIMMER")"
 got=$(jq -r '.models.providers.llamacpp.models[0].contextWindow' "$cfg81920")
 if [[ "$got" == "81920" ]]; then
     ok "contextWindow tracks the ctx_size it was handed"
@@ -507,28 +503,19 @@ saved_tag="$HB_PLATFORM_TAG"
 saved_driver="${HB_GPU_DRIVER:-}"
 HB_PLATFORM_TAG="x86_64-sycl"
 HB_GPU_DRIVER="xe"
-cfgv="$(run_patch 131072 Muse-Glimmer-30B-UD-Q5_K_M)"
+cfgv="$(run_patch 196608 Muse-Glimmer-1.5-30B-UD-Q5_K_M)"
 got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgv")
 if [[ "$got" == '["text","image"]' ]]; then
-    ok "Q5_K_M on Arc advertises image input"
+    ok "Glimmer 1.5 on Arc advertises image input"
 else
-    bad "Q5_K_M on Arc advertises image input" "got $got"
+    bad "Glimmer 1.5 on Arc advertises image input" "got $got"
 fi
-cfgx="$(run_patch 131072 Muse-Glimmer-30B-UD-Q5_K_XL)"
+cfgx="$(run_patch 131072 owner-model)"
 got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgx")
 if [[ "$got" == '["text"]' ]]; then
-    ok "Q5_K_XL stays text-only"
+    ok "a model without a projector stays text-only"
 else
-    bad "Q5_K_XL stays text-only" "got $got"
-fi
-HB_PLATFORM_TAG="x86_64-vulkan"
-unset HB_GPU_DRIVER
-cfgq="$(run_patch 131072 "$GLIMMER")"
-got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgq")
-if [[ "$got" == '["text"]' ]]; then
-    ok "Q4 on Vulkan stays text-only"
-else
-    bad "Q4 on Vulkan stays text-only" "got $got"
+    bad "a model without a projector stays text-only" "got $got"
 fi
 HB_PLATFORM_TAG="$saved_tag"
 if [[ -n "$saved_driver" ]]; then

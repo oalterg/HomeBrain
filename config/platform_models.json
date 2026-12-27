@@ -1,121 +1,10 @@
 {
   "default": "Muse-Glimmer-1.5-30B-UD-Q5_K_M",
   "platform_defaults": {
-    "aarch64-cuda": "Muse-Glimmer-30B-UD-Q4_K_XL",
-    "aarch64-vulkan": "Muse-Glimmer-30B-UD-Q4_K_XL",
-    "x86_64-cuda": "Muse-Glimmer-30B-UD-Q4_K_XL",
-    "x86_64-vulkan": "Muse-Glimmer-30B-UD-Q4_K_XL",
-    "x86_64-vulkan-amdgpu": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL",
+    "x86_64-vulkan": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL",
     "x86_64-sycl-xe": "Muse-Glimmer-1.5-30B-UD-Q5_K_M"
   },
   "models": [
-    {
-      "id": "Qwen3.6-35B-A3B-UD-Q5_K_XL",
-      "filename": "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf",
-      "min_size_bytes": 26000000000,
-      "context_window": 81920,
-      "max_tokens": 16384,
-      "min_healthy_vram_mb": 15000,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -ot \"blk.(2[0-9]|3[0-9]).ffn_.*exps=CPU\" -fa 1 --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --reasoning-budget 8192 -b 4096 -ub 2048 --threads 6 --chat-template-kwargs '{\"preserve_thinking\": true}'",
-      "profiles": {
-        "aarch64-cuda": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 999 -fa on --load-mode none --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --reasoning-budget 8192 -b 2048 -ub 2048 --threads 10 --chat-template-kwargs '{\"preserve_thinking\": true}'",
-          "notes": "UNMEASURED — derived from upstream guidance, not benchmarked. No HomeBrain box with this platform tag exists yet; treat every number here as a starting point, not a result. Rationale for each departure from the x86_64-vulkan flags: no -ot (128 GB unified holds the whole model, so nothing goes to CPU — the offload regex exists only because 16 GB cannot), -ngl 999 (same reason), full 131072 context (the 81920 cap is a VRAM-eviction ceiling that does not apply), --load-mode none (effectively mandatory on unified memory; llama.cpp v1.0.0 removed the old --no-mmap spelling, which now refuses to start), -ub 2048 (upstream DGX Spark tuning), --threads 10 (the 10 Cortex-X925 performance cores, not all 20). min_healthy_vram_mb is deliberately not restated and so inherits 15000 from the model, which is inert here — verify_llama_allocation skips the watermark entirely on unified memory, which is the single place that guard belongs. Benchmark before trusting."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 28.97,
-        "pp_ts": 617.7,
-        "measured_on": "AMD RX 9060 XT, AMD Ryzen 5 5600 6-core, Vulkan + RADV_PERFTEST=rm_kq=1, llama.cpp b10107, q8 KV, -ub 2048, -ot blk.20-39, ctx 81920, whisper on CPU",
-        "notes": "DEFAULT (2026-07-25). Moved from -ub 4096/b9381 to -ub 2048/b10107 after the shipped ub4096 config was measured EVICTING 1-in-2 on the pinned build itself (guarded, single-server, drained: 28.7 t/s sustained on a good run vs 22.2 t/s and VRAM -477 MiB on a bad one, from a byte-identical starting allocation). -ub 2048 is deterministic instead: two runs produced identical idle (15197) and identical post-fill (15230) VRAM, 2/2 PASS on b10107, 3/3 on b9381. Net vs the old default's GOOD runs: sustained TG 28.7 -> 29.0, headroom 898 -> 1107 MiB, deep-fill PP 565 -> 625, and the 50%% eviction risk removed. The one cost is shallow-prompt PP@2k 758 -> 618 (-19%%); the micro-batch is what sizes the compute buffer, and that buffer relocating to GTT mid-fill was the whole failure. For maximum margin (headroom 2231) use -ot blk.18-39 with -ub 2048 at ~-4%% TG. See docs/BENCHMARKS.md (2026-07-25). Superseded as the catalog default by Muse-Glimmer-30B-UD-Q4_K_XL (2026-08-14)."
-      },
-      "default": false
-    },
-    {
-      "id": "Qwen3.8-27B-UD-IQ4_XS",
-      "filename": "Qwen3.8-27B-UD-IQ4_XS.gguf",
-      "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-IQ4_XS.gguf",
-      "min_size_bytes": 14000000000,
-      "context_window": 81920,
-      "max_tokens": 16384,
-      "min_healthy_vram_mb": 15500,
-      "extra_flags": "-ngl 99 --parallel 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 -t 6 -b 2048 -ub 1024 --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --reasoning-preserve --chat-template-kwargs '{\"reasoning_effort\": \"xhigh\"}'",
-      "benchmark": {
-        "tg_ts": 18.82,
-        "pp_ts": 461.7,
-        "measured_on": "AMD RX 9060 XT, AMD Ryzen 5 5600 6-core, Vulkan + RADV_PERFTEST=rm_kq=1, llama.cpp b10361, q8_0 KV, -ub 1024, ctx 81920, whisper on CPU",
-        "notes": "Unsloth Dynamic V3 UD-IQ4_XS (14,252,845,984 bytes / 13,592 MiB). Shipped 2026-08-20: q8_0 KV at ctx 81920 (idle 16083 / 221 MiB headroom, TG 18.82, PP@2k 461.7). Deep-fill 72849 tok @ 266.3 t/s, VRAM byte-stable 16085, TG 18.81 -> 18.76 (-0.3%) PASS. 98304 q8 spills (TG 12.09 / PP 63.4). The q4_0 alternative holds 131072 at 541 MiB headroom and the same 18.8 t/s -- KV type is the context lever, not speed. min_healthy_vram_mb 15500. Supersedes Qwen3.6-27B-IQ4_XS (2026-08-14). Same `qwen35` Gated-DeltaNet hybrid, so the DeltaNet rules carry over unchanged: -ngl 99, no -ot, no nkvo (partial offload / nkvo break the fused kernel), and -fa with explicit ctk/ctv is mandatory on AMD Vulkan. 64 layers, only 16 full-attention (full_attention_interval 4) but those carry a FAT cache -- 4 KV heads x 256 head_dim x 2 x 16 = 32768 values/token, i.e. 18 KiB/token at q4_0 and 34 KiB/token at q8_0. That is why KV type is the context lever: q8_0 vs q4_0 at ctx 32768 was +512 MiB (the theoretical 16 KiB/token delta to the byte). On this smaller file q8_0 reaches 81920; q4_0 is what reaches 131072. -ub 1024 sizes the compute buffer and is the pick: -ub 512 frees 359 MiB but costs 26% TG and 77% PP. THROUGHPUT ALTERNATIVE: this GGUF carries its MTP block (blk.64.nextn.*, reported 'unused -- ignoring' until --spec-type draft-mtp is passed). Enabling it costs ~684 MiB and yields 30.4 t/s (+76%) at 68% draft acceptance, but only below ~49152 -- at ctx 81920 q4 headroom fell to 62 MiB and PP collapsed 438 -> 91 (IQ4_XS numbers). ctx 40960 + '--spec-type draft-mtp --spec-draft-n-max 2' is the max-throughput point (30.42 t/s, 276 MiB headroom). KV quality was chosen over max context here. Vision is NOT available: the image encoder ships as a separate mmproj-*.gguf that this entry does not load, so no vision tensors are resident at all. Reasoning effort: this template takes `reasoning_effort` (xhigh/medium/low) -- NOT Muse Glimmer's `reasoning_strength`, which it would silently ignore -- and already defaults to xhigh, so the kwarg pins the shipped behaviour rather than changing it. Unlike the 35B-A3B this entry carries no --reasoning-budget, so nothing caps think tokens server-side. See docs/BENCHMARKS.md (2026-08-20)."
-      },
-      "default": false
-    },
-    {
-      "id": "Qwen3.8-27B-UD-Q5_K_XL",
-      "filename": "Qwen3.8-27B-UD-Q5_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q5_K_XL.gguf",
-      "min_size_bytes": 20000000000,
-      "context_window": 8192,
-      "max_tokens": 16384,
-      "extra_flags": "-ngl 99 --parallel 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 -t 6 -b 2048 -ub 1024 --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --reasoning-preserve --chat-template-kwargs '{\"reasoning_effort\": \"xhigh\"}'",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "notes": "Superseded on the Arc Pro B60 by Qwen3.8-27B-UD-Q5_K_M. Weights are 20,876,938,144 bytes (19.4 GiB). Vulkan decoded this file at about 4.4 t/s. Kept selectable. The RX 9060 XT never selects this profile: the shared Vulkan tag stays at ctx 8192."
-        }
-      },
-      "benchmark": {
-        "measured_on": "unmeasured",
-        "notes": "Vulkan on the Arc Pro B60 decoded this file at about 4.4 t/s (ctx 131072, q8 KV, b10361). SYCL was not re-run on it. The B60 standard is Muse-Glimmer-30B-UD-Q5_K_XL. Muse-Glimmer UD-Q4_K_XL stays the 16 GB default."
-      },
-      "default": false
-    },
-    {
-      "id": "Qwen3.8-27B-UD-Q4_K_XL",
-      "filename": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf",
-      "min_size_bytes": 17000000000,
-      "context_window": 8192,
-      "max_tokens": 16384,
-      "extra_flags": "-ngl 99 --parallel 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 -t 6 -b 2048 -ub 1024 --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --reasoning-preserve --chat-template-kwargs '{\"reasoning_effort\": \"xhigh\"}'",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "-ngl 99 --parallel 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 -t 6 -b 4096 -ub 2048 --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --reasoning-preserve --chat-template-kwargs '{\"reasoning_effort\": \"xhigh\"}'",
-          "notes": "Headroom alternative to Qwen3.8-27B-UD-Q5_K_M. The B60 standard is Muse-Glimmer-30B-UD-Q5_K_XL. Same SYCL build, q8 KV, ctx 131072: 16.1 t/s decode, 498 t/s on an 813-token prompt, 21.3 GiB resident, 644 MiB GTT, no fit warning. llama-bench tg128 was 15.50 at every ubatch and thread count. Batch sweeping does not move decode on this card."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 16.1,
-        "pp_ts": 498.2,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 2145525 SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, -b 4096 -ub 2048, ctx 131072",
-        "notes": "Roomier than Q5_K_M on the same card (21.3 GiB at ctx 131072 versus 23.4 GiB). Decode 16.1 t/s. The B60 standard is Muse-Glimmer-30B-UD-Q5_K_XL. See docs/BENCHMARKS.md (2026-09-26)."
-      },
-      "default": false
-    },
-    {
-      "id": "Qwen3.8-27B-UD-Q5_K_M",
-      "filename": "Qwen3.8-27B-UD-Q5_K_M.gguf",
-      "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q5_K_M.gguf",
-      "min_size_bytes": 19000000000,
-      "context_window": 8192,
-      "max_tokens": 16384,
-      "extra_flags": "-ngl 99 --parallel 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 -t 6 -b 2048 -ub 1024 --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --reasoning-preserve --chat-template-kwargs '{\"reasoning_effort\": \"xhigh\"}'",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "-ngl 99 --parallel 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 -t 6 -b 4096 -ub 2048 --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --reasoning-preserve --chat-template-kwargs '{\"reasoning_effort\": \"xhigh\"}'",
-          "notes": "Previous B60 standard (2026-09-26), superseded by Muse-Glimmer-30B-UD-Q5_K_XL. Arc Pro B60, llama.cpp 2145525 SYCL FP16, Level Zero 26.35, oneAPI 2025.3. File is 19,771,509,664 bytes (18.40 GiB). q8_0 KV at ctx 131072 decodes at 16.95 t/s (813-token prefill 520) in 23.4 GiB, with a fit warning and about 0.5 GiB left. q4_0 KV reaches ctx 196608 at the same speed and is not shipped. mmproj-F16 (885 MiB) loads on this config and text stays at 16.3 t/s, but the extra memory lands in GTT (~900 MiB) rather than the remaining VRAM, so it is not part of the shipped flags. DeltaNet rules: -ngl 99, no -ot, no nkvo, -fa on. The RX 9060 XT never selects this profile. Muse-Glimmer UD-Q4_K_XL stays the 16 GB default."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 16.8,
-        "pp_ts": 515.1,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 2145525 SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, -b 4096 -ub 2048, ctx 131072",
-        "notes": "Previous discrete-Arc standard, superseded by Muse-Glimmer-30B-UD-Q5_K_XL. 16.95 t/s decode, 520 t/s on an 813-token prompt, 23.4 GiB resident. q4_0 reaches ctx 196608 at the same speed and is not the shipped point. See docs/BENCHMARKS.md (2026-09-26)."
-      },
-      "default": false
-    },
     {
       "id": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL",
       "filename": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
@@ -126,7 +15,7 @@
       "mmproj_min_size_bytes": 2055298079,
       "platforms": [
         "x86_64-sycl-xe",
-        "x86_64-vulkan-amdgpu"
+        "x86_64-vulkan"
       ],
       "context_window": 196608,
       "max_tokens": 16384,
@@ -135,7 +24,7 @@
         "x86_64-sycl-xe": {
           "whisper_gpu": true
         },
-        "x86_64-vulkan-amdgpu": {
+        "x86_64-vulkan": {
           "context_window": 131072,
           "min_healthy_vram_mb": 15000,
           "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 512 --threads 6 --no-mmproj-offload --image-max-tokens 512 --chat-template-kwargs '{\"reasoning_effort\": \"low\", \"current_date\": \"\"}'",
@@ -175,146 +64,6 @@
         "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 547.2 tok/s prefill and 18.37 tok/s decode (13.27 before llama patch 0035). All 53 layers stayed on the GPU with at least 458 MiB free during text, image and speech tests."
       },
       "default": true
-    },
-    {
-      "id": "Muse-Glimmer-30B-UD-Q4_K_XL",
-      "filename": "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
-      "min_size_bytes": 15000000000,
-      "context_window": 131072,
-      "max_tokens": 16384,
-      "min_healthy_vram_mb": 15500,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 64 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_strength\": \"xhigh\"}'",
-      "benchmark": {
-        "tg_ts": 18.83,
-        "pp_ts": 479.5,
-        "measured_on": "AMD RX 9060 XT, AMD Ryzen 5 5600 6-core, Vulkan + RADV_PERFTEST=rm_kq=1, llama.cpp master 689e227, q8_0 KV, -ub 1024, ctx 131072, whisper on CPU",
-        "notes": "Default on this card from 2026-08-14 until Glimmer 1.5 (2026-12-24). Selectable as of the b10361 pin. muse-glimmer support merged upstream 2026-08-10 (PR #26841) and first reached a release tag on 2026-08-11 (b10356+); the earlier b10107 pin could not load this file at all. b10361 was measured against the master build it was validated on and is identical: idle 15968 vs 15969 MiB, TG 18.79 vs 18.83, PP 480.0 vs 479.5. Dense 30B + 1.8B ViT perception encoder. The whole 131072 window fits in 16 GB because the KV is unusually cheap: 52 layers of which only 13 are full-attention (the rest sliding-window 2048) and GQA with 2 KV heads. -ub 1024 is the lever that matters -- it sizes the compute buffer, and -ub 2048 costs ~460 MiB more for the same throughput. Headroom is 335 MiB idle / 275 MiB after a 108292-token fill, just above the ~250 MiB knee where TG and PP collapse together; 3/3 byte-identical starts and TG recovered to 18.81 t/s after the deep fill, but there is little room for a heavier future build (b9672 once idled +545 MiB at an identical config). If that happens, q4_0 KV holds the same 131072 window at 720 MiB headroom for ~1% TG. The shipped DFlash drafter (dflash-kquant.gguf, --spec-type draft-dflash) is a LOSS here: it costs ~2.3 GiB, dropping TG 21.6 -> 15.3 and PP 425 -> 39 t/s at 21% acceptance -- it wants the 24 GB card the model card targets. UD-Q3_K_XL is the roomier alternative at 21.61 t/s TG / 2977 MiB headroom (ctx 81920, -ub 2048) if throughput matters more than quantization quality. reasoning_strength (low/medium/high/xhigh) is a chat-template kwarg; shipped at xhigh. high spends ~900 reasoning tokens on even a trivial question; xhigh can stall multi-call turns on the 16 GB box. See docs/BENCHMARKS.md (2026-08-10)."
-      },
-      "default": false
-    },
-    {
-      "id": "Muse-Glimmer-30B-UD-Q5_K_M",
-      "filename": "Muse-Glimmer-30B-UD-Q5_K_M.gguf",
-      "url": "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/Muse-Glimmer-30B-UD-Q5_K_M.gguf",
-      "min_size_bytes": 19000000000,
-      "context_window": 8192,
-      "max_tokens": 16384,
-      "min_healthy_vram_mb": 20000,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 64 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_strength\": \"xhigh\"}'",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 -b 4096 -ub 2048 --threads 6 --chat-template-kwargs '{\"reasoning_strength\": \"xhigh\"}'",
-          "mmproj_filename": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
-          "mmproj_url": "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/mmproj-Muse-Glimmer-30B-Q8_0.gguf",
-          "mmproj_min_size_bytes": 2000000000,
-          "notes": "Arc vision option (2026-09-27), f16 KV since 2026-09-29: decode 17.6 -> 18.5 t/s at a 17K prompt (20.1 t/s short), prefill unchanged at ~975 t/s. With mmproj loaded it leaves 1.3 GiB free after a 125,707-token fill plus a 1024px image (q8_0 KV left 2.2 GiB). f16 depends on the SYCL env routing Level Zero copies to the compute queue: without it the first job after ~5 min idle crashed the GuC 4 times out of 4 (docs/BENCHMARKS.md, 2026-09-30). Earlier q8_0 point: Same SYCL point as the ctx 131072 row: 19.8 t/s, 19.2 GiB resident, 4.7 GiB free, no fit warning. mmproj-Muse-Glimmer-30B-Q8_0.gguf is 2,051,685,088 bytes (1.91 GiB) and fits in that leftover with about 2.8 GiB left. ctx 393216 only has 2.0 GiB free, so it is not the profile. The RX 9060 XT never selects this profile. UD-Q5_K_XL stays the Arc text default. UD-Q4_K_XL stays the 16 GB default."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 19.8,
-        "pp_ts": 624,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 2145525 SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, -b 4096 -ub 2048, ctx 131072",
-        "notes": "Selectable Arc vision quant at the trained context. 19.8 t/s decode at ctx 131072 in 19.2 GiB, 4.7 GiB free, with the Q8 projector (1.91 GiB) in that leftover. UD-Q5_K_XL stays the text default. See docs/BENCHMARKS.md (2026-09-26)."
-      },
-      "default": false
-    },
-    {
-      "id": "Muse-Glimmer-30B-UD-Q5_K_XL",
-      "filename": "Muse-Glimmer-30B-UD-Q5_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/Muse-Glimmer-30B-UD-Q5_K_XL.gguf",
-      "min_size_bytes": 21000000000,
-      "context_window": 8192,
-      "max_tokens": 16384,
-      "min_healthy_vram_mb": 20000,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 64 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_strength\": \"xhigh\"}'",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 64 -b 4096 -ub 2048 --threads 6 --chat-template-kwargs '{\"reasoning_strength\": \"xhigh\"}'",
-          "notes": "B60 standard (2026-09-26). Arc Pro B60, llama.cpp 2145525 SYCL FP16, Level Zero 26.35, oneAPI 2025.3. File is 21,789,618,976 bytes (20.29 GiB). q8_0 KV, -b 4096 -ub 2048, ctx 131072, the trained context. 16.4 t/s decode, 548 t/s on an 814-token prompt, 21.6 GiB resident, 682 MiB GTT, no fit warning, about 2.3 GiB free. That leftover does not hold the Glimmer Q8 projector (1.91 GiB) the way UD-Q5_K_M at the same context does. The RX 9060 XT never selects this profile. UD-Q4_K_XL stays the 16 GB default."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 16.4,
-        "pp_ts": 548,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 2145525 SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, -b 4096 -ub 2048, ctx 131072",
-        "notes": "Standard model for a discrete Arc. 16.4 t/s decode and 548 t/s on an 814-token prompt at the trained context 131072, 21.6 GiB resident, about 2.3 GiB free. Supersedes UD-Q5_K_M. See docs/BENCHMARKS.md (2026-09-26)."
-      },
-      "default": false
-    },
-    {
-      "id": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB",
-      "filename": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
-      "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/resolve/main/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
-      "min_size_bytes": 22000000000,
-      "context_window": 8192,
-      "max_tokens": 16384,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 -b 2048 -ub 512 --threads 6",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 -b 2048 -ub 512 --threads 6 --no-mmproj-offload",
-          "mmproj_filename": "mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
-          "mmproj_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/resolve/main/mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
-          "mmproj_min_size_bytes": 1700000000,
-          "notes": "Measured 2026-11-14 on b12359 SYCL. NVIDIA's 24GB build: every routed expert in IQ2_XXS, the rest NVFP4/Q8_0; 22,018,326,528 bytes (20.51 GiB). Mamba-2/attention hybrid with only 8 of 88 layers attending (2 KV heads x 128), so q8_0 KV at ctx 131072 is ~0.53 GiB and the whole model sits on the card: loads in 45 s, 2.9 GiB free idle, 2.6 GiB free after a 58,620-token fill. -ub 512 is NVIDIA's pick. Decode barely moves with depth (17.6 -> 16.8 t/s) but prefill is ~2.5x slower than Glimmer's. Vision: NVIDIA's projector (C-RADIO v4-H, nemotron_omni, 1,733,692,736 bytes) runs on the CPU (--no-mmproj-offload). It encodes each image at its own resolution, up to image_max_pixels 3,407,872 (~3,300 tokens), and ignores --image-max-tokens. On the GPU the card kept 1.2 GiB free idle, 645 MiB after a 1024x1024 image and 31 MiB after a 4000x3000 photo, with ~380 MiB spilled to GTT. On the CPU it keeps 2.9 GiB free idle and 2.6 GiB after the largest image; a 1024x1024 image answers in 49 s (42 s on the GPU), a 4000x3000 photo in 140 s (~40 s). Text speed does not change either way (17.6 t/s after an image). A 118,545-token fill ran at 372 t/s prefill and 16.1 t/s decode. An OpenClaw image-tool turn read a test picture correctly in 199 s from a 50K-token context. The DFlash drafter (LiLiCorr, 1 GB) is not loaded. Chat-template kwargs: enable_thinking (default true), medium_effort (default false = full effort). Tool calls use the Qwen3-Coder XML format and come back as parsed tool_calls. An OpenClaw exec turn (df + free) answered correctly in 149 s from a 46K-token context. Needs llama.cpp b12359+: Bolt's per-layer expert counts arrived in cd0a5b6a1 (#30520, 2026-10-15), and b11292 refuses the file (check_tensor_dims: blk.1.ffn_gate_inp.weight expected 4096,496, got 4096,240), crash-looping llama-server into its start limit."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 17.6,
-        "pp_ts": 326,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp b12359 (v1.0.0, b1b770d9) SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 131072, -b 2048 -ub 512",
-        "notes": "17.6 t/s decode and 326 t/s prefill on an 800-token prompt; 16.8 t/s decode and 390 t/s prefill at a 58,620-token prompt. NVIDIA-reported at this IQ2 build: Terminal-Bench 2.1 50.98, BrowseComp 66.75, MCP-Atlas 52.20, PinchBench 87.82 (BF16: 53.93 / 70.00 / 55.60 / 90.35)."
-      },
-      "default": false
-    },
-    {
-      "id": "flint-UD-Q4_K_XL",
-      "filename": "flint-UD-Q4_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/flint-GGUF/resolve/main/flint-UD-Q4_K_XL.gguf",
-      "min_size_bytes": 25000000000,
-      "context_window": 8192,
-      "max_tokens": 32768,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 2048 -ub 1024 --threads 6",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 99 -ot \"blk.(4[1-8]).ffn_.*_exps=CPU\" -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 4096 -ub 2048 --threads 6",
-          "notes": "Measured 2026-11-14 on b12359 SYCL. RecursiveSI flint, 39.8B MoE / ~2.5B active, 256 experts (6 used) + 2 shared, 49 layers of which 14 are full attention (4 KV heads x 128) and 35 sliding-window 513 with attention sinks. 25,054,688,704 bytes (23.33 GiB): 21.47 GiB routed experts + 1.86 GiB everything else, so it cannot sit whole on a 24 GB card. -ot moves the routed experts of blocks 41-48 (3.24 GiB) to the CPU. Loads in 20 s, 1.17 GiB free idle, 0.97 GiB free after a 53,398-token fill. The offload costs little: only ~4 t/s against the all-GPU UD-Q3_K_XL. Decode 54-58 t/s short, 39.5 t/s at 53K. Needs llama.cpp with the flint arch (PR #30928, first in v1.0.0 / b12359); b11292 cannot load it. Tool calls use the GLM-4.5 <arg_key>/<arg_value> format and come back as parsed tool_calls. An OpenClaw exec turn answered correctly in 97 s, though its visible reply carried a self-correction ('1.5 exabytes... no, 1.5 terabytes'). The template has no thinking toggle and replays reasoning_content. max_tokens 32768 because the card says reasoning can exhaust a smaller budget."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 58.0,
-        "pp_ts": 816,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp b12359 (v1.0.0, b1b770d9) SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 131072, -b 4096 -ub 2048, -ot blk.(4[1-8]).ffn_.*_exps=CPU",
-        "notes": "54-58 t/s decode and 780-890 t/s prefill on an 800-token prompt; 39.5 t/s decode and 468 t/s prefill at a 53,398-token prompt. RecursiveSI-reported: Terminal-Bench 2.1 (Terminus 2) 54.9, SWE-bench Verified (mini-swe-agent) 74.2."
-      },
-      "default": false
-    },
-    {
-      "id": "flint-UD-Q3_K_XL",
-      "filename": "flint-UD-Q3_K_XL.gguf",
-      "url": "https://huggingface.co/unsloth/flint-GGUF/resolve/main/flint-UD-Q3_K_XL.gguf",
-      "min_size_bytes": 18400000000,
-      "context_window": 8192,
-      "max_tokens": 32768,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 2048 -ub 1024 --threads 6",
-      "profiles": {
-        "x86_64-sycl-xe": {
-          "context_window": 131072,
-          "extra_flags": "--parallel 1 --jinja -ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 -b 4096 -ub 2048 --threads 6",
-          "notes": "Measured 2026-11-14 on b12359 SYCL. All-GPU alternative to flint-UD-Q4_K_XL: 18,494,977,472 bytes (17.22 GiB), no expert offload. Loads in 20 s, 4.1 GiB free idle, 3.9 GiB free after a 53,398-token fill, so it has room for a longer context. Only marginally faster than UD-Q4_K_XL (60 vs 56 t/s decode, 40.5 vs 39.5 at 53K) at a lower quant tier, so UD-Q4_K_XL is the better trade. Tool calls parse; an OpenClaw exec turn answered correctly in 85 s. Same llama.cpp requirement (flint arch, b12359+)."
-        }
-      },
-      "benchmark": {
-        "tg_ts": 60.4,
-        "pp_ts": 1181,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp b12359 (v1.0.0, b1b770d9) SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 131072, -b 4096 -ub 2048",
-        "notes": "60.1-60.4 t/s decode and 1,086-1,181 t/s prefill on an 800-token prompt; 40.5 t/s decode and 483 t/s prefill at a 53,398-token prompt. See flint-UD-Q4_K_XL for the vendor scores."
-      },
-      "default": false
     },
     {
       "id": "Inkling-2-Mini-UD-Q4_K_XL",

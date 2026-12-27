@@ -74,7 +74,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 cp "$ROOT/config/platform_models.json" "$TMP/config/platform_models.json"
 HB_PLATFORM_TAG=x86_64-sycl HB_GPU_DRIVER=xe
 [[ "$(whisper_gpu_wanted Qwen4-35B-A3B-UD-Q4_K_M)" == true ]] || fail "Qwen4 on the Arc wants whisper on the GPU"
-[[ "$(whisper_gpu_wanted Muse-Glimmer-30B-UD-Q5_K_XL)" == false ]] || fail "Glimmer keeps whisper on the CPU"
+[[ "$(whisper_gpu_wanted Inkling-2-Mini-UD-Q4_K_XL)" == false ]] || fail "Inkling keeps whisper on the CPU"
 [[ "$(whisper_gpu_wanted Muse-Glimmer-1.5-30B-UD-Q4_K_XL)" == true ]] || fail "Glimmer 1.5 Q4 on the Arc wants whisper on the GPU"
 [[ "$(whisper_gpu_wanted no-such-model)" == false ]] || fail "an unknown model keeps whisper on the CPU"
 [[ "$(whisper_gpu_wanted '')" == false ]] || fail "no model keeps whisper on the CPU"
@@ -108,7 +108,7 @@ set_whisper_device gpu --no-restart
 test -e "$dropin" || fail "--no-restart still writes the placement"
 if grep -q '^restart' "$TMP/systemctl"; then fail "--no-restart restarted whisper"; fi
 echo 'ok: placements are idempotent, and --no-restart only writes'
-AI_MODEL_FILENAME=Muse-Glimmer-30B-UD-Q5_K_XL.gguf apply_whisper_device
+AI_MODEL_FILENAME=Inkling-2-Mini-UD-Q4_K_XL.gguf apply_whisper_device
 test ! -e "$dropin" || fail "a model without room moves whisper to the CPU"
 AI_MODEL_FILENAME=Qwen4-35B-A3B-UD-Q4_K_M.gguf apply_whisper_device
 test -e "$dropin" || fail "Qwen4 moves whisper to the GPU while llama is up"

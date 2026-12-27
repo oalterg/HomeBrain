@@ -1266,49 +1266,17 @@ setup_llama_server() {
     local MODEL_URL="${AI_MODEL_URL:-}"
     local MODELS_FILE="${SCRIPT_DIR}/../config/platform_models.json"
 
-    # Unsloth withdrew Qwen3.8-27B-IQ4_XS.gguf on 2026-08-19 (404) and replaced
-    # it with Dynamic V3 UD-IQ4_XS at the same bit-width. Rewrite .env onto the
-    # new catalog id so the next download does not chase a dead URL.
-    if [[ "${AI_MODEL_ID:-}" == "Qwen3.8-27B-IQ4_XS" ]] && [[ -f "$MODELS_FILE" ]]; then
-        local _new_id="Qwen3.8-27B-UD-IQ4_XS"
-        local _nf _nu _nm
-        _nf=$(jq -r --arg id "$_new_id" '.models[] | select(.id == $id) | .filename // empty' "$MODELS_FILE" 2>/dev/null)
-        _nu=$(jq -r --arg id "$_new_id" '.models[] | select(.id == $id) | .url // empty' "$MODELS_FILE" 2>/dev/null)
-        _nm=$(jq -r --arg id "$_new_id" '.models[] | select(.id == $id) | .min_size_bytes // empty' "$MODELS_FILE" 2>/dev/null)
-        if [[ -n "$_nf" && -n "$_nu" ]]; then
-            log_info "Qwen3.8-27B-IQ4_XS was withdrawn; remapping to $_new_id (Unsloth Dynamic V3)."
-            update_env_var "AI_MODEL_ID" "$_new_id"
-            update_env_var "AI_MODEL_FILENAME" "$_nf"
-            update_env_var "AI_MODEL_URL" "$_nu"
-            update_env_var "AI_MODEL_MIN_SIZE" "${_nm:-14000000000}"
-            export AI_MODEL_ID="$_new_id" AI_MODEL_FILENAME="$_nf" AI_MODEL_URL="$_nu" AI_MODEL_MIN_SIZE="${_nm:-14000000000}"
-            MODEL_NAME="$_nf"
-            MODEL_URL="$_nu"
-        fi
-    fi
-
-    # Qwen Q5_K_XL was the Arc placeholder and moves to Glimmer UD-Q5_K_XL.
-    # Glimmer UD-Q5_K_M stays selectable: at ctx 131072 the B60 has room for
-    # its vision projector. Leave any other explicit selection alone.
-    if [[ "${HB_PLATFORM_TAG:-}" == "x86_64-sycl" && "${HB_GPU_DRIVER:-}" == "xe" \
-        && "${AI_MODEL_ID:-}" == "Qwen3.8-27B-UD-Q5_K_XL" ]] && [[ -f "$MODELS_FILE" ]]; then
-        local _arc_from="${AI_MODEL_ID}"
-        local _arc_id="Muse-Glimmer-30B-UD-Q5_K_XL"
-        local _af _au _am
-        _af=$(jq -r --arg id "$_arc_id" '.models[] | select(.id == $id) | .filename // empty' "$MODELS_FILE" 2>/dev/null)
-        _au=$(jq -r --arg id "$_arc_id" '.models[] | select(.id == $id) | .url // empty' "$MODELS_FILE" 2>/dev/null)
-        _am=$(jq -r --arg id "$_arc_id" '.models[] | select(.id == $id) | .min_size_bytes // empty' "$MODELS_FILE" 2>/dev/null)
-        if [[ -n "$_af" && -n "$_au" ]]; then
-            log_info "Arc standard model is $_arc_id; moving off ${_arc_from}."
-            update_env_var "AI_MODEL_ID" "$_arc_id"
-            update_env_var "AI_MODEL_FILENAME" "$_af"
-            update_env_var "AI_MODEL_URL" "$_au"
-            update_env_var "AI_MODEL_MIN_SIZE" "${_am:-21000000000}"
-            export AI_MODEL_ID="$_arc_id" AI_MODEL_FILENAME="$_af" AI_MODEL_URL="$_au" AI_MODEL_MIN_SIZE="${_am:-21000000000}"
-            MODEL_NAME="$_af"
-            MODEL_URL="$_au"
-        fi
-    fi
+    # Models that left the catalog took their profile with them, and the generic
+    # flags fit no card here. Clear the selection so the lookup below picks this
+    # platform's default. Any other id may be the owner's own, so leave it alone.
+    case "${AI_MODEL_ID:-}" in
+        Qwen3.6-35B-A3B-UD-Q5_K_XL|Qwen3.8-27B-IQ4_XS|Qwen3.8-27B-UD-IQ4_XS|Qwen3.8-27B-UD-Q[45]_K_XL|Qwen3.8-27B-UD-Q5_K_M|\
+        Muse-Glimmer-30B-UD-Q[45]_K_XL|Muse-Glimmer-30B-UD-Q5_K_M|NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB|flint-UD-Q[34]_K_XL)
+            log_info "${AI_MODEL_ID} is no longer offered; moving to this platform's default model."
+            unset AI_MODEL_ID
+            MODEL_NAME="" MODEL_URL=""
+            ;;
+    esac
 
     # Self-heal: when the dashboard's "Start AI" path fires without first POSTing
     # /api/ai/model (e.g. binary present but service was 'disabled' after a system
