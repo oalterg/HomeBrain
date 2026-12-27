@@ -35,10 +35,10 @@
         }
       },
       "benchmark": {
-        "tg_ts": 26.58,
-        "pp_ts": 1125,
-        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp ddf6990 SYCL FP16, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
-        "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 646.2 tok/s prefill and 15.94 tok/s decode. Minimum free VRAM was 2838 MiB including the image test."
+        "tg_ts": 26.62,
+        "pp_ts": 1073,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
+        "notes": "Measured 2026-12-27 with 256 output tokens after a 249-token prompt; prefill at 2048 tokens, 1,080 tok/s at 8192. Minimum free VRAM was 2136 MiB including the image test. The production build before it (07fd344) measured the same speeds and 2252 MiB in the same window. An earlier build (ddf6990) read a 190000-token request at 646.2 tok/s, returned its three codes and decoded at 15.94 tok/s; that was before the DPAS decode kernel (upstream #35447). See docs/BENCHMARKS.md."
       },
       "default": false
     },
@@ -58,10 +58,10 @@
       "whisper_gpu": true,
       "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 512 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\", \"current_date\": \"\"}'",
       "benchmark": {
-        "tg_ts": 21.67,
-        "pp_ts": 831,
-        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 07fd344 with HomeBrain SYCL patches, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
-        "notes": "Benchmarked with low reasoning effort. Two 249-token prompts with 384 output tokens each. Prefill measured at 2048 tokens. A 190000-token request retrieved three codes at 547.2 tok/s prefill and 18.37 tok/s decode (13.27 before llama patch 0035). All 53 layers stayed on the GPU with at least 458 MiB free during text, image and speech tests."
+        "tg_ts": 21.7,
+        "pp_ts": 844,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
+        "notes": "Measured 2026-12-27 with 256 output tokens after a 249-token prompt; prefill at 2048 tokens. A 189831-token request returned its three codes at 548.0 tok/s prefill and 18.46 tok/s decode (13.27 before the DPAS decode kernel, upstream #35447). All 53 layers stayed on the GPU with at least 396 MiB free during text, image and speech tests; the low point is the image test. See docs/BENCHMARKS.md."
       },
       "default": true
     },
@@ -88,9 +88,9 @@
       },
       "benchmark": {
         "tg_ts": 47.5,
-        "pp_ts": 904,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 39e074877 + patches 0002-0030, SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 196608, -b 2048 -ub 512",
-        "notes": "47.5 t/s greedy decode and 904 t/s prefill at a 5,904-token prompt on the server (ctx 196608, without the projector); llama-bench decode 48.2 t/s and prefill 1,010 t/s at 2,048 tokens. Measured 2026-12-11. Patch 0030 brings the decode back: since upstream #30139 the Inkling 2 short conv fusion never ran, which cost the 8b8662c37 and 3a4d30417 pins about 8% (llama-bench 44.2 t/s on both 3a4d30417 + series and 39e074877 without 0030). The 98cc730cc build of 2026-11-27 measured 47.6 t/s greedy. Prefill is unchanged by the pin (1,010 = 1,010). KL divergence against the 98cc730cc build 0.0015 (0.0014 run to run, at -ub 512). See docs/BENCHMARKS.md. Vendor-reported (not measured here): Terminal-Bench 2.1 71.6, MCP-Atlas 82.7, BrowseComp 79.0, destructive actions 10.2%."
+        "pp_ts": 913,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches, 196608 context, Q8_0 KV, -b 2048 -ub 512, projector and Whisper loaded",
+        "notes": "Measured 2026-12-27 with 256 output tokens after a 249-token prompt; prefill at 2048 tokens, 924 tok/s at 8192. The production build before it (07fd344) measured 47.0 and 894 in the same window. KL divergence against plain upstream 0.0015 (0.0012 run to run). See docs/BENCHMARKS.md. Vendor-reported (not measured here): Terminal-Bench 2.1 71.6, MCP-Atlas 82.7, BrowseComp 79.0, destructive actions 10.2%."
       },
       "default": false
     },
@@ -120,10 +120,10 @@
         }
       },
       "benchmark": {
-        "tg_ts": 59.8,
-        "pp_ts": 1243,
-        "measured_on": "Intel Arc Pro B60, AMD Ryzen 5 5600 6-core, llama.cpp 39e074877 + patches 0002-0033 (v2026.12.13 production binary), SYCL FP16, Level Zero 26.35, oneAPI 2025.3, q8_0 KV, ctx 196608, -b 2048 -ub 2048, experts of blocks 26-39 in host memory with a 3,300 MiB VRAM expert cache, projector and whisper on the GPU, GGML_SYCL_LIGHTNING_INDEXER=1",
-        "notes": "Measured 2026-12-20 through llama-server's chat endpoint, next to the previous configuration (blocks 34-39 on the CPU, -ub 1024) in the same window: 59.8 vs 54.4 t/s decode short, 52.3 vs 49.0 after a 54,876-token fill; prefill 1,243 vs 1,216 t/s at 5,548 tokens, 1,267 vs 1,234 at 19,447, 1,221 vs 1,198 at 54,876. These chat-endpoint prefill numbers run lower than the 2026-12-11 ones below for both configurations. Before 2026-12-20: 1,395 t/s prefill at a 5,918-token prompt, 1,429 at 19,634 and 1,249 averaged over a 58,925-token fill; 54.3 t/s decode short, 41.7 after the fill; a 1024x1024 image in about 5 s. Measured 2026-12-11 (two warmed runs). The same configuration on the previous pin 3a4d30417 measured 1,365, 1,391, 1,209, 54.2 and 41.3. The previous catalog configuration (ctx 131072, experts of blocks 36-39 on the CPU, projector on the CPU) measured 1,521, 1,555, 1,333, 58.4 and 44.0 and 13.4 s per image on 3a4d30417. KL divergence against a master baseline 0.0102 (0.0096-0.0099 run to run). See docs/BENCHMARKS.md."
+        "tg_ts": 62.75,
+        "pp_ts": 1435,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches including 0036, 196608 context, Q8_0 KV, -b 2048 -ub 2048, experts of blocks 26-39 in host memory with a 3,300 MiB VRAM expert cache, projector and Whisper on GPU, GGML_SYCL_LIGHTNING_INDEXER=1",
+        "notes": "Measured 2026-12-27 with 256 output tokens after a 249-token prompt; prefill at 2048 tokens, 1,417 tok/s at 8192 and 1,317 at 25,487, where decode is 55.3 tok/s. The production build before it (07fd344) measured 59.6, 1,363, 1,344, 1,279 and 49.9 in the same window. KL divergence against plain upstream 0.0074 (0.0067 run to run). Minimum free VRAM was 314 MiB including the image test. Earlier configurations are in docs/BENCHMARKS.md (2026-12-11, 2026-12-13, 2026-12-20)."
       },
       "default": false
     }

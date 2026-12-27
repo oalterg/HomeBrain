@@ -3289,3 +3289,51 @@ Its shipped settings (ctx 131,072, q8_0, `-ub 1024`) on both builds, with a
   still has little free VRAM. The deep prefill was 4% lower in the one run.
 - Not measured on b13689: the other models a Vulkan box offers, ARM Vulkan and
   CUDA. Every flag their catalog entries use still exists.
+
+## 2026-12-27 — Arc Pro B60: the llama.cpp pin moves to `3c13a6e`
+
+Three patches are upstream now and leave the series: 0025 (#34832), 0031
+(#33487) and 0035 (#35447). 0002 shrinks to the MKL and DPAS kernels. 0036 is
+new: upstream #35256, still open, which ranks Qwen4's row picks in parallel.
+
+**Test.** Windows on .69 with production's llama stopped, catalog flags,
+projector loaded, whisper on the card, prompt caches off. "Before" is the
+production binary (07fd344 + 14 patches). Decode is 256 greedy tokens after a
+249-token prompt, the second of two runs.
+
+| model | decode before | after | prefill 2K before | after | prefill 8K before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Glimmer 1.5 UD-Q5_K_M | 21.68 | 21.70 | 831 | 844 | 839 | 843 |
+| Qwen4 UD-Q4_K_M, without 0036 | 59.56 | 61.56 | 1,363 | 1,435 | 1,344 | 1,416 |
+| Qwen4 UD-Q4_K_M, with 0036 | 59.56 | 62.75 | 1,363 | 1,435 | 1,344 | 1,417 |
+| Inkling 2 Mini UD-Q4_K_XL | 47.04 | 47.50 | 894 | 913 | 913 | 924 |
+| Glimmer 1.5 UD-Q4_K_XL | 26.60 | 26.62 | 1,073 | 1,073 | 1,079 | 1,080 |
+
+- Qwen4 after a 25,487-token prompt decodes at 49.9 t/s before, 51.6 without
+  0036 and 55.3 with it.
+- Glimmer Q5 read a 189,831-token prompt at 548.0 t/s, decoded at 18.46 t/s
+  and returned the three hidden codes. The 07fd344 build with 0035 measured
+  547.2 and 18.37.
+- All models returned the code hidden in 25K tokens, called the tool, used its
+  result, read the invoice image and transcribed the test clip.
+- KL divergence against plain upstream `3c13a6e`, the second upstream run as
+  the noise floor: Glimmer 0.000003 (floor 0.000004), Inkling 0.0015 (0.0012),
+  Qwen4 0.0072 without 0036 and 0.0074 with it (0.0067).
+- Lowest free VRAM, Glimmer Q5: 396 MiB, before 460. Both lows are the image
+  test, which takes 64 MiB more now. With text only it is 609 MiB, before 591.
+  Qwen4: 314 MiB, before 387. Glimmer Q4: 2,136 MiB, before 2,252.
+- The catalog said 1,125 t/s prefill for Glimmer Q4. The old build does not
+  reach that in this window either, so the entry was out of date.
+- The first prompt under 256 tokens on a new build waited 85 s, once, while
+  the driver compiled its kernels.
+- Ops against the CPU: FLASH_ATTN_EXT 4,914/4,914, MUL_MAT 3,516/3,517,
+  MUL_MAT_ID 1,724/1,724, TOPK_MOE 694/694, MOE_REDUCE 8/8, CONCAT 269/269,
+  top_k_rows 57/57. The MUL_MAT failure is a bf16 product with k = 1 and
+  m = 1. Plain upstream fails it too. No installed model file has a bf16
+  tensor of that shape.
+- Patch 0016 does not change Llama-3.1-8B prefill (2,554 t/s with the series
+  and without it).
+
+**`SYCL_CACHE_PERSISTENT=1` breaks this build.** test-backend-ops then
+segfaults with GPU page faults within seconds. Plain upstream does the same.
+With 0, which `versions.json` sets, nothing crashed.
