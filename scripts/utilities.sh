@@ -1122,6 +1122,9 @@ _write_sycl_launcher() {
 _llama_prompt_cache_dir() {
     printf '%s' "${HOMEBRAIN_HOME}/ai-runtime/llama-prompt-cache"
 }
+_llama_prompt_cache_options() {
+    printf ' --cache-disk %s --cache-disk-max-size 16384' "$(_llama_prompt_cache_dir)"
+}
 _llama_prompt_cache_flags() {
     local work_dir="$1" extra_flags="$2"
     local cache_dir
@@ -1130,7 +1133,7 @@ _llama_prompt_cache_flags() {
     case " $extra_flags " in *" --cache-disk "*) return 0 ;; esac
     grep -q -a -F -e '--cache-disk-max-size' "$work_dir"/libllama-common.so* 2>/dev/null || return 0
     install -d -m 700 -o "$HOMEBRAIN_USER" -g "$(id -gn "$HOMEBRAIN_USER")" "$cache_dir" 2>/dev/null || return 0
-    printf ' --cache-disk %s --cache-disk-max-size 16384' "$cache_dir"
+    _llama_prompt_cache_options
 }
 
 # _write_llama_prompt_cache_dropin <service_file> <extra_flags> <work_dir>:
@@ -1254,6 +1257,30 @@ enable_gpu_recover_timer() {
     [[ -f /etc/systemd/system/homebrain-gpu-keepalive.timer ]] || return 0
     systemctl enable --now homebrain-gpu-keepalive.timer 2>/dev/null || \
         log_warn "Failed to enable the GPU keep-alive timer."
+}
+
+# A catalog-only update can change the selected model's context or batch
+# settings without changing the SYCL build. Only migrate a generated profile
+# that still matches the previous catalog. Leave operator overrides alone.
+llama_profile_changed() {
+    local previous="$1" current="${SCRIPT_DIR}/../config/platform_models.json"
+    local unit=/etc/systemd/system/llama-server.service
+    [[ -f "$previous" && -f "$unit" && -n "${AI_MODEL_FILENAME:-}" ]] || return 1
+    local old_flags
+    old_flags=$(jq -er -s --arg file "$AI_MODEL_FILENAME" --arg tag "$HB_PLATFORM_TAG" \
+        --arg dtag "${HB_PLATFORM_TAG}-${HB_GPU_DRIVER:-none}" --arg models "$HOMEBRAIN_HOME/models" \
+        --arg ctx "$(resolve_llama_ctx_size)" '
+        map(.models[] | select(.filename == $file)
+            | . + (.profiles[$dtag] // .profiles[$tag] // {})
+            | {context_window, extra_flags, mmproj_filename, ple_filename})
+        | select(length == 2 and .[0] != .[1])
+        | .[0] | select((.context_window | tostring) == $ctx)
+        | .extra_flags
+          + (if .mmproj_filename then " --mmproj \($models)/\(.mmproj_filename)" else "" end)
+          + (if .ple_filename then " --ple \($models)/\(.ple_filename)" else "" end)
+    ' "$previous" "$current") || return 1
+    grep -Fxq -- "  --model ${HOMEBRAIN_HOME}/models/${AI_MODEL_FILENAME} \\" "$unit" || return 1
+    grep -Fxq -e "  $old_flags" -e "  $old_flags$(_llama_prompt_cache_options)" "$unit"
 }
 
 # Main setup orchestrator
@@ -3775,7 +3802,7 @@ case "${1:-}" in
         apply_whisper_device
         ;;
     refresh_llama_runtime)
-        # Env-only SYCL changes (the OpenCL ICD path) must land without a
+        # SYCL environment and model profile changes can land without a
         # llama.cpp rebuild. No-op until the binary exists, so a first install
         # stays with start_ai_auto_setup.
         [[ "${HB_GPU_BACKEND:-}" == "sycl" ]] || exit 0
@@ -3788,6 +3815,11 @@ case "${1:-}" in
         _install_arc_firmware
         _write_sycl_launcher "$bin_path" >/dev/null
         after=$(cat "$launcher" "$dropin" 2>/dev/null || true)
+        if llama_profile_changed "${2:-}" && systemctl is-active --quiet llama-server; then
+            log_info "Selected llama.cpp profile changed. Regenerating the service before OpenClaw refresh."
+            setup_llama_server
+            exit 0
+        fi
         if [[ "$before" == "$after" ]]; then
             exit 0
         fi

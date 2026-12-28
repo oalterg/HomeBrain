@@ -3337,3 +3337,74 @@ production binary (07fd344 + 14 patches). Decode is 256 greedy tokens after a
 **`SYCL_CACHE_PERSISTENT=1` breaks this build.** test-backend-ops then
 segfaults with GPU page faults within seconds. Plain upstream does the same.
 With 0, which `versions.json` sets, nothing crashed.
+
+## 2026-12-28 — Arc Pro B60, Glimmer 1.5 Q5 prefill and context size
+
+Glimmer 1.5 30B UD-Q5_K_M now uses `-b 2048 -ub 1024` and 172,032 context
+positions on the B60. This gives up 24,576 positions (12.5%) to keep the
+vision projector and Whisper on the GPU with a similar memory margin.
+The 16,384-token generation limit is unchanged.
+
+Both runs used the HomeBrain build of llama.cpp `3c13a6e` with the SYCL
+patches through 0036, one slot, F16 KV, Flash Attention, the Q8_0 projector
+and six CPU threads. The disk and RAM prompt caches were enabled. The
+172,032 run went first. Each profile started a fresh server, warmed it up,
+then processed the same WikiText excerpts, images and tool requests.
+Generation was greedy.
+
+| Measurement | 196,608 / ub512 | 172,032 / ub1024 |
+|---|---:|---:|
+| Uncached 2,048 tokens, tok/s | 830 | 999 |
+| Uncached 8,192 tokens, tok/s | 840 | 1,006 |
+| Prompt time through 165,231 tokens, s | 288.81 | 252.05 |
+| Short decode, tok/s | 21.70 | 21.70 |
+| Decode at 32,768 tokens, tok/s | 20.41 | 20.27 |
+| Decode at 65,536 tokens, tok/s | 19.84 | 19.79 |
+| Decode at 131,072 tokens, tok/s | 19.15 | 19.01 |
+| Decode at 165,231 tokens, tok/s | 18.53 | 18.39 |
+| Lowest sampled free VRAM, MiB | 395 | 377 |
+
+The 2K result averages two uncached requests, one before and one after the
+long fill. The 8K request ran after the long fill. Short decode used 256
+output tokens after a 249-token prompt. For the long run the server reused
+the same prefix at 32,768, 65,536, 131,072 and 165,231 tokens. The elapsed
+prefill time sums the prompt evaluation times of the four requests. It
+excludes generation and measures a growing conversation. Each depth has
+one observation per profile.
+
+Both profiles retrieved all three verification codes in order, reused
+165,230 tokens on a repeat and made the requested inventory call for
+PX-4237. Both answered 317 units after receiving the tool result and read
+the invoice number, shapes and colors on 1024×1024 and 4000×3000 images.
+Whisper transcribed all nine clips per profile. Eight per profile finished entirely within image
+requests. The last image request reused the first image's cached prompt.
+
+The 83-token retrieval outputs matched exactly. At the two unfinished
+WikiText passages at 32K and 131K, the greedy continuations diverged after
+37 and 4 tokens respectively. The 64K continuation matched.
+
+This looks like run-to-run noise, though it was only checked at 4K depth. Over two 4,096-token WikiText chunks, ub1024 against
+ub512 gave a mean KLD of 0.000002 and the same top token 99.98% of the time.
+Repeating ub512 against itself gave 0.000001 and 99.95%.
+
+A new server with the generated 172,032 settings loaded the 165,231-token
+prompt from the disk cache and evaluated 2 tokens. It returned the same three
+codes.
+
+The minimum comes from the Xe driver's free VRAM counter. Sampling was
+every 500 ms, supplemented by 50 ms samples starting after the first image
+of the candidate run. No gap between total and resident GPU allocations
+appeared in the candidate server's 100 ms samples after loading. Shorter
+transient dips are possible.
+
+An earlier sweep with RAM prompt caching disabled kept 196,608 positions
+and varied only the microbatch size. At 8K, 512, 768 and 1024 gave 839,
+895 and 1,004 tokens/s respectively. Their vision requests left 396, 207
+and 18 MiB free. At 1024, lowering the context released 312 MiB of KV
+storage and 48 MiB of compute buffer. Forcing dense ESIMD through 1024
+columns slowed 8K prefill to 818 tokens/s, so dispatch stays automatic.
+
+A prototype kept 196,608 positions by using 1024 only while the context is
+short, then 768 and 512. It reached 995 tokens/s at 8K, but from 32K to 64K it
+gained 5% against 16% for the fixed profile, left 355 MiB free, and logged 108
+lines about graph reallocations against 17. It is not in the build.
