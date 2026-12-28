@@ -226,9 +226,28 @@ left a partial file. On the next attempt the wizard reclaimed the space,
 preserved a local file with the same archive name and recovered the remote
 canary from a 3 MiB encrypted archive.
 
+On 2026-12-28 the whole recovery ran on a Raspberry Pi 4, with Chromium on
+another computer and a Nextcloud receiver on a second machine, joined by a test
+Headscale server. A v2026.12.13.2 box with a household member made an 848 MB
+archive, then went through a factory reset. A new install recovered it with only
+the recovery phrase. Files, Home Assistant, both vaults and all logins were back
+12 minutes after **Install and restore**, the box took its old network identity
+again, and after a reboot it made its own local backup. The receiver saw only
+reads. A wrong password, a cancelled download, a closed browser, a full disk and
+a power cut at 12 % each left the wizard usable. If the browser goes silent, the
+wizard is free again after about 3 minutes.
+
+The same archive was then restored on the wiped box from its USB drive with the
+master password, in the same time. The other archives on the drive were not
+touched, and it was mounted again after a reboot. With the second box paused for
+a minute, the page said so and the download went on by itself afterwards.
+
+**The page has to stay open for the whole download**, with the computer awake.
+A download that breaks off starts again from the beginning.
+
 The [hardware checklist](plans/DISASTER_RECOVERY.md#pr-4--run-and-document-the-recovery-drill)
-still needs independent appliances, live app and household logins, phone
-reconnection, Tailnet Lock and a representative WAN transfer.
+still needs a run over Tailscale's own service, phone reconnection, Tailnet
+Lock and a representative WAN transfer.
 
 A full-system archive can be tens of gigabytes. The fetch refuses up front
 if the staging disk is too small. If the wizard stages on the internal disk

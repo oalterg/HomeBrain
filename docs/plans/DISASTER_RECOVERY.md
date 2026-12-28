@@ -1,7 +1,8 @@
 # Restore a replacement HomeBrain from another HomeBrain
 
-**Implementation and isolated drill complete · 2026-12-23.** Hardware verification remains open. See the
-[disaster recovery guide](../DISASTER_RECOVERY.md).
+**Implemented, and proven on a Raspberry Pi · 2026-12-28.** Still open: a run
+over Tailscale's own service with Tailnet Lock, and a WAN transfer. See the
+[disaster recovery guide](../DISASTER_RECOVERY.md#verification-and-limits).
 
 ## What the owner should be able to do
 
