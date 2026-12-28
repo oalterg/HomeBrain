@@ -35,6 +35,7 @@ Track planned features and shipped releases against that. For questions or contr
 - ✅ **Master-password recovery phrase** *(v2026.06.12; x86 E2E 2026-06-15, RPi E2E 2026-08-01)* — A memorable word passphrase as the generated master password (B1), plus an independent word-based recovery code (B2) that resets the master password across the whole stack if it's forgotten. Stored only as a scrypt hash; shown once. LAN-only by default. Settings → **Master Password** drives the same rotation deliberately, and both secret reveals offer a `.txt` download. See [`RECOVERY_PHRASE.md`](plans/RECOVERY_PHRASE.md).
 - ✅ **Off-site backup** *(v2026.07.24 → v2026.07.28)* — rclone mirror to sftp/webdav/s3, age-based retention, restore straight from the off-site copy.
 - ✅ **Hardware agnosticism** *(v2026.07.25)* — One platform record (`detect_platform` in `common.sh`) replaces the `uname -m` guesswork that four separate decisions each made for themselves: llama.cpp binary selection, model flag profiles, GPU telemetry, and host hardening. Fixes an NVIDIA double-restart bug and the provision-installs-`latest` / update-installs-the-pin split along the way. See [`HARDWARE_AGNOSTIC.md`](plans/HARDWARE_AGNOSTIC.md).
+- ✅ **Restore from another HomeBrain** *(v2026.12.28)* — when the box and its backup drive are both gone, the setup wizard fetches the encrypted backup from the second HomeBrain over the owner's private network. See [`DISASTER_RECOVERY.md`](DISASTER_RECOVERY.md).
 
 ---
 
