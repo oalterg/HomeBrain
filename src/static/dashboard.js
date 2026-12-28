@@ -3515,6 +3515,7 @@ async function loadReplicaStatus() {
 
 function downloadOffsiteSheet() {
     const field = id => document.getElementById('os-' + id).value.trim();
+    if (!field('host')) return hbToast('Fill in the off-site address first.', 'error');
     const sheet = [
         'HomeBrain | Recover from an off-site copy',
         '', 'Type   ' + field('type'), 'Server   ' + field('host'),
