@@ -1267,7 +1267,7 @@ async function loadMesh() {
         meshRow('Dashboard <span class="muted">— private network only</span>', meshLink(u.dashboard || '')) +
         meshRow('Short addresses', short.map(s =>
             `<a href="${escapeHtml(s)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.replace('http://', ''))}</a>`).join(' · ')) +
-        `<p class="hint">Type one in a browser on any of your own devices, with Tailscale on. Keep the last slash. ` +
+        `<p class="hint">Type one in a browser on any of your own devices, with Tailscale on. At home most routers also know the name without it. Keep the last slash. ` +
         `If the browser still searches for it, as Firefox on Android does, type http:// first. People you share this box with, and the phone apps, need the full addresses.</p>` +
         meshRow('Lock', lock.enabled
             ? (lock.signed ? '<span class="status-badge status-running">On</span>'

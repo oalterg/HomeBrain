@@ -1,7 +1,7 @@
 """Where the dashboard and each app answer. config/names.json is the one list:
 
     home   the name on the home network (Caddy, mDNS), HTTPS without a port
-    short  the word an owner types on the private network: http://homebrain/nc/
+    short  the word an owner types after the box's bare name: http://homebrain/nc/
     port   the port on the box's private-network name (mesh.py)
 
 The shell reads the same file through common.sh:name_of. config/Caddyfile is

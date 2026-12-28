@@ -484,8 +484,17 @@ what the owner types:
 | `homebrain/ha/` | Home Assistant |
 
 Port 80 on `tailscale0` reaches Caddy, which hands a bare name to the
-dashboard's `/go/<word>` route and nothing else; that answers with a redirect
-to the app's real address, whose certificate is valid.
+dashboard's `/go/<word>` route and nothing else; that answers with a page that
+opens the app's real address, whose certificate is valid.
+
+**At home without Tailscale (2026-12-28).** Many routers (a FRITZ!Box, for one)
+resolve `homebrain` to the box too. The route used to redirect there as well, to
+an address that exists only with Tailscale on. The box cannot tell the two
+visitors apart: Tailscale masquerades what it forwards into Docker, and Docker
+proxies IPv6, so Caddy sees the bridge gateway for both. The browser can. The
+page asks for the private-network address and opens the home name
+(`https://nc-homebrain.local`) when it does not answer. That name uses the box's
+own certificate, so a device without it shows a warning.
 
 **One list.** `config/names.json` holds each app's name at home, its short word
 and its private-network port. Python reads it through `src/names.py`, the shell
