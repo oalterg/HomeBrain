@@ -242,7 +242,9 @@
                     btn.textContent = 'Download backup';
                     btn.disabled = false;
                 } else if ('progress' in data) {
-                    msg.textContent = 'Downloading backup… ' + data.progress + '%';
+                    msg.textContent = 'Downloading backup… ' + data.progress + '%' + (data.stalled
+                        ? '. No answer from the other side for over a minute. Still trying — you can wait, or cancel and retry later.'
+                        : '. Keep this page open and this computer awake.');
                 } else if (data.retry) {
                     msg.style.color = 'var(--danger)';
                     msg.textContent = data.retry;

@@ -190,13 +190,17 @@ def download(ws, script, stage, proxy):
     # A remote file might grow between listing and selection. Cap the transfer
     # even if a different object now has the selected name.
     env["RCLONE_MAX_TRANSFER"] = f"{size + 1}B"
+    done, moved = 0, time.monotonic()
     with process(["bash", script, "recovery_fetch", name, str(stage)], env=env) as transfer:
         while transfer.poll() is None:
             try:
-                done = sum(p.stat().st_size for p in stage.iterdir())
+                now = sum(p.stat().st_size for p in stage.iterdir())
             except FileNotFoundError:  # rclone renamed the completed partial file.
                 continue
-            send(ws, progress=min(99, done * 100 // size))
+            if now != done:
+                done, moved = now, time.monotonic()
+            # rclone keeps trying for a long time when the other side goes quiet.
+            send(ws, progress=min(99, done * 100 // size), stalled=time.monotonic() - moved > 60)
             if ws.receive(timeout=1) is not None:
                 raise RestoreError("Transfer interrupted.")
         if transfer.returncode or not archive.is_file() or archive.stat().st_size != size:
