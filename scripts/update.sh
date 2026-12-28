@@ -183,6 +183,9 @@ log_info "Applying file updates, preserving configuration..."
 old_llama_tag=""
 old_openclaw_ver=""
 old_vault_tag=""
+if [[ -f "$INSTALL_DIR/config/platform_models.json" ]]; then
+    cp "$INSTALL_DIR/config/platform_models.json" "$TEMP_DIR/previous-models.json"
+fi
 if command -v jq >/dev/null 2>&1 && [[ -f "$INSTALL_DIR/config/versions.json" ]]; then
     old_llama_tag=$(jq -r '.llama_cpp.tag // empty' "$INSTALL_DIR/config/versions.json" 2>/dev/null || echo "")
     old_openclaw_ver=$(jq -r '.openclaw.version // empty' "$INSTALL_DIR/config/versions.json" 2>/dev/null || echo "")
@@ -318,7 +321,7 @@ if command -v jq >/dev/null 2>&1 && [[ -f "$INSTALL_DIR/config/versions.json" ]]
             log_info "llama.cpp: ${llama_have:-${old_llama_tag:-unset}} → ${llama_want}. Updating binary..."
             bash "$INSTALL_DIR/scripts/utilities.sh" update_llama || log_warn "llama.cpp update failed — check logs."
         elif [[ "${HB_GPU_BACKEND:-}" == "sycl" ]]; then
-            bash "$INSTALL_DIR/scripts/utilities.sh" refresh_llama_runtime \
+            bash "$INSTALL_DIR/scripts/utilities.sh" refresh_llama_runtime "$TEMP_DIR/previous-models.json" \
                 || log_warn "SYCL runtime refresh failed — check logs."
         fi
         # A missing binary is a first install, owned by start_ai_auto_setup

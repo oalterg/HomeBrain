@@ -53,15 +53,15 @@
       "platforms": [
         "x86_64-sycl-xe"
       ],
-      "context_window": 196608,
+      "context_window": 172032,
       "max_tokens": 16384,
       "whisper_gpu": true,
-      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 512 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\", \"current_date\": \"\"}'",
+      "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\", \"current_date\": \"\"}'",
       "benchmark": {
         "tg_ts": 21.7,
-        "pp_ts": 844,
-        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches, 196608 context, FP16 KV, Q8_0 projector and Whisper on GPU",
-        "notes": "Measured 2026-12-27 with 256 output tokens after a 249-token prompt; prefill at 2048 tokens. A 189831-token request returned its three codes at 548.0 tok/s prefill and 18.46 tok/s decode (13.27 before the DPAS decode kernel, upstream #35447). All 53 layers stayed on the GPU with at least 396 MiB free during text, image and speech tests; the low point is the image test. See docs/BENCHMARKS.md."
+        "pp_ts": 999,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches, 172032 context, FP16 KV, -b 2048 -ub 1024, Q8_0 projector and Whisper on GPU",
+        "notes": "Measured 2026-12-28. Decode after a 249-token prompt with 256 output tokens. Mean of two uncached 2048-token prefills. A progressive fill to 165231 tokens retrieved all three codes and decoded at 18.39 tok/s. All 53 layers ran on the GPU. Minimum sampled free VRAM was 377 MiB with vision and Whisper active. See docs/BENCHMARKS.md."
       },
       "default": true
     },

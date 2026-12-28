@@ -135,6 +135,7 @@ echo 'ok: llama-server Exec lines escape shell braces from systemd'
 # drop-in empties the directory after a new build or unit and drops week-old
 # files, before the server starts.
 eval "$(extract _llama_prompt_cache_dir)"
+eval "$(extract _llama_prompt_cache_options)"
 eval "$(extract _llama_prompt_cache_flags)"
 eval "$(extract _write_llama_prompt_cache_dropin)"
 eval "$(extract generate_llama_service)"
