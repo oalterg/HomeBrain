@@ -1155,14 +1155,20 @@ prune_superseded_images() {
 # tables that already exist. Safe because deploy.sh is only ever invoked by the
 # setup wizard and writes .setup_complete itself on success — no marker means
 # no deploy has ever completed, so there is no claimed user data to lose.
+#
+# All but Caddy, which holds no user data. The wizard's browser is connected
+# through it, and trusts the certificate authority kept in its volume.
 clear_partial_install() {
     local nc_data_dir="${NEXTCLOUD_DATA_DIR:-/home/homebrain/nextcloud-data}"
     local vault_data_dir="${VAULT_DATA_DIR:-/home/homebrain/vault-data}"
-    local d
+    local d services
 
     log_info "Fresh install: clearing any partial state from an earlier attempt"
     # shellcheck disable=SC2046  # get_compose_args is intentionally word-split
-    docker compose --env-file "$ENV_FILE" $(get_compose_args) down -v --remove-orphans \
+    services=$(docker compose --env-file "$ENV_FILE" $(get_compose_args) config --services 2>/dev/null \
+        | grep -vx caddy) || true
+    # shellcheck disable=SC2046,SC2086
+    docker compose --env-file "$ENV_FILE" $(get_compose_args) down -v --remove-orphans $services \
         >/dev/null 2>&1 || true
 
     for d in "$nc_data_dir" "$vault_data_dir"; do
