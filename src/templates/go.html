@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>{{ platform.product_name }}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {# Self-contained: over plain HTTP, Caddy passes on nothing but this page. #}
+    <style>
+        :root { color-scheme: light dark; }
+        body { font: 1.1rem/1.6 system-ui, sans-serif; margin: 20vh auto 0; max-width: 32rem; padding: 0 1rem; }
+        a { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+    <p>Opening…</p>
+    <p>At home: <a href="{{ home }}">{{ home }}</a><br>
+    Away, with Tailscale on: <a href="{{ away }}">{{ away }}</a></p>
+    <script>
+        // The box cannot tell the two apart: Docker and Tailscale both hide the
+        // visitor's address. The browser can: the away address answers only
+        // with Tailscale on.
+        const home = {{ home | tojson }}, away = {{ away | tojson }};
+        fetch(away, { method: 'HEAD', mode: 'no-cors', signal: AbortSignal.timeout(4000) })
+            .then(() => location.replace(away), () => location.replace(home));
+    </script>
+</body>
+</html>

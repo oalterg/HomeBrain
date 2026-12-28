@@ -189,6 +189,7 @@ function buildPhoneSheet({ name, urls, short, home, isPublic, lockOn, date }) {
         'Short addresses (owner only, any browser, with Tailscale on)',
         ...short.map(s => `   ${s.replace('http://', '')}`),
         '   Keep the last slash, or the browser may search for it.',
+        '   At home most routers also know the name without Tailscale.',
     );
     if (isPublic) lines.push(
         '   The dashboard is never public. To open it away from home:',
