@@ -503,7 +503,7 @@ saved_tag="$HB_PLATFORM_TAG"
 saved_driver="${HB_GPU_DRIVER:-}"
 HB_PLATFORM_TAG="x86_64-sycl"
 HB_GPU_DRIVER="xe"
-cfgv="$(run_patch 172032 Muse-Glimmer-1.5-30B-UD-Q5_K_M)"
+cfgv="$(run_patch 196608 Muse-Glimmer-1.5-30B-UD-Q5_K_M)"
 got=$(jq -c '.models.providers.llamacpp.models[0].input' "$cfgv")
 if [[ "$got" == '["text","image"]' ]]; then
     ok "Glimmer 1.5 on Arc advertises image input"

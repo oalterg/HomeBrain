@@ -53,15 +53,15 @@
       "platforms": [
         "x86_64-sycl-xe"
       ],
-      "context_window": 172032,
+      "context_window": 196608,
       "max_tokens": 16384,
       "whisper_gpu": true,
       "extra_flags": "--parallel 1 --jinja -ngl 99 --fit off -fa on --cache-type-k f16 --cache-type-v f16 --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 -b 2048 -ub 1024 --threads 6 --chat-template-kwargs '{\"reasoning_effort\": \"low\", \"current_date\": \"\"}'",
       "benchmark": {
         "tg_ts": 21.7,
-        "pp_ts": 999,
-        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches, 172032 context, FP16 KV, -b 2048 -ub 1024, Q8_0 projector and Whisper on GPU",
-        "notes": "Measured 2026-12-28. Decode after a 249-token prompt with 256 output tokens. Mean of two uncached 2048-token prefills. A progressive fill to 165231 tokens retrieved all three codes and decoded at 18.39 tok/s. All 53 layers ran on the GPU. Minimum sampled free VRAM was 377 MiB with vision and Whisper active. See docs/BENCHMARKS.md."
+        "pp_ts": 1014,
+        "measured_on": "Arc Pro B60, Ryzen 5 5600, llama.cpp 3c13a6e with HomeBrain SYCL patches including 0037, 196608 context, FP16 KV, -b 2048 -ub 1024, Q8_0 projector and Whisper on GPU",
+        "notes": "Measured 2026-12-28. Decode after a 249-token prompt with 256 output tokens. Mean of two uncached 2048-token prefills. A progressive fill to 195031 tokens retrieved all three codes and decoded at 17.99 tok/s. All 53 layers ran on the GPU. Minimum sampled free VRAM was 377 MiB with vision and Whisper active. See docs/BENCHMARKS.md."
       },
       "default": true
     },

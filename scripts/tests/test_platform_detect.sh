@@ -232,10 +232,10 @@ else
 
     # A model without a profile for the tag must fall through to its own values.
     q5_ctx="$(resolve Muse-Glimmer-1.5-30B-UD-Q5_K_M x86_64-sycl context_window xe)"
-    if [[ "$q5_ctx" == "$(unprofiled Muse-Glimmer-1.5-30B-UD-Q5_K_M context_window)" && "$q5_ctx" == "172032" ]]; then
+    if [[ "$q5_ctx" == "$(unprofiled Muse-Glimmer-1.5-30B-UD-Q5_K_M context_window)" && "$q5_ctx" == "196608" ]]; then
         ok "model without a profile falls back to its top-level values"
     else
-        bad "Glimmer 1.5 Q5 on the Arc: want its top-level ctx 172032, got ${q5_ctx}"
+        bad "Glimmer 1.5 Q5 on the Arc: want its top-level ctx 196608, got ${q5_ctx}"
     fi
 
     cat_default="$(jq -r '.default' "$MODELS")"
