@@ -3408,3 +3408,58 @@ A prototype kept 196,608 positions by using 1024 only while the context is
 short, then 768 and 512. It reached 995 tokens/s at 8K, but from 32K to 64K it
 gained 5% against 16% for the fixed profile, left 355 MiB free, and logged 108
 lines about graph reallocations against 17. It is not in the build.
+
+## 2026-12-28 — Arc Pro B60, Glimmer 1.5 Q5 back at 196,608 context
+
+Glimmer 1.5 30B UD-Q5_K_M runs with 196,608 context positions and
+`-b 2048 -ub 1024` on the B60. The 172,032 limit from the section above is
+gone, and the memory margin is the same.
+
+What took the memory was the attention mask: context × microbatch × 2 bytes,
+384 MiB at 196,608 / ub1024. It only says "visible" or "hidden" for each
+token. Patch 0037 stores one bit per token (24 MiB) and unpacks it on the GPU
+for a slice of the queries at a time, in a 100 MiB scratch area. Decode and
+short prompts keep the old mask.
+
+Both runs used the same build: `3c13a6e` with the SYCL patches through 0037.
+The 172,032 run had the new mask turned off, which is what v2026.12.28 does.
+One slot, F16 KV, the Q8_0 projector and Whisper on the GPU, same prompts,
+greedy. The 196,608 run went first.
+
+| Measurement | 172,032, old mask | 196,608, new mask |
+|---|---:|---:|
+| Compute buffer on the GPU, MiB | 550 | 238 |
+| Compute buffer in host memory, MiB | 472 | 160 |
+| Lowest sampled free VRAM, MiB | 369 | 377 |
+| Uncached 2,048 tokens, tok/s | 994 | 1,014 |
+| Uncached 8,192 tokens, tok/s | 1,005 | 1,010 |
+| Prefill 0 to 32,768, tok/s | 928 | 933 |
+| Prefill 32,768 to 65,536, tok/s | 768 | 764 |
+| Prefill 65,536 to 131,072, tok/s | 617 | 584 |
+| Prefill 131,072 to 165,231, tok/s | 504 | — |
+| Prefill 131,072 to 163,840, tok/s | — | 462 |
+| Prefill 163,840 to 195,031, tok/s | — | 409 |
+| Short decode, tok/s | 21.7 | 21.7 |
+| Decode at 131,072 tokens, tok/s | 18.9 | 18.9 |
+| Decode at 165,231 tokens, tok/s | 18.3 | — |
+| Decode at 195,031 tokens, tok/s | — | 18.0 |
+
+The cost is prefill beyond 64K, 5 to 8% slower, because the queries then run
+in slices of 512 and 256. It is still faster than 196,608 / ub512 was
+(539 tok/s from 65,536 to 131,072). Each depth has one observation per run.
+
+With the old mask, 196,608 / ub1024 needs a 598 MiB compute buffer and left
+18 MiB free in the sweep described above.
+
+- Both runs found all three codes in order, at 165,231 and at 195,031 tokens,
+  read both images, made the inventory call and answered 317 units. Whisper
+  transcribed 9 of 9 clips per run.
+- Quality against the old mask, ub1024: mean KLD 0.000007 over 16,384 tokens
+  (0.000007 between two runs of the old mask) and 0.000005 over the last 1,024
+  of 98,304 tokens (0.000004). The top token matched 99.96% and 100% of the
+  time.
+- FLASH_ATTN_EXT with the new mask against the CPU: 54/54 in each of four
+  setups (oneDNN, MKL and DPAS, tile, and 1 MiB scratch).
+- On the CPU a small Glimmer model gives bit-identical logits with both masks.
+- A 200 MiB scratch area made a 98,304-token prompt 1.3% faster and the
+  compute buffer 76 MiB larger, so it stays at 100. 60 MiB saves nothing.
