@@ -1091,7 +1091,7 @@ def security_middleware():
     if request.endpoint == 'static' or request.path == '/favicon.ico':
         return
 
-    # 1b. The short addresses: a redirect to a page with its own login.
+    # 1b. The short addresses: they lead to a page with its own login.
     if request.endpoint == 'go':
         return
     
@@ -3063,11 +3063,15 @@ def _redeploy_for_mesh(task_name):
 def go(word):
     """http://homebrain/nc/ as Caddy hands it over: on to the app's address.
 
-    An unknown word is the dashboard. In local mode a bare name can still
-    arrive, from a router that hands out device names.
+    An unknown word is the dashboard. The bare name arrives from the private
+    network, and from home when the router hands out device names. The page
+    opens whichever address the visitor's browser can reach.
     """
-    urls = names.HOME_URLS if is_local_mode() else mesh.urls(get_env_config()["MESH_DOMAIN"])
-    return redirect(urls[names.SHORT.get(word.lower(), "dashboard")])
+    where = names.SHORT.get(word.lower(), "dashboard")
+    home = names.HOME_URLS[where]
+    if is_local_mode():
+        return redirect(home)
+    return render_template("go.html", home=home, away=mesh.urls(get_env_config()["MESH_DOMAIN"])[where])
 
 
 @app.route("/api/mesh/status")
