@@ -95,6 +95,13 @@ function buildCredsSheet({ password, phrase, device, date, phraseUnchanged, owne
     return lines.join('\r\n');
 }
 
+// Android only: Tailscale can leave single apps out. The browser then works and
+// the app does not, which looks like a wrong address.
+const MESH_SPLIT_HINT = [
+    'Android: does an app fail while the browser works? In Tailscale, open',
+    'Settings, App split tunneling, and make sure the app is not excluded.',
+];
+
 function buildMemberSheet({ name, password, date, files, vault, home, needsMeshApp }) {
     const p = _hbSheetParts(date);
     const who = name || (files && files.user) || 'member';
@@ -118,6 +125,7 @@ function buildMemberSheet({ name, password, date, files, vault, home, needsMeshA
         'These addresses need the Tailscale app on your phone,',
         'switched on. Sign in to it with your own account, then open the share',
         'link the owner sends you and accept.',
+        ...MESH_SPLIT_HINT,
     );
     lines.push(
         '',
@@ -157,6 +165,7 @@ function buildPhoneSheet({ name, urls, short, home, isPublic, lockOn, date }) {
         '   Connectivity, Remote access, Approve. Other people skip this step.',
         '4. Leave Tailscale switched on.');
     else join.push('3. Leave Tailscale switched on.');
+    join.push(...MESH_SPLIT_HINT.map(l => `   ${l}`));
     if (isPublic) {
         lines.push(
             'The three apps below have a public address. They work from anywhere',

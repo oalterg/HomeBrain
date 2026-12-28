@@ -2733,7 +2733,8 @@ function showMemberPairing(d) {
     document.getElementById('member-pass').textContent = d.password || '';
     document.getElementById('member-mesh').hidden = !d.needs_mesh_app;
     document.getElementById('member-network').textContent = d.needs_mesh_app
-        ? 'Install Tailscale, sign in with your own account and accept the share link. Keep Tailscale on and test with Wi-Fi off.'
+        ? 'Install Tailscale, sign in with your own account and accept the share link. Keep Tailscale on and test with Wi-Fi off. '
+            + 'On Android, if an app fails while the browser works, open Tailscale → Settings → App split tunneling and make sure the app is not excluded.'
         : 'Connect to your home Wi-Fi. These addresses only work at home. Ask the owner for the HomeBrain certificate if needed.';
     if (d.needs_mesh_app) {
         document.getElementById('member-machine').textContent = new URL(d.url).hostname.split('.')[0];
