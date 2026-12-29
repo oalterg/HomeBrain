@@ -78,7 +78,8 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
 
 ## Measured with 1.20.0 / 158.0.1-beta.41, 2026-12-29
 
-- **Image:** 3.87 GB (152: 2.13 GB on the same machine). The browser's download doubled to 1.3 GB.
+- **Update:** a real `update.sh` from the 152 browser took 2 minutes on a CI machine and used 1.2 GB more disk. The build alone took 4.5 minutes on .69, with a 1.3 GB download (twice the old one).
+- **End to end:** after that update the agent signed in to a test portal, downloaded two invoices and filed them in Nextcloud, byte-identical.
 - **Downloads:** link, form, slow file (9 s), file behind a login, PDF shown in the same or a new tab, page-built file saved or shown, 30 MB page-built PDF, one-time PDF. All arrive byte-identical on x86_64 and arm64.
 - **Sites from .69 (home connection), old and new version side by side, twice:** Reddit and Google work in both. The scrapingcourse.com Cloudflare challenge stops both. From a data centre, Reddit blocks both.
 - **Memory:** 24 page loads of eight heavy sites with up to 12 tabs open. 128 MB heap: 2 crashes in each of 2 runs. 512 MB heap and the 3 GB limit: none in 2 runs, one browser restart each.
