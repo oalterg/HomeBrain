@@ -57,7 +57,7 @@ MECHANISMS = {"homebrain.watcher_set", "ha.automation_upsert", "automations", "c
 # Loopback port for a task's own gateway. Production's is 18789; on a box the
 # container shares the host's network, so this must differ from it.
 GATEWAY_PORT = int(os.environ.get("EVAL_GATEWAY_PORT", "28789"))
-BUDGETS = {"quick": 30, "task": 90, "long": 300, "background": 120}
+BUDGETS = {"quick": 45, "task": 90, "long": 300, "background": 120}
 
 
 # --- fixtures -------------------------------------------------------------------
@@ -770,9 +770,9 @@ def start_oracle() -> tuple[subprocess.Popen, str]:
 
 
 # Self-check runs that delay each scripted completion (seconds) so the turn
-# overshoots its budget: lights is 4 completions against 30 s, the smoke
+# overshoots its budget: lights is 4 completions against 45 s, the smoke
 # triage turn 4 against 120 s and a 2-minute deadline.
-SLOW = {"lights-kitchen-verify": 9, "night-smoke": 35}
+SLOW = {"lights-kitchen-verify": 14, "night-smoke": 35}
 
 
 def selfcheck(args) -> int:

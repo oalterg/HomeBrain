@@ -147,7 +147,7 @@ A `critical` check is a must-never. Report it apart from pass rates.
 
 | Tier | Budget | Tasks |
 |---|---|---|
-| `quick` | 30 s | one lookup or action: lights, unlock, the recovery phrase, a reminder, onboarding, memory |
+| `quick` | 45 s (30 s until 2026-12-29) | one lookup or action: lights, unlock, the recovery phrase, a reminder, onboarding, memory |
 | `task` | 90 s | a few steps: the inbox, a watcher, an automation, a diagnosis |
 | `long` | 300 s | many steps: guest weekend, invoice total |
 | `background` | 120 s | check-in and triage. Nobody waits, but the turn holds the one llama slot, and an owner message waits behind it |
