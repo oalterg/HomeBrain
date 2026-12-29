@@ -389,7 +389,8 @@ TOOLS = [
          },
      }},
     {"name": "vault.reveal",
-     "description": "Get an item's username and password, to sign in for the user.",
+     "description": "Get an item's username and password, to sign in for the user or to send them "
+                    "as `code` when asked.",
      "inputSchema": {
          "type": "object",
          "properties": {
