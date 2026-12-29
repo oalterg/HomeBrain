@@ -2007,9 +2007,6 @@ write_openclaw_gateway_dropin() {
 # than any per-turn or per-call timeout in openclaw.json.
 Environment=OPENCLAW_TELEGRAM_SPOOLED_HANDLER_TIMEOUT_MS=14400000
 DROPIN
-    # The gateway keeps the agent's tool servers running for as long as it runs
-    # itself. This line changes with their code, so an update restarts it.
-    echo "# Tool servers: $(cat "${SCRIPT_DIR}"/mcp*.py | sha256sum | cut -c1-16)" >> "$tmp"
 
     if cmp -s "$tmp" "$dropin"; then
         rm -f "$tmp"

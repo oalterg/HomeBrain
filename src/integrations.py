@@ -356,6 +356,7 @@ def _openclaw_mcp_set(name: str, spec: dict) -> tuple[bool, str]:
         return False, "skipped: HOMEBRAIN_HOME is not the agent's home"
     if not _has_openclaw():
         return False, "openclaw CLI not found"
+    household_agents.stamp(spec)
     batch = json.dumps([{"path": f"mcp.servers.{name}", "value": spec}])
     fd, path = tempfile.mkstemp(prefix=".mcp-set-", suffix=".json", dir=OPENCLAW_DIR)
     try:
