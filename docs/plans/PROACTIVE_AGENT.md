@@ -11,8 +11,8 @@ section in the workspace `AGENTS.md` and a line in the check-in's message. The
 hourly check-in is the agent's own time in the same way (`check-in.prompt`). Health
 alerts and watcher pings are separate and stay as they were.
 
-The proposal below is kept for its measurements, and because the proactive eval
-suite simulates it ([`AGENT_EVALS.md`](AGENT_EVALS.md)).
+The proposal below is kept for its measurements. The eval suite that simulated it
+was removed on the same day (last in `feb54fa`).
 
 ## Original design proposal, 2026-12-20
 
