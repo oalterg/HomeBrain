@@ -172,7 +172,8 @@ No private network; access via `homebrain.local`.
 ### Vault — OpenClaw MCP (GPU only)
 
 - [ ] `bw` CLI installed by HomeBrain; tile shows `CLI installed: YES`
-- [ ] Tile shows `Session: LOCKED`; unlock input is visible
+- [ ] Tile shows `locked`. HomeBrain manages the owner's vault: **Unlock** needs no password, and neither does the agent's `vault_unlock`. Otherwise the password field is visible and the agent is told that the owner unlocks it in the dashboard
+- [ ] After a master password change, unlocking works again
 - [ ] Unlock with the wrong master password → returns 401, tile stays LOCKED
 - [ ] Unlock with the correct master password → response 200, tile flips to `UNLOCKED`
 - [ ] Session token persisted at `/home/homebrain/.openclaw/vault.session` mode 600, owner `homebrain`

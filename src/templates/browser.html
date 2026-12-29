@@ -86,6 +86,13 @@
         for (const button of document.querySelectorAll('[data-key]'))
             button.addEventListener('click', () => rfb?.sendKey(KEYS[button.dataset.key], null));
 
+        // Fingers click, drag and scroll. noVNC turns the others into a right or a
+        // middle click, and Firefox's menu can open a window the agent never sees.
+        for (const kind of ['gesturestart', 'gesturemove', 'gestureend'])
+            $('screen').addEventListener(kind, (e) => {
+                if (!['onetap', 'drag', 'twodrag'].includes(e.detail.type)) e.stopPropagation();
+            }, true);
+
         // Ctrl+V or Cmd+V over the page: keep it from noVNC and type the text.
         addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && e.target !== $('text')) e.stopImmediatePropagation();
