@@ -8,6 +8,7 @@
     "youtube": { "enabled": false },
     "persistence": { "enabled": false },
     "vnc": { "enabled": false },
-    "handover": { "enabled": true }
+    "handover": { "enabled": true },
+    "upload": { "enabled": true }
   }
 }

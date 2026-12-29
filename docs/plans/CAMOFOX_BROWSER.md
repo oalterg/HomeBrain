@@ -15,10 +15,10 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
    - Its image is `homebrain-camofox`, built from `config/camofox/` with the pins in `config/versions.json`.
    - Chrome used to run on the host as `homebrain`, a docker-group user, so a browser exploit there was root on the box.
 2. **HomeBrain ships its own MCP server,** `scripts/mcp-browser.py` (`homebrain-browser`), not the upstream OpenClaw plugin.
-   - 13 tools: `browser.open`, `snapshot`, `click`, `type`, `press`, `select`, `scroll`, `back`, `wait`, `screenshot`, `download`, `handover`, `close`.
+   - 14 tools: `browser.open`, `snapshot`, `click`, `type`, `press`, `select`, `scroll`, `back`, `wait`, `screenshot`, `download`, `upload`, `handover`, `close`.
    - The browser user and session come from its settings, so the model never fills those in. The owner's agent and each member's agent have their own (`CAMOFOX_USER`), so nobody's agent uses somebody else's logins.
    - The upstream plugin's `autoStart` path can't turn crash reports off. It never runs.
-3. **camofox-browser runs unmodified.** Lending it to a person is a plugin of ours (`config/camofox/handover`), loaded the way it loads its own.
+3. **camofox-browser runs unmodified.** Lending it to a person and uploading files are plugins of ours (`config/camofox/handover`, `upload`), loaded the way it loads its own.
    - The MCP server re-windows snapshots to 24,000 characters itself, the same way camofox's `windowSnapshot()` does it at 80,000.
    - That fits OpenClaw's 32,000-character cap per tool result, which drops the middle of anything longer.
    - It checks the server's window shape and falls back, saying so, if a camofox-browser bump changes it.
@@ -54,6 +54,7 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
   - `_startup_wire_if_needed` wires or unwires it when the manager starts, and `update.sh` restarts the manager after building.
   - The browser isn't a Connections card.
 - **Downloads:** `browser.download` clicks a link or button and waits up to 30 s for the file, or saves the PDF the page shows. `browser.open` on a file's address saves it too.
+- **Uploads:** `browser.upload` puts files from this box into an upload field, 50 MB at most, or answers the file dialog that a button opens. The files travel in the request, so the container keeps no copy. Upstream has an upload too, but it always takes the first file field of the page and needs the files on its own disk.
   - A PDF on screen comes out of the browser's own viewer. That works for files a page built itself (`blob:` addresses) and for links that work only once.
   - It reads the file from the container over the loopback API and writes it to `~/.openclaw/media/browser/` (folder 0700, files 0600), where the Nextcloud and Telegram tools can take it. Files older than 24 h are deleted.
   - The server keeps a finished download for 15 minutes, 50 MB at most.

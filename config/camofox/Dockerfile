@@ -74,9 +74,10 @@ RUN printf 'defaultPref("zoom.minPercent", 100);\ndefaultPref("zoom.maxPercent",
         >> /opt/camoufox/camoufox.cfg
 
 # Plugins off: YouTube (yt-dlp), persistence (a profile on disk) and VNC, which
-# leaves a port open. HomeBrain's own is `handover`.
+# leaves a port open. HomeBrain's own are `handover` and `upload`.
 COPY camofox.config.json /app/camofox.config.json
 COPY handover /app/plugins/handover
+COPY upload /app/plugins/upload
 
 ENV NODE_ENV=production
 ENV CAMOFOX_PORT=9377
