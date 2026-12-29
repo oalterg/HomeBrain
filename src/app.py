@@ -44,6 +44,7 @@ import member_escrow
 import mesh
 import names
 import nighttime
+import browser_view
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_sock import Sock
@@ -1087,6 +1088,8 @@ integrations.register_integrations(app, limiter)
 # WebSocket support for the /openclaw reverse-proxy. Requires gunicorn to
 # run with a gevent worker class (see config/homebrain-manager.service).
 sock = Sock(app)
+# Lambdas: both are defined further down.
+browser_view.register(app, sock, lambda: get_env_config(), lambda: is_local_mode())
 
 # --- Security: Split-Horizon Auth Middleware ---
 @app.before_request
@@ -1112,6 +1115,11 @@ def security_middleware():
     # module checks the bearer token itself; we just have to bypass the
     # session gate so it gets a chance to.
     if request.path.startswith('/api/integrations/self/'):
+        return
+
+    # 3b'. The agent's browser, lent to a person: the token in the address is
+    # the key, and browser_view checks it.
+    if request.path.startswith('/browser/'):
         return
 
     # 3c. Recovery-phrase break-glass. These must work while the user is locked

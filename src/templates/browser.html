@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Your assistant's browser</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% include '_theme.html' %}
+    <style>
+        /* The fields sit on top, where a phone's keyboard does not cover them. */
+        body { height: 100svh; display: flex; flex-direction: column; overflow: hidden; }
+        header, form { display: flex; gap: 8px; align-items: center; padding: 8px 12px 0; }
+        header h1 { flex: 1; margin: 0; font-size: 1.05rem; }
+        form input { flex: 1; min-width: 0; margin: 0; font-size: 16px; }
+        form button, header button { margin: 0; white-space: nowrap; }
+        #hint { margin: 0; padding: 4px 12px 8px; font-size: .85rem; color: var(--text-muted, inherit); }
+        #screen { flex: 1; min-height: 0; background: #282828; touch-action: none; }
+        #over { margin: 20vh auto 0; max-width: 28rem; padding: 0 1rem; text-align: center; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    <div id="over" {% if on %}hidden{% endif %}>
+        <h1 id="over-title">This link has ended</h1>
+        <p id="over-text">Ask your assistant for a new one.</p>
+    </div>
+    {% if on %}
+    <header>
+        <h1>Your assistant's browser</h1>
+        <button type="button" id="done" class="btn btn-primary">Done</button>
+    </header>
+    <form id="typing" autocomplete="off">
+        <input id="text" placeholder="Type or paste" aria-label="Text to type into the page"
+               autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button type="submit" class="btn">Type it</button>
+        <button type="button" class="btn" data-key="Backspace" aria-label="Delete">⌫</button>
+        <button type="button" class="btn" data-key="Enter" aria-label="Enter">⏎</button>
+    </form>
+    <p id="hint">Tap a field in the page below, then type or paste its text here. Your assistant waits until you press Done.</p>
+    <div id="screen"></div>
+    <script type="module">
+        import RFB from "{{ url_for('static', filename='novnc.js') }}?v={{ asset_v }}";
+
+        const $ = (id) => document.getElementById(id);
+        const KEYS = { Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d, '\n': 0xff0d, '\t': 0xff09 };
+        const MODIFIERS = [0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffe9, 0xffea, 0xffeb, 0xffec];
+        const NARROWEST = 500;  // Firefox's smallest window, wider than a phone
+        let rfb, width, over = false;
+
+        function connect() {
+            width = $('screen').clientWidth;
+            const zoom = Math.max(1, NARROWEST / width);
+            const url = new URL(location.pathname + '/screen', location.href);
+            url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            url.search = new URLSearchParams({ width: Math.round(width * zoom),
+                                               height: Math.round($('screen').clientHeight * zoom) });
+            rfb = new RFB($('screen'), url.href);
+            rfb.scaleViewport = true;
+            rfb.addEventListener('disconnect', () => { rfb = null; reconnect(); });
+        }
+
+        async function reconnect() {
+            if (over) return;
+            const page = await fetch(location.pathname, { cache: 'no-store' }).catch(() => null);
+            if (page?.status === 410) end('This link has ended', 'Ask your assistant for a new one.');
+            else setTimeout(connect, page ? 500 : 3000);
+        }
+
+        function end(title, text) {
+            over = true;
+            rfb?.disconnect();
+            $('over-title').textContent = title;
+            $('over-text').textContent = text;
+            for (const el of document.body.children) el.hidden = el.id !== 'over';
+        }
+
+        // As key presses: VNC's clipboard does not reach the page's fields.
+        function type(text) {
+            for (const key of MODIFIERS) rfb?.sendKey(key, null, false);
+            for (const char of text.replace(/\r\n?/g, '\n')) {
+                const code = char.codePointAt(0);
+                rfb?.sendKey(KEYS[char] ?? (code < 0x100 ? code : 0x01000000 | code), null);
+            }
+        }
+
+        $('typing').addEventListener('submit', (e) => { e.preventDefault(); type($('text').value); $('text').value = ''; });
+        for (const button of document.querySelectorAll('[data-key]'))
+            button.addEventListener('click', () => rfb?.sendKey(KEYS[button.dataset.key], null));
+
+        // Ctrl+V or Cmd+V over the page: keep it from noVNC and type the text.
+        addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && e.target !== $('text')) e.stopImmediatePropagation();
+        }, true);
+        addEventListener('paste', (e) => {
+            if (e.target === $('text')) return;
+            e.preventDefault();
+            type(e.clipboardData.getData('text'));
+        });
+
+        let turned;  // a rotated phone gets a window of the new shape
+        addEventListener('resize', () => {
+            clearTimeout(turned);
+            turned = setTimeout(() => { if (!over && $('screen').clientWidth !== width) rfb?.disconnect(); }, 500);
+        });
+
+        $('done').addEventListener('click', async () => {
+            $('done').disabled = true;
+            const sent = await fetch(location.pathname + '/done', { method: 'POST' }).catch(() => null);
+            if (sent?.ok) end('Thank you', 'Your assistant carries on in the chat. You can close this page.');
+            else $('done').disabled = false;
+        });
+
+        connect();
+    </script>
+    {% endif %}
+</body>
+</html>

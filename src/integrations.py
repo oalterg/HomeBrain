@@ -327,13 +327,20 @@ def _openclaw_cli(args: list[str], timeout: int) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=timeout)
 
 
+@contextlib.contextmanager
+def _openclaw_config_lock():
+    """One writer of openclaw.json at a time among the manager's workers."""
+    with open("/tmp/homebrain-openclaw-config.lock", "w") as lock:
+        locks.wait_for_lock(lock)
+        yield
+
+
 def _openclaw_config(args: list[str], settled=lambda: False) -> subprocess.CompletedProcess | None:
     """`openclaw config ...`, one at a time, unless `settled` says there is
     nothing left to do. OpenClaw refuses a write when the file has changed since
     it read it, and the manager's workers all connect the tools at boot. The
     agent and the gateway write there too, so a refused write is tried again."""
-    with open("/tmp/homebrain-openclaw-config.lock", "w") as lock:
-        locks.wait_for_lock(lock)
+    with _openclaw_config_lock():
         for wait in (1, 2, 4, None):
             if settled():
                 return None
@@ -550,6 +557,12 @@ def _spec_vault() -> dict | None:
     }
 
 
+def _manager_env() -> dict:
+    """What an MCP server needs to call this manager."""
+    return {k: v for k, v in _spec_self()["env"].items()
+            if k in ("HOMEBRAIN_BASE_URL", "HOMEBRAIN_SELF_TOKEN_FILE")}
+
+
 def _spec_email(person: str = "") -> dict | None:
     """A member's agent has this server also without an account: it can then
     only connect one. The owner's agent does that with homebrain.settings."""
@@ -564,8 +577,7 @@ def _spec_email(person: str = "") -> dict | None:
         channel = _load_email_channel(person)
         send_direct = "true" if channel["send_direct"] else "false"
         address = (channel["allow_from"] or [""])[0]
-        setup = {k: v for k, v in _spec_self()["env"].items()
-                 if k in ("HOMEBRAIN_BASE_URL", "HOMEBRAIN_SELF_TOKEN_FILE")}
+        setup = _manager_env()
         # OpenClaw lists a server's tools again only when its config changes.
         setup["HOMEBRAIN_EMAIL_CONNECTED"] = str(bool(accounts)).lower()
     return {
@@ -588,7 +600,7 @@ def _spec_email(person: str = "") -> dict | None:
     }
 
 
-def _spec_browser() -> dict | None:
+def _spec_browser(person: str = "") -> dict | None:
     """The agent's web browser, wired while the camofox image is installed
     (scripts/common.sh: ensure_camofox, AI boxes only). Not a Connections card:
     nothing for the owner to configure, so not in INTEGRATION_ORDER either.
@@ -611,6 +623,9 @@ def _spec_browser() -> dict | None:
         "env": {
             "CAMOFOX_URL": "http://127.0.0.1:9377",
             "CAMOFOX_ACCESS_KEY": key,
+            # Each person's own cookies and logins.
+            "CAMOFOX_USER": household_agents.server("homebrain-agent", person) if person else "homebrain-agent",
+            **_manager_env(),
             "HOMEBRAIN_AUDIT_DIR": LOG_DIR,
         },
     }
@@ -656,7 +671,7 @@ def _personal_servers(config: dict, user: str) -> None:
     """Give a member's agent the servers that open their own accounts. In the
     same write as the rules that keep the other agents out."""
     servers = config.setdefault("mcp", {}).setdefault("servers", {})
-    for key in ("nextcloud", "email"):
+    for key in ("nextcloud", "email", "browser"):
         name = household_agents.server(MCP_NAMES[key], user)
         if spec := SPEC_BUILDERS[key](user):
             servers[name] = spec
@@ -2748,28 +2763,36 @@ def _startup_sync_self_token() -> None:
 
 
 def _browser_wiring_stale() -> bool:
-    """True when the agent's browser is wired but its image is gone, or the
-    other way round. An update builds the image and then restarts this
-    manager, so boot is where an existing box picks the browser up."""
+    """True when the agent's browser is wired but its image is gone, the
+    other way round, or with other settings than now. An update builds the
+    image and then restarts this manager, so boot is where an existing box
+    picks the browser up."""
     try:
-        want = SPEC_BUILDERS["browser"]() is not None
-        return want != (MCP_NAMES["browser"] in _openclaw_wired_names())
+        want = SPEC_BUILDERS["browser"]()
+        if want:
+            household_agents.stamp(want)
+        return want != _openclaw_servers().get(MCP_NAMES["browser"])
     except Exception:
         return False
 
 
 def _startup_personal_servers() -> None:
-    """An older version let all agents open the accounts of everybody."""
-    config = _read_openclaw_config()
-    wired = (config.get("mcp") or {}).get("servers") or {}
-    old = [user for user in household_agents.people(config)
-           if household_agents.server(MCP_NAMES["email"], user) not in wired]
-    if not old or not _has_openclaw():
+    """An older version let all agents open the accounts of everybody, and
+    another one shared the browser."""
+    if not _has_openclaw():
         return
-    for user in old:
-        _give_files(user)
-        _personal_servers(config, user)
-    household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
+    own = [MCP_NAMES["email"], *([MCP_NAMES["browser"]] if _spec_browser() else [])]
+    with _openclaw_config_lock():
+        config = _read_openclaw_config()
+        wired = (config.get("mcp") or {}).get("servers") or {}
+        old = [user for user in household_agents.people(config)
+               if any(household_agents.server(name, user) not in wired for name in own)]
+        if not old:
+            return
+        for user in old:
+            _give_files(user)
+            _personal_servers(config, user)
+        household_agents.write(config, OPENCLAW_DIR, activation.telegram_paired_ids(OPENCLAW_DIR))
 
 
 def _startup_connect_own_services() -> None:
@@ -2816,7 +2839,10 @@ def _startup_wire_if_needed() -> None:
         # Re-check inside the lock: a sibling worker may just have finished.
         if self_wired:
             if _browser_wiring_stale():
-                logging.info("startup: %s", reconcile_one("browser"))
+                # Not reconcile_one: it leaves a wired server's settings alone.
+                name, spec = MCP_NAMES["browser"], SPEC_BUILDERS["browser"]()
+                logging.info("startup: browser: %s",
+                             _openclaw_mcp_set(name, spec) if spec else _openclaw_mcp_unset(name))
             return
         if _self_token() and _wired_in_openclaw(MCP_NAMES["self"]):
             return

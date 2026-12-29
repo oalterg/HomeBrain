@@ -1,6 +1,6 @@
 # Camofox browser
 
-Status: built, 2026-11-20. It replaces OpenClaw's Chrome-driven browser tool on AI boxes. A hand-installed trial ran on .69 from 2026-11-19. Updated 2026-12-29: camofox-browser 1.20.0, Camoufox 158.0.1-beta.41 and `browser.download`.
+Status: built, 2026-11-20. It replaces OpenClaw's Chrome-driven browser tool on AI boxes. A hand-installed trial ran on .69 from 2026-11-19. Updated 2026-12-29: camofox-browser 1.20.0, Camoufox 158.0.1-beta.41, `browser.download`, one browser session per person, and `browser.handover`.
 
 ## Goal
 
@@ -15,10 +15,10 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
    - Its image is `homebrain-camofox`, built from `config/camofox/` with the pins in `config/versions.json`.
    - Chrome used to run on the host as `homebrain`, a docker-group user, so a browser exploit there was root on the box.
 2. **HomeBrain ships its own MCP server,** `scripts/mcp-browser.py` (`homebrain-browser`), not the upstream OpenClaw plugin.
-   - 12 tools: `browser.open`, `snapshot`, `click`, `type`, `press`, `select`, `scroll`, `back`, `wait`, `screenshot`, `download`, `close`.
-   - It always uses one fixed browser user and session, so the model never fills those in.
+   - 13 tools: `browser.open`, `snapshot`, `click`, `type`, `press`, `select`, `scroll`, `back`, `wait`, `screenshot`, `download`, `handover`, `close`.
+   - The browser user and session come from its settings, so the model never fills those in. The owner's agent and each member's agent have their own (`CAMOFOX_USER`), so nobody's agent uses somebody else's logins.
    - The upstream plugin's `autoStart` path can't turn crash reports off. It never runs.
-3. **camofox-browser runs unmodified.**
+3. **camofox-browser runs unmodified.** Lending it to a person is a plugin of ours (`config/camofox/handover`), loaded the way it loads its own.
    - The MCP server re-windows snapshots to 24,000 characters itself, the same way camofox's `windowSnapshot()` does it at 80,000.
    - That fits OpenClaw's 32,000-character cap per tool result, which drops the middle of anything longer.
    - It checks the server's window shape and falls back, saying so, if a camofox-browser bump changes it.
@@ -36,7 +36,7 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
 ## How it fits together
 
 - **`ensure_camofox`** (`scripts/common.sh`) runs on AI boxes: in `setup_openclaw`, and in `update.sh` before the OpenClaw refresh.
-  - It builds the image when the tag for the current pins (`<browser>-<camoufox>-<release>`) is missing, tags it `:current`, starts it, and removes old tags.
+  - It builds the image when the tag for the current pins and files (`<browser>-<camoufox>-<release>-<checksum of config/camofox>`) is missing, tags it `:current`, starts it, and removes old tags.
   - Then it purges the Chrome or Chromium HomeBrain had installed.
   - A failed build is a warning. The box keeps the browser it had.
 - **`get_compose_args`** adds `--profile camofox` once `homebrain-camofox:current` exists.
@@ -57,7 +57,18 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
   - A PDF on screen comes out of the browser's own viewer. That works for files a page built itself (`blob:` addresses) and for links that work only once.
   - It reads the file from the container over the loopback API and writes it to `~/.openclaw/media/browser/` (folder 0700, files 0600), where the Nextcloud and Telegram tools can take it. Files older than 24 h are deleted.
   - The server keeps a finished download for 15 minutes, 50 MB at most.
-- **Updates:** OpenClaw keeps its tool servers running until the gateway restarts, and a chat keeps the tools it started with until the tool settings change. So each `homebrain-*` server in `openclaw.json` carries a checksum of `scripts/mcp*.py` (`HOMEBRAIN_TOOLS`, written by `household_agents.stamp`). An update that changes a tool restarts the gateway and gives running chats the new list.
+- **Handover:** some steps need a person: a password they don't want to put in a chat, a code, an "I am human" box.
+  1. The agent calls `browser.handover` and gets a link, `https://<dashboard>/browser/<token>`. It gives the link to the person with OpenClaw's `ask_user`, which waits for them.
+  2. The page shows the agent's browser live, on a phone or a computer. The person taps, types and pastes, then presses **Done**.
+  3. Done ends the handover and presses "Ready to recheck" in the chat for them. The agent carries on.
+  - **The link is the key.** Members have no dashboard password. It's random, ends after 30 minutes or with Done, and works at home and over Tailscale only.
+  - **One person at a time.** All sessions share one screen. During a handover the other people's windows are moved out of the picture, and their agents get "try again in a few minutes".
+  - **The agent doesn't see the password.** It can't use the browser until the handover ends, and a password that was typed but not sent is cleared first. A password in an ordinary text field isn't recognised.
+  - **Logins last** until the browser restarts (an update, a reboot) or a day passes without the agent using it. Nothing is written to disk.
+  - **The picture is VNC** without an open port: `src/browser_view.py` starts `x11vnc` in the container for each viewer and carries it over a WebSocket. The page uses noVNC, one file in `src/static/novnc.js`.
+  - **The window takes the shape of the person's screen** and gets its old size back afterwards.
+  - **Cost:** 10 MB more image. While somebody watches: about 20 MB of memory and 2% of one CPU core.
+- **Updates:** OpenClaw keeps its tool servers running until the gateway restarts, and a chat keeps the tools it started with until the tool settings change. So each `homebrain-*` server in `openclaw.json` carries a checksum of `scripts/mcp*.py` (`HOMEBRAIN_TOOLS`, written by `household_agents.stamp`). An update that changes a tool restarts the gateway and gives running chats the new list. A tool that was taken away stays in a running chat's list, but OpenClaw refuses the call, until `/new`: a member's chat lists the owner's browser that way after the update to per-person browsers.
 - **OpenClaw config:** with the image present, `patch_openclaw_config` turns OpenClaw's own `browser` plugin off, drops `.browser`, and removes `browser` from the main agent's `alsoAllow`.
 - **Audit:** `browser.open` writes the URL or search to `mcp-browser-audit.log`, and the Logs tab shows it under Agent activity.
 
@@ -92,4 +103,5 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
 - **Upstream churn.** On a camofox-browser bump, check `SERVER_CHARS`/`SERVER_TAIL` in `mcp-browser.py` against `lib/snapshot.js`, and check which Camoufox version it supports.
 - **Untrusted pages** can carry prompt injection. The workspace `AGENTS.md` treats browser content as untrusted data.
 - **DataDome sites** still block.
-- **Cloudflare's "Verify you are human" box** stops the agent on some sign-in pages (1&1, 2026-12-28). HomeBrain does not solve captchas for it.
+- **Cloudflare's "Verify you are human" box** stops the agent on some sign-in pages (1&1, 2026-12-28). HomeBrain does not solve captchas for it: the person ticks the box in a handover. That worked at 1&1 on 2026-12-29, and the agent then downloaded the invoice without another check.
+- **Whoever has the link has the browser** for up to 30 minutes, with that person's logins. It goes through Telegram, whose servers can read it but can't reach the box.

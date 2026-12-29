@@ -2,8 +2,8 @@
 """HomeBrain browser MCP server: the agent's web browser.
 
 Drives camofox-browser in the `camofox` container (loopback :9377), which runs
-Camoufox, a Firefox fork that sites treat as an ordinary browser. One fixed
-browser user and session, so the model never picks either.
+Camoufox, a Firefox fork that sites treat as an ordinary browser. Each person's
+agent has one browser user and session, so the model never picks either.
 
 Snapshots are windowed here, not in the container: OpenClaw keeps 32,000
 characters of a tool result on a 128K-context model and drops the middle, so
@@ -13,6 +13,8 @@ camofox-browser stays unmodified.
 Environment:
   CAMOFOX_URL          default http://127.0.0.1:9377
   CAMOFOX_ACCESS_KEY   bearer key the container requires
+  CAMOFOX_USER         whose cookies and logins
+  HOMEBRAIN_BASE_URL, HOMEBRAIN_SELF_TOKEN_FILE   the manager, for browser.handover
   HOMEBRAIN_AUDIT_DIR  where the audit log goes
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mcp_common import MCP_CONTENT, audit, err, mcp_image, ok, serve, unavailable  # noqa: E402
 
 BASE_URL = os.environ.get("CAMOFOX_URL", "http://127.0.0.1:9377").rstrip("/")
-USER_ID = "homebrain-agent"
+USER_ID = os.environ.get("CAMOFOX_USER", "homebrain-agent")
 SESSION_KEY = "agent"
 
 # Our window: fits OpenClaw's 32,000-character cap with room for the header.
@@ -387,6 +389,37 @@ def t_screenshot(args: dict) -> dict:
     return ok(tab=tab, **{MCP_CONTENT: [mcp_image(body, "image/png")]})
 
 
+def t_handover(args: dict) -> dict:
+    tab = _tab(args)
+    if not tab:
+        return _no_tab()
+    try:
+        with open(os.environ["HOMEBRAIN_SELF_TOKEN_FILE"]) as f:
+            token = f.read().strip()
+        req = urllib.request.Request(
+            os.environ["HOMEBRAIN_BASE_URL"] + "/api/integrations/self/browser/handover",
+            data=json.dumps({"user": USER_ID, "tab": tab}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            out = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            return err(json.loads(e.read())["error"])
+        except (ValueError, KeyError):
+            return err(f"The browser cannot be handed over (HTTP {e.code}).")
+    except (KeyError, OSError, ValueError) as e:
+        return unavailable(f"HomeBrain does not answer: {e}")
+    audit("browser", "handover")
+    # Telegram may refuse a button that leads to a .local name.
+    how = ("url = link, and home_link in the instructions, for a device at home without Tailscale"
+           if "link" in out else "home_link in the instructions, no url; it works at home only")
+    return ok(**out, next=(
+        "Call ask_user now, with timeoutSeconds 1800 and requiredAction: reason and instructions in the "
+        f"user's language, {how}. Tell them what to do on the page, and to press Done there at the end. "
+        "Without ask_user, send the link and end your turn. Use no browser tool before they are done: "
+        "that takes the browser back. Then go on with browser.snapshot."))
+
+
 def t_close(args: dict) -> dict:
     global _current_tab
     tab = _tab(args)
@@ -448,6 +481,10 @@ TOOLS = [
      "description": "Save a file to this box: click a download link or button by ref, "
                     "or save the PDF the page shows. Returns its path.",
      "inputSchema": _schema(_REF)},
+    {"name": "browser.handover",
+     "description": "Let the user take over this browser for a step a person must do: sign in, enter "
+                    "a code, tick an 'I am human' box. Returns a link for them.",
+     "inputSchema": _schema({})},
     {"name": "browser.close", "description": "Close a tab.",
      "inputSchema": _schema({})},
 ]
@@ -464,6 +501,7 @@ DISPATCH = {
     "browser.wait": t_wait,
     "browser.screenshot": t_screenshot,
     "browser.download": t_download,
+    "browser.handover": t_handover,
     "browser.close": t_close,
 }
 
@@ -472,6 +510,9 @@ def dispatch(name: str, args: dict) -> dict:
     fn = DISPATCH.get(name)
     if not fn:
         return err(f"unknown tool: {name}")
+    # Ends this agent's own handover, once it has cleared what the person typed.
+    if _req("POST", "/handover/enter", {"userId": USER_ID})[0] == 423:
+        return err("Somebody else is signing in to a website with this browser. Try again in a few minutes.")
     return fn(args)
 
 

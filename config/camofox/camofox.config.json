@@ -7,6 +7,7 @@
   "plugins": {
     "youtube": { "enabled": false },
     "persistence": { "enabled": false },
-    "vnc": { "enabled": false }
+    "vnc": { "enabled": false },
+    "handover": { "enabled": true }
   }
 }
