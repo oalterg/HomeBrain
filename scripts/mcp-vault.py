@@ -153,6 +153,9 @@ def t_status(_args: dict) -> dict:
     return ok(unlocked=_unlocked(_read_session()), url=VAULT_URL)
 
 
+ITEM_TYPES = {1: "login", 2: "note", 3: "card", 4: "identity"}
+
+
 def t_search(args: dict) -> dict:
     session, ebody = _session_or_unavail()
     if ebody is not None:
@@ -178,6 +181,7 @@ def t_search(args: dict) -> dict:
         results.append({
             "id": it.get("id"),
             "name": it.get("name"),
+            "type": ITEM_TYPES.get(it.get("type")),
             "username": login.get("username"),
             "uris": uris,
             "folder_id": it.get("folderId"),
@@ -227,6 +231,7 @@ def t_reveal(args: dict) -> dict:
         password=login.get("password"),
         totp_seed_present=bool(login.get("totp")),
         notes=item.get("notes"),
+        **{k: item[k] for k in ("card", "identity") if item.get(k)},
     )
 
 
@@ -398,7 +403,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "vault.search",
      "description": (
-         "List vault items (name, username, URI — no secrets). "
+         "List vault items: logins, cards, identities, notes (no secrets). "
          "Omit query to list all."
      ),
      "inputSchema": {
@@ -409,7 +414,7 @@ TOOLS = [
          },
      }},
     {"name": "vault.reveal",
-     "description": "Get an item's username and password, to sign in for the user or to send them "
+     "description": "Get an item's login, card or address, to fill it in for the user or to send it "
                     "as `code` when asked.",
      "inputSchema": {
          "type": "object",
