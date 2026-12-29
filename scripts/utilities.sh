@@ -2909,6 +2909,8 @@ setup_openclaw() {
         fi
     fi
 
+    ensure_bw || log_warn "The agent cannot read the vault until the next update."
+
     # Channels: Telegram only, and it ships INSIDE core OpenClaw — no
     # channel plugin to install, ever.
 

@@ -414,8 +414,8 @@ def t_handover(args: dict) -> dict:
     how = ("url = link, and home_link in the instructions, for a device at home without Tailscale"
            if "link" in out else "home_link in the instructions, no url; it works at home only")
     return ok(**out, next=(
-        "Call ask_user now, with timeoutSeconds 1800 and requiredAction: reason and instructions in the "
-        f"user's language, {how}. Tell them what to do on the page, and to press Done there at the end. "
+        "Call ask_user now, with timeoutSeconds 1800 and requiredAction, without questions: reason and "
+        f"instructions in the user's language, {how}. Tell them what to do on the page, and to press Done there at the end. "
         "Without ask_user, send the link and end your turn. Use no browser tool before they are done: "
         "that takes the browser back. Then go on with browser.snapshot."))
 
@@ -482,8 +482,9 @@ TOOLS = [
                     "or save the PDF the page shows. Returns its path.",
      "inputSchema": _schema(_REF)},
     {"name": "browser.handover",
-     "description": "Let the user take over this browser for a step a person must do: sign in, enter "
-                    "a code, tick an 'I am human' box. Returns a link for them.",
+     "description": "Let the user take over this browser for a step a person must do: enter a code, "
+                    "tick an 'I am human' box, or sign in when the vault does not have the login. "
+                    "Fill in what you know first. Returns a link for them.",
      "inputSchema": _schema({})},
     {"name": "browser.close", "description": "Close a tab.",
      "inputSchema": _schema({})},

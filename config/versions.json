@@ -72,6 +72,10 @@
     "version": "2026.12.17",
     "searxng_plugin": "2026.12.17"
   },
+  "bitwarden_cli": {
+    "version": "2026.11.2",
+    "integrity": "sha512-ep9FYxjlTOJalzMxs+84GVSuF6HmNgFNwr3hO4/MW+13P+bbZposiiK4LmosOKyzAIi6yAsas0uxfe95iILL7Q=="
+  },
   "vaultwarden": {
     "tag": "1.37.5"
   },

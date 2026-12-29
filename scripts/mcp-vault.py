@@ -37,7 +37,7 @@ for ~/.openclaw/openclaw.json:
 
 Dependencies
 ------------
-* Bitwarden CLI: `npm install -g @bitwarden/cli` (the `bw` binary)
+* Bitwarden CLI, the `bw` binary (scripts/common.sh: ensure_bw)
 """
 from __future__ import annotations
 
@@ -390,8 +390,8 @@ TOOLS = [
      }},
     {"name": "vault.reveal",
      "description": (
-         "Reveal one item's password by id. "
-         "Only when the user asked for the secret."
+         "Reveal one item's password by id, for the user or to sign in to a "
+         "website for them. Never put it in a chat message."
      ),
      "inputSchema": {
          "type": "object",

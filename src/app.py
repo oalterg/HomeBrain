@@ -4688,6 +4688,7 @@ def vault_mcp_status():
         "openclaw_available": shutil.which("openclaw") is not None,
         "needs_login": False,
         "known_email": "",
+        "managed": get_env_config().get("VAULT_OWNER_PASSWORD_MANAGED") == "true",
     }
     try:
         _vault_bw_executable()
@@ -4713,7 +4714,7 @@ def vault_mcp_status():
                     info["unlocked"] = json.loads(r.stdout).get("status") == "unlocked"
             except Exception:
                 pass
-    info["known_email"] = _vault_first_user_email()
+    info["known_email"] = get_env_config().get("VAULT_OWNER_EMAIL") or _vault_first_user_email()
     return jsonify(info)
 
 
@@ -4725,13 +4726,13 @@ def vault_mcp_unlock():
     cached vault data lands where the openclaw MCP server can read it.
 
     Flow:
-      * `bw config server` → loopback Caddy URL
-      * `bw status`
-        - "unauthenticated" → `bw login --raw <email> <pw>` (email from
-          request body or, falling back, the single vault user in the DB)
-        - "locked" / "unlocked" → `bw unlock --raw <pw>`
+      * no password given → HomeBrain's own copy, when it manages the owner's
+      * logged in already → `bw unlock --raw <pw>`
+      * otherwise, or when that fails (the password changed since) →
+        `bw logout`, `bw config server` → loopback Caddy URL,
+        `bw login --raw <email> <pw>`
 
-    The password is never logged or persisted."""
+    A password from the request is never logged or persisted."""
     if not session.get("authenticated"):
         return jsonify({"error": "unauthenticated"}), 401
     try:
@@ -4740,52 +4741,37 @@ def vault_mcp_unlock():
         return jsonify({"error": "Bitwarden CLI is not installed for the homebrain service user"}), 503
 
     data = request.get_json(silent=True) or {}
-    master_pw = data.get("master_password", "")
-    if not master_pw:
-        return jsonify({"error": "master_password required"}), 400
-    email = (data.get("email") or "").strip().lower()
-
     env_cfg = get_env_config()
     if env_cfg.get("VAULT_ENABLED", "true").lower() == "false":
         return jsonify({"error": "vault not provisioned"}), 503
-    bw_url = _vault_bw_url()
+    master_pw = data.get("master_password", "")
+    email = (data.get("email") or env_cfg.get("VAULT_OWNER_EMAIL") or "").strip().lower()
+    if not master_pw and env_cfg.get("VAULT_OWNER_PASSWORD_MANAGED") == "true":
+        try:
+            master_pw = member_escrow.open_password(
+                env_cfg.get("NEXTCLOUD_ADMIN_USER") or "admin", env_cfg.get("RECOVERY_BACKUP_KEY", ""))
+            email = env_cfg["VAULT_OWNER_EMAIL"].lower()
+        except (member_escrow.EscrowError, KeyError) as e:
+            return jsonify({"error": f"HomeBrain could not read the vault password: {e}"}), 409
+    if not master_pw:
+        return jsonify({"error": "HomeBrain does not know this vault's password. "
+                                 "The owner unlocks it in the dashboard: Settings, Vault."}), 400
+    email = email or _vault_first_user_email()
+    if not email:
+        return jsonify({"error": "email required"}), 400
 
-    # Point bw at the local vault. Idempotent; safe to re-run every call.
+    def bw(*args):
+        return subprocess.run(_vault_bw_argv(*args), capture_output=True, text=True, timeout=60)
+
     try:
-        configured = subprocess.run(
-            _vault_bw_argv("config", "server", bw_url),
-            capture_output=True, timeout=10,
-        )
-        if configured.returncode:
-            return jsonify({"error": "Bitwarden CLI could not configure the vault server",
-                            "cli_exit_code": configured.returncode}), 502
-    except subprocess.TimeoutExpired:
-        return jsonify({"error": "bw config timed out"}), 504
-
-    bw_state = _vault_bw_status()
-    status_str = bw_state.get("status", "")
-
-    try:
-        if status_str == "unauthenticated":
-            if not email:
-                email = _vault_first_user_email()
-            if not email:
-                return jsonify({
-                    "error": "email required",
-                    "detail": "bw has not been logged in yet — provide the "
-                              "vault account email.",
-                }), 400
-            proc = subprocess.run(
-                _vault_bw_argv("login", "--raw", email, master_pw),
-                capture_output=True, text=True, timeout=30,
-            )
-            failure_label = "login failed"
-        else:
-            proc = subprocess.run(
-                _vault_bw_argv("unlock", "--raw", master_pw),
-                capture_output=True, text=True, timeout=15,
-            )
-            failure_label = "unlock failed"
+        proc = None
+        if (_vault_bw_status().get("userEmail") or "").lower() == email:
+            proc = bw("unlock", "--raw", master_pw)
+        if proc is None or proc.returncode:
+            bw("logout")  # fails when nobody is logged in
+            proc = bw("config", "server", _vault_bw_url())
+            if not proc.returncode:
+                proc = bw("login", "--raw", email, master_pw)
     except subprocess.TimeoutExpired:
         return jsonify({"error": "bw operation timed out"}), 504
 
@@ -4800,7 +4786,7 @@ def vault_mcp_unlock():
             and "NODE_TLS_REJECT_UNAUTHORIZED" not in ln
             and "trace-deprecation" not in ln
         ).strip()
-        return jsonify({"error": failure_label, "detail": detail[:300]}), 401
+        return jsonify({"error": "unlock failed", "detail": detail[:300]}), 401
 
     token = proc.stdout.strip()
     if not token:

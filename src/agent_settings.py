@@ -84,7 +84,7 @@ SETTINGS = {
     "nc_test": ("POST", "/api/integrations/nextcloud/test", "Check that your Nextcloud tools answer.", {}),
     "vault_test": ("POST", "/api/integrations/vault/test", "Check that your vault tools answer.", {}),
     "vault_status": ("GET", "/api/vault/mcp/status", "Whether you can read the vault.", {}),
-    "vault_unlock": ("POST", "/api/vault/mcp/unlock", "Unlock the vault for you.", {"master_password": "", "email": "vault account, optional"}),
+    "vault_unlock": ("POST", "/api/vault/mcp/unlock", "Unlock the vault for you. Never ask for its password in a chat.", {}),
     "vault_lock": ("POST", "/api/vault/mcp/lock", "Lock the vault again.", {}),
     "vault_connect": ("POST", "/api/vault/mcp/wire-up", "Give you the vault tools.", {}),
     "vault_disconnect": ("POST", "/api/vault/mcp/unwire", "Take the vault tools away from you.", {}),

@@ -171,7 +171,7 @@ No private network; access via `homebrain.local`.
 
 ### Vault — OpenClaw MCP (GPU only)
 
-- [ ] `bw` CLI installed (`npm install -g @bitwarden/cli`); tile shows `CLI installed: YES`
+- [ ] `bw` CLI installed by HomeBrain; tile shows `CLI installed: YES`
 - [ ] Tile shows `Session: LOCKED`; unlock input is visible
 - [ ] Unlock with the wrong master password → returns 401, tile stays LOCKED
 - [ ] Unlock with the correct master password → response 200, tile flips to `UNLOCKED`

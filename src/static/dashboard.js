@@ -1046,9 +1046,12 @@ async function vaultMcpRefresh() {
         document.getElementById('vault-mcp-unlock-row').style.display = d.bw_installed && !d.unlocked ? '' : 'none';
         document.getElementById('vault-mcp-lock').style.display = d.unlocked ? '' : 'none';
 
+        // HomeBrain knows the password of a vault that it manages.
+        document.getElementById('vault-mcp-pw').style.display = d.managed ? 'none' : '';
+
         // Surface the email field only on first unlock (bw needs `login`).
         if (emailEl) {
-            const showEmail = d.needs_login && !d.unlocked;
+            const showEmail = d.needs_login && !d.unlocked && !d.managed;
             emailEl.style.display = showEmail ? '' : 'none';
             if (showEmail && !emailEl.value && d.known_email) emailEl.value = d.known_email;
         }
@@ -1060,7 +1063,7 @@ async function vaultMcpUnlock() {
     const emailEl = document.getElementById('vault-mcp-email');
     const msg = document.getElementById('vault-mcp-msg');
     const v = (pw && pw.value) || '';
-    if (!v) { if (msg) msg.innerText = 'Enter your vault master password.'; return; }
+    if (!v && pw.style.display !== 'none') { if (msg) msg.innerText = 'Enter your vault master password.'; return; }
     const body = { master_password: v };
     if (emailEl && emailEl.style.display !== 'none' && emailEl.value.trim()) {
         body.email = emailEl.value.trim();
@@ -1079,7 +1082,7 @@ async function vaultMcpUnlock() {
             if (d.detail) txt += ' — ' + d.detail;
             if (msg) msg.innerText = txt;
         } else {
-            if (msg) msg.innerText = 'Your agent can search the vault and add entries.';
+            if (msg) msg.innerText = 'Your agent can use the vault.';
         }
     } catch (e) {
         if (msg) msg.innerText = 'Network error: ' + e.message;
