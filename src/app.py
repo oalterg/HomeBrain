@@ -34,6 +34,7 @@ import recovery
 import activation
 import household
 import household_agents
+import locks
 import picture
 import media_jobs
 import vault_account
@@ -993,7 +994,7 @@ def claim_task(status):
     lock_path = STATUS_FILE + ".lock"
     try:
         with open(lock_path, "a+") as lockf:
-            fcntl.flock(lockf, fcntl.LOCK_EX)
+            locks.wait_for_lock(lockf)
             try:
                 if task_running():
                     return False
@@ -3855,7 +3856,7 @@ def start_video_task(payload):
 def _start_media_task(payload, kind):
     """Reserve against dashboard tasks under their existing cross-process lock."""
     with open(STATUS_FILE + ".lock", "a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        locks.wait_for_lock(lock)
         try:
             return media_jobs.accept(dict(payload, kind=kind), busy=task_running)
         finally:
