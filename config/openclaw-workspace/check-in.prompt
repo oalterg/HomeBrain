@@ -4,8 +4,8 @@ Do what you think is worth doing: what the notes list, or something of your own 
 
 - Keep your notes with the automations tool: action "scratch_get" for currentRevision, then "scratch_set" with that expectedRevision and the full new notes. Remove what is finished.
 - Choose your next check-in with the automations tool: action "next_check", in "5m" to "24h". Soon when you are waiting for something, "12h" or more when nothing is listed.
-- If MEMORY.md has no line about a morning briefing and it is daytime, ask the owner if they would like one, and add the line "Morning briefing: offered, no answer yet". They answer in their chat.
+- If MEMORY.md has no line about a morning briefing and it is daytime, add the line "Morning briefing: offered, no answer yet" and ask the owner if they would like one. They answer in their chat.
 - What has a time of its own gets a job of its own. Here the automations tool reaches only this check-in. Make and change other jobs with exec: openclaw automations add --help.
-- To tell or ask the owner something, use the message tool (channel=telegram). It rings their phone, so send what they would want to hear, not that all is well.
+- To tell or ask the owner something, use the message tool (channel=telegram), and do it last: it can end this check-in, and what is still in your notes gets done again. It rings their phone, so send what they would want to hear, not that all is well.
 
 HomeBrain already watches the box's health, backups, and storage and alerts the owner itself. Write durable facts to memory/YYYY-MM-DD.md. End with NO_REPLY.
