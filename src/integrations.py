@@ -327,22 +327,41 @@ def _openclaw_cli(args: list[str], timeout: int) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=timeout)
 
 
+def _openclaw_config(args: list[str], settled=lambda: False) -> subprocess.CompletedProcess | None:
+    """`openclaw config ...`, one at a time, unless `settled` says there is
+    nothing left to do. OpenClaw refuses a write when the file has changed since
+    it read it, and the manager's workers all connect the tools at boot. The
+    agent and the gateway write there too, so a refused write is tried again."""
+    with open("/tmp/homebrain-openclaw-config.lock", "w") as lock:
+        locks.wait_for_lock(lock)
+        for wait in (1, 2, 4, None):
+            if settled():
+                return None
+            r = _openclaw_cli(["config", *args], timeout=30)
+            if r.returncode == 0 or wait is None or "config changed since last load" not in _cli_tail(r):
+                return r
+            time.sleep(wait)
+
+
 def _cli_tail(r: subprocess.CompletedProcess) -> str:
     return ((r.stdout or "") + (r.stderr or "")).strip()[-400:]
 
 
-def _openclaw_wired_names() -> set[str]:
-    """Read the set of currently-wired MCP server names from
-    `~/.openclaw/openclaw.json`. Returns an empty set if the file is
-    missing or unreadable — callers treat that as "nothing wired,"
-    which matches the dashboard's existing semantics."""
+def _openclaw_servers() -> dict:
+    """The MCP servers in `~/.openclaw/openclaw.json`. Empty if the file is
+    missing or unreadable — callers treat that as "nothing wired," which
+    matches the dashboard's existing semantics."""
     try:
         with open(_OPENCLAW_CONFIG_PATH) as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
-        return set()
+        return {}
     servers = data.get("mcp", {}).get("servers", {})
-    return set(servers.keys()) if isinstance(servers, dict) else set()
+    return servers if isinstance(servers, dict) else {}
+
+
+def _openclaw_wired_names() -> set[str]:
+    return set(_openclaw_servers())
 
 
 # OpenClaw 2026.10 made `openclaw mcp set|unset` offline-only: with the
@@ -369,16 +388,19 @@ def _openclaw_mcp_set(name: str, spec: dict) -> tuple[bool, str]:
             pass
         with os.fdopen(fd, "w") as f:
             f.write(batch)
-        r = _openclaw_cli(["config", "set", "--batch-file", path], timeout=30)
+        r = _openclaw_config(["set", "--batch-file", path], lambda: _openclaw_servers().get(name) == spec)
+        failed = None if r is None or r.returncode == 0 else _cli_tail(r)
     except (OSError, subprocess.SubprocessError) as e:
-        return False, f"openclaw config set failed: {_redact(str(e), spec)}"
+        failed = str(e)
     finally:
         try:
             os.unlink(path)
         except OSError:
             pass
-    if r.returncode != 0:
-        return False, f"openclaw config set failed: {_redact(_cli_tail(r), spec)}"
+    if failed is not None:
+        failed = f"openclaw config set failed: {_redact(failed, spec)}"
+        logging.warning("%s: %s", name, failed)
+        return False, failed
     return True, ""
 
 
@@ -386,7 +408,7 @@ def _openclaw_mcp_unset(name: str) -> bool:
     if _openclaw_isolated() or not _has_openclaw():
         return False
     try:
-        r = _openclaw_cli(["config", "unset", f"mcp.servers.{name}"], timeout=30)
+        r = _openclaw_config(["unset", f"mcp.servers.{name}"])
     except (OSError, subprocess.SubprocessError) as e:
         logging.warning("openclaw config unset mcp.servers.%s failed: %s", name, e)
         return False
@@ -2695,8 +2717,7 @@ def register_integrations(app, limiter) -> None:  # noqa: C901
     # self-MCP is wired.
     threading.Thread(target=_startup_wire_if_needed, daemon=True).start()
     threading.Thread(target=_startup_personal_servers, daemon=True).start()
-    if _read_env().get("AGENT_SERVICES_CONNECTED") != "true":
-        threading.Thread(target=_startup_connect_own_services, daemon=True).start()
+    threading.Thread(target=_startup_connect_own_services, daemon=True).start()
     # Write agent_mailbox onto existing email_accounts.json so MCP / the
     # watcher see the migrated flag without waiting for a dashboard click.
     try:
@@ -2751,15 +2772,17 @@ def _startup_personal_servers() -> None:
 
 
 def _startup_connect_own_services() -> None:
-    """At boot, the services of the box can need some minutes."""
+    """At boot, the services of the box can need some minutes. Also gives a
+    connected service its server if OpenClaw does not have it."""
     if not _has_openclaw():
         return
     for _ in range(20):
         try:
             if connect_own_services():
-                for key in ("homeassistant", "nextcloud"):
-                    reconcile_one(key)
-                return
+                missing = [key for key in ("homeassistant", "nextcloud")
+                           if MCP_NAMES[key] not in _openclaw_wired_names()]
+                if not any(reconcile_one(key)[key].startswith("failed") for key in missing):
+                    return
         except Exception as e:
             logging.warning("agent: could not connect the box's services: %s", e)
         time.sleep(30)
