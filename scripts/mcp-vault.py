@@ -390,8 +390,8 @@ TOOLS = [
      }},
     {"name": "vault.reveal",
      "description": (
-         "Reveal one item's password by id, for the user or to sign in to a "
-         "website for them. Never put it in a chat message."
+         "Reveal one item's password by id, to use it for the user, such as to "
+         "sign in to a website. Never put it in a chat message."
      ),
      "inputSchema": {
          "type": "object",
