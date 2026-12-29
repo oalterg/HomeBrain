@@ -482,9 +482,8 @@ TOOLS = [
                     "or save the PDF the page shows. Returns its path.",
      "inputSchema": _schema(_REF)},
     {"name": "browser.handover",
-     "description": "Let the user take over this browser for a step a person must do: enter a code, "
-                    "tick an 'I am human' box, or sign in when the vault does not have the login. "
-                    "Fill in what you know first. Returns a link for them.",
+     "description": "Let the user do what only they can in this browser: a code, an 'I am human' box, "
+                    "a login you do not have. Fill in the rest first. Returns a link.",
      "inputSchema": _schema({})},
     {"name": "browser.close", "description": "Close a tab.",
      "inputSchema": _schema({})},
