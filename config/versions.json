@@ -87,19 +87,19 @@
   "camofox": {
     "browser": {
       "repo": "https://github.com/jo-inc/camofox-browser.git",
-      "version": "1.19.0",
-      "commit": "31376c27db94204ffdc635ae71a7f61328e91a5e"
+      "version": "1.20.0",
+      "commit": "451114d42ec1677c550a74ece8591c1815ff8616"
     },
     "camoufox": {
-      "version": "152.0.4",
-      "release": "beta.30",
+      "version": "158.0.1",
+      "release": "beta.41",
       "x86_64": {
-        "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-lin.x86_64.zip",
-        "sha256": "5720d45b894ce1770543de024c6f10d514b38be560fa2dc3226b3d8586caf672"
+        "url": "https://github.com/daijro/camoucat/releases/download/v158.0.1-beta.41/camoufox-158.0.1-beta.41-lin.x86_64.zip",
+        "sha256": "3f2eb1d0451fa58e45e43e55f5e6181565069791ae60c0574f0ceb1f01341c33"
       },
       "aarch64": {
-        "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-lin.arm64.zip",
-        "sha256": "60447260af8bebdb0ec3f2aa72f687b879e5598367303de2e3fdbc7a5be8c124"
+        "url": "https://github.com/daijro/camoucat/releases/download/v158.0.1-beta.41/camoufox-158.0.1-beta.41-lin.arm64.zip",
+        "sha256": "60e25f6eb95e13d9ec655bc02913d51057e669cb31542e6ace9d2190ab5380af"
       }
     }
   },

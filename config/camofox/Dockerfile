@@ -19,25 +19,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcursor1 libxdamage1 libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 \
         libxtst6 libegl1 libgl1-mesa-dri libgbm1 xvfb \
         fonts-liberation fonts-noto-color-emoji fontconfig \
-        ca-certificates curl unzip git \
+        ca-certificates curl unzip git util-linux \
     && rm -rf /var/lib/apt/lists/*
 
-# camoufox-js launches the browser from CAMOUFOX_INSTALL_DIR and ignores
-# XDG_CACHE_HOME; camofox-browser reads XDG_CACHE_HOME. Both name one path.
+# The browser is read-only in /opt/camoufox. Its launcher keeps the fingerprint
+# model and the font configuration it writes at every start in XDG_CACHE_HOME.
+ENV CAMOUFOX_EXECUTABLE=/opt/camoufox/camoufox-bin
 ENV XDG_CACHE_HOME=/opt/camoufox-cache
-ENV CAMOUFOX_INSTALL_DIR=/opt/camoufox-cache/camoufox
 
 # Camoufox from its author's release, checked against the pinned digest.
-# Upstream downloads it without a checksum. The release zip has no
-# version.json, and without one every tab fails to open.
-RUN mkdir -p "$CAMOUFOX_INSTALL_DIR" \
+# Upstream downloads it without a checksum. uBlock Origin is part of it: fewer
+# ads means smaller snapshots for the agent.
+RUN mkdir -p /opt/camoufox \
     && curl -fsSL -o /tmp/camoufox.zip "$CAMOUFOX_URL" \
     && echo "${CAMOUFOX_SHA256}  /tmp/camoufox.zip" | sha256sum -c - \
-    && (unzip -q /tmp/camoufox.zip -d "$CAMOUFOX_INSTALL_DIR" || true) \
+    && (unzip -q /tmp/camoufox.zip -d /opt/camoufox || true) \
     && rm /tmp/camoufox.zip \
-    && test -x "$CAMOUFOX_INSTALL_DIR/camoufox-bin" \
-    && printf '{"version":"%s","release":"%s"}' "$CAMOUFOX_VERSION" "$CAMOUFOX_RELEASE" \
-        > "$CAMOUFOX_INSTALL_DIR/version.json"
+    && printf '{"version":"%s","release":"%s"}\n' "$CAMOUFOX_VERSION" "$CAMOUFOX_RELEASE" > /opt/camoufox/version.json \
+    && chmod -R a+rX,go-w /opt/camoufox \
+    && test -x "$CAMOUFOX_EXECUTABLE" \
+    && grep -qx "Version=${CAMOUFOX_VERSION}-${CAMOUFOX_RELEASE}" /opt/camoufox/application.ini \
+    && test -n "$(ls -A /opt/camoufox/addons)"
 
 # camofox-browser at the pinned commit, unmodified. CAMOFOX_SKIP_DOWNLOAD keeps
 # its postinstall from fetching Camoufox a second time. better-sqlite3 is
@@ -54,12 +56,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && apt-get purge -y --auto-remove build-essential python3 \
     && rm -rf /var/lib/apt/lists/*
 
-# uBlock Origin from addons.mozilla.org, fetched once here instead of on every
-# start: fewer ads means smaller snapshots for the agent.
+# The server answers /health even when it cannot start a browser, so a bundle it
+# would refuse has to fail here.
 RUN node --input-type=module -e \
-        "import { DefaultAddons, maybeDownloadAddons } from 'camoufox-js/dist/addons.js'; await maybeDownloadAddons(DefaultAddons);" \
-    && test -n "$(ls -A "$CAMOUFOX_INSTALL_DIR/addons")" \
-    && chmod -R a+rX /opt/camoufox-cache
+        "import { prepareExternalCamoufoxExecutable as check } from './lib/camoufox-executable.js'; check(process.env.CAMOUFOX_EXECUTABLE);"
+
+# The fingerprint model, which the launcher would otherwise download on first
+# use. It checks the model's own pinned sha256.
+RUN node --input-type=module -e \
+        "import 'camoufox'; import { ensureModel } from 'fpgen-js'; await ensureModel();"
 
 # Plugins off: YouTube (yt-dlp), persistence (a profile on disk) and VNC.
 COPY camofox.config.json /app/camofox.config.json
@@ -67,7 +72,9 @@ COPY camofox.config.json /app/camofox.config.json
 ENV NODE_ENV=production
 ENV CAMOFOX_PORT=9377
 ENV HOME=/home/camofox
-RUN useradd -u 10001 -m -d /home/camofox -s /usr/sbin/nologin camofox
+RUN useradd -u 10001 -m -d /home/camofox -s /usr/sbin/nologin camofox \
+    && chown -R camofox: /opt/camoufox-cache
 USER camofox
 EXPOSE 9377
-CMD ["node", "--max-old-space-size=128", "server.js"]
+# Upstream caps the heap at 128 MB, and a few heavy pages in a row crash that.
+CMD ["node", "--max-old-space-size=512", "server.js"]

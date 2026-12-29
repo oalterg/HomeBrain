@@ -36,6 +36,16 @@ def server(name, user):
     return f"{name}-{hashlib.sha256(user.encode()).hexdigest()[:8]}"
 
 
+def stamp(spec):
+    """Write a checksum of the tools' code into an MCP server's settings. A chat
+    keeps the tools it started with until these settings change, so without it
+    an update brings no new tool into a running chat."""
+    code = hashlib.sha256()
+    for path in sorted((Path(__file__).resolve().parents[1] / "scripts").glob("mcp*.py")):
+        code.update(path.read_bytes())
+    spec.setdefault("env", {})["HOMEBRAIN_TOOLS"] = code.hexdigest()[:12]
+
+
 def agent_id(user):
     """OpenClaw allows a-z, 0-9, - and _, up to 64 characters."""
     return "member-" + re.sub(r"[^a-z0-9_-]", "-", user.lower())[:57]
@@ -171,6 +181,9 @@ def write(config, openclaw_dir, paired):
                 *deny, *OWNER_ONLY, "homebrain-vault__*", *(f"{name}__*" for name in PERSONAL),
                 *(f"{s}__*" for other, own in theirs.items() if other != user for s in own)]}
         _seed(config, openclaw_dir)
+    for name in servers:
+        if name.startswith("homebrain-"):
+            stamp(servers[name])
     with open(os.path.join(openclaw_dir, "openclaw.json"), "w") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
         f.write("\n")
