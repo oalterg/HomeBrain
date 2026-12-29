@@ -47,12 +47,11 @@ RUNNING = {"BackendState": "Running", "AuthURL": "",
            "CertDomains": [NAME], "Version": "1.104.7-tabc"}
 
 
-def serve_config(public):
+def serve_config():
     ports = [9443, 8443, 10000, 4443]
     return {
         "TCP": {str(p): {"HTTPS": True} for p in ports},
         "Web": {f"{NAME}:{p}": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:1"}}} for p in ports},
-        "AllowFunnel": {f"{NAME}:{p}": True for p in (9443, 8443, 10000)} if public else {},
     }
 
 
@@ -82,11 +81,6 @@ class Fake:
                 return self.refuse[argv[0]]
             port = next(a.split("=")[1] for a in argv if a.startswith("--https="))
             self.serve.setdefault("TCP", {})[port] = {"HTTPS": True}
-            funnel = self.serve.setdefault("AllowFunnel", {})
-            if argv[0] == "funnel":
-                funnel[f"{NAME}:{port}"] = True
-            else:
-                funnel.pop(f"{NAME}:{port}", None)
             return 0, "Available within your tailnet"
         if argv[0] == "serve" and argv[-1] == "off":
             port = argv[1].split("=")[1]
@@ -175,7 +169,7 @@ def test_running_status_strips_the_trailing_dot_and_lists_waiting_devices():
     f = Fake(lock={"Enabled": True, "NodeKeySigned": True, "PublicKey": TLPUB,
                    "FilteredPeers": [{"DNSName": "phone.tail1234.ts.net.", "NodeKey": KEY},
                                      {"DNSName": "junk", "NodeKey": "not-a-key"}]},
-             serve=serve_config(public=True))
+             serve=serve_config())
     try:
         st = mesh.status()
         assert st["dns_name"] == NAME
@@ -183,8 +177,7 @@ def test_running_status_strips_the_trailing_dot_and_lists_waiting_devices():
         assert st["lock"] == {"enabled": True, "signed": True,
                               "pending": [{"name": "phone.tail1234.ts.net", "ip": "", "nodekey": KEY,
                                            "denied": False}]}
-        assert st["public"] is True
-        assert st["published"] == {"9443": True, "4443": False, "8443": True, "10000": True}
+        assert st["published"] == [4443, 8443, 9443, 10000]
     finally:
         f.close()
 
@@ -206,23 +199,13 @@ def test_publish_never_asks_for_a_public_address():
 def test_publish_retires_ports_from_an_earlier_layout():
     """.69 was first published with Nextcloud on 443. Re-publishing must take
     that listener away, or the port stays bound and Caddy stays down."""
-    old = serve_config(public=False)
+    old = serve_config()
     old["TCP"]["443"] = {"HTTPS": True}
     f = Fake(serve=old)
     try:
         assert mesh.publish() == {"ok": True}
         assert ["serve", "--https=443", "off"] in f.calls
-        assert set(mesh.status()["published"]) == {"9443", "8443", "10000", "4443"}
-    finally:
-        f.close()
-
-
-def test_publish_takes_a_hand_made_public_address_away():
-    f = Fake(serve=serve_config(public=True))
-    try:
-        assert mesh.status()["public"] is True, "a public address must be reported, not hidden"
-        assert mesh.publish() == {"ok": True}
-        assert mesh.status()["public"] is False
+        assert mesh.status()["published"] == [4443, 8443, 9443, 10000]
     finally:
         f.close()
 
@@ -259,11 +242,11 @@ def test_a_refusal_carries_the_link_that_fixes_it():
 def test_a_failed_republish_does_not_cut_off_what_was_working():
     """Clearing everything on a failure hangs the owner's own request when
     they are on the dashboard through the private address."""
-    f = Fake(serve=serve_config(public=False), refuse={"serve": (1, "boom")})
+    f = Fake(serve=serve_config(), refuse={"serve": (1, "boom")})
     try:
         assert "error" in mesh.publish()
         assert ["serve", "reset"] not in f.calls
-        assert set(mesh.status()["published"]) == {"9443", "8443", "10000", "4443"}
+        assert mesh.status()["published"] == [4443, 8443, 9443, 10000]
     finally:
         f.close()
 
@@ -272,7 +255,7 @@ def test_a_refused_first_publish_leaves_nothing_behind():
     f = Fake(refuse={"serve": (0, "visit https://login.tailscale.com/f/serve?node=n1\n")})
     try:
         assert "error" in mesh.publish()
-        assert ["serve", "reset"] in f.calls and mesh.status()["published"] == {}
+        assert ["serve", "reset"] in f.calls and mesh.status()["published"] == []
     finally:
         f.close()
 
@@ -330,7 +313,7 @@ def test_only_devices_that_reach_just_the_apps_are_approved_by_themselves():
     mine, shared, unknown, turned_down = keys
     f = Fake(lock={"Enabled": True, "NodeKeySigned": True, "FilteredPeers": [
         {"NodeKey": key, "TailscaleIPs": [ip]} for ip, key in keys.items()]})
-    saved, mesh._denied = mesh._denied, lambda: [keys[turned_down]]
+    saved, mesh._load = mesh._load, lambda path: [keys[turned_down]]
     good = [{"SrcIPs": [mine], "DstPorts": everything}, {"SrcIPs": [shared, turned_down], "DstPorts": apps}]
     try:
         f.rules = good
@@ -342,7 +325,7 @@ def test_only_devices_that_reach_just_the_apps_are_approved_by_themselves():
             f.rules = bad
             assert mesh.approve_shared() == 0, bad
     finally:
-        mesh._denied = saved
+        mesh._load = saved
         f.close()
 
 
@@ -353,7 +336,7 @@ def test_health_names_what_is_missing():
         assert not ok and "vault" in why and "dashboard" in why
     finally:
         f.close()
-    f = Fake(serve=serve_config(public=False))
+    f = Fake(serve=serve_config())
     try:
         assert mesh.health()[0] is True
     finally:
@@ -367,7 +350,7 @@ def test_health_names_what_is_missing():
 
 def test_a_locked_out_box_is_not_healthy():
     f = Fake(lock={"Enabled": True, "NodeKeySigned": False, "PublicKey": TLPUB},
-             serve=serve_config(public=False))
+             serve=serve_config())
     try:
         ok, why = mesh.health()
         assert not ok and "locked out" in why
@@ -429,7 +412,7 @@ def test_publish_before_sign_in_is_refused():
 
 def test_disconnect_returns_the_box_to_local():
     h = _fresh()
-    f = Fake(serve=serve_config(public=True))
+    f = Fake(serve=serve_config())
     saved = hb.get_env_config
     hb.get_env_config = lambda: {"MESH_DOMAIN": NAME, "DEPLOYMENT_MODE": "remote"}
     try:
@@ -485,7 +468,7 @@ def test_healthcheck_is_crit_when_the_private_network_is_down():
         assert got["id"] == "tunnel" and got["level"] == "crit"
     finally:
         f.close()
-    f = Fake(serve=serve_config(public=False))
+    f = Fake(serve=serve_config())
     try:
         assert healthcheck.check_remote_access(MESH_ENV)["level"] == "ok"
     finally:
@@ -552,11 +535,9 @@ def test_resume_without_a_staged_identity_is_refused():
 
 
 def test_resume_republishes_privately_and_points_the_box_at_it():
-    """The serve config comes back with the identity. Even if that backup had
-    a public address, the resumed box comes up private."""
     h = _fresh()
     s = _Staged()
-    f = Fake(serve=serve_config(public=True))
+    f = Fake(serve=serve_config())
     try:
         r = _post(h, "/api/mesh/resume")
         assert r.status_code == 200, r.get_data(as_text=True)
@@ -564,7 +545,6 @@ def test_resume_republishes_privately_and_points_the_box_at_it():
         assert "resume_mesh_identity" in s.scripts
         assert h.written("MESH_DOMAIN") == NAME
         assert not any(c[0] == "funnel" for c in f.calls)
-        assert mesh.status()["public"] is False
     finally:
         f.close()
         s.close()
@@ -614,23 +594,6 @@ def test_publishing_as_a_new_device_drops_the_staged_identity():
 
 
 # --- phones -----------------------------------------------------------------
-
-def test_pairing_says_when_the_phone_needs_the_network_app_first():
-    f = Fake(serve=serve_config(public=False))
-    try:
-        assert hb.mesh_apps_private({"MESH_DOMAIN": NAME}) is True
-    finally:
-        f.close()
-    f = Fake(serve=serve_config(public=True))
-    try:
-        assert hb.mesh_apps_private({"MESH_DOMAIN": NAME}) is False
-        # No remote access at all: the client must not even be asked.
-        f.calls.clear()
-        assert hb.mesh_apps_private({}) is False
-        assert f.calls == []
-    finally:
-        f.close()
-
 
 def test_status_reports_when_the_sign_in_expires():
     f = Fake(status=dict(RUNNING, Self=dict(RUNNING["Self"], KeyExpiry="2027-05-13T10:00:00Z")))

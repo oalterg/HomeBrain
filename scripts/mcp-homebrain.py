@@ -30,6 +30,7 @@ from mcp_common import (  # noqa: E402
     Consent, audit, consent_required, err, ok, serve, unavailable,
 )
 import ha_watch  # noqa: E402
+import activation  # noqa: E402  (ha_watch put src/ on the path)
 
 BASE_URL = os.environ.get("HOMEBRAIN_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 TOKEN_FILE = os.environ.get(
@@ -430,19 +431,15 @@ def t_backup_schedule_set(args: dict) -> dict:
 
 def t_setup_skip(args: dict) -> dict:
     step = (args.get("step") or "").strip()
-    if step not in ("offsite", "phone"):
-        return err("step must be offsite or phone")
-    cost = (
-        "If this box burns, the copy on it burns with it."
-        if step == "offsite"
-        else "Phones will show a certificate warning and cannot back up photos."
-    )
+    if step not in activation.SKIPPABLE:
+        return err("step must be one of: " + ", ".join(activation.SKIPPABLE))
+    cost = activation.STEPS[step]["skip_cost"]
     summary = f"HomeBrain: skip {step}. {cost}"
     gate, redeemed = _config_gate(args, summary, {"step": step})
     if gate is not None:
         return gate
     step = (redeemed or {}).get("step")
-    if step not in ("offsite", "phone"):
+    if step not in activation.SKIPPABLE:
         return err("confirmation_token invalid or expired")
     code, body = _http("POST", "/api/integrations/self/skip", {"step": step})
     if code != 200:
@@ -537,11 +534,11 @@ TOOLS = [
                          "day_month": {"type": "string"},
                          "confirmation_token": {"type": "string"}}}},
     {"name": "homebrain.setup_skip",
-     "description": "Skip off-site or phone setup.",
+     "description": "Skip a setup step that is still open.",
      "inputSchema": {"type": "object",
                      "properties": {
                          "step": {"type": "string",
-                                  "description": "offsite or phone"},
+                                  "description": "offsite, remote or phone"},
                          "confirmation_token": {"type": "string"}},
                      "required": ["step"]}},
     {"name": "homebrain.settings",

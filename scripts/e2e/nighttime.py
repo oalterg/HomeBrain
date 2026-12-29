@@ -383,6 +383,7 @@ def main():
                 page.route("**/api/**", lambda route: route.continue_() if "/nighttime" in route.request.url else route.fulfill(json={}))
                 page.goto(url)
                 page.get_by_role("button", name="Settings", exact=True).click()
+                page.locator("#nighttime-card > summary").click()
                 page.locator("#nighttime-timezone").fill("Europe/Berlin")
                 page.locator("#nighttime-start").fill("22:30")
                 page.get_by_role("button", name="Save nighttime", exact=True).click()

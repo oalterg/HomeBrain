@@ -277,15 +277,10 @@
 
             <section class="section" id="household-card">
                 <h3>Household <span class="h-note">— files, and optionally vault and Home Assistant</span></h3>
-                <p class="lede">Your admin account is the household owner. Add other people here for their own files and
-                    photo backup. Tick Vault or Home Assistant if they should have those too. One password
-                    opens everything you ticked. Choose Set up phone to walk through their apps again without changing their password.</p>
-                <p class="lede">With your AI assistant on Telegram, <strong>assistant +</strong> gives a person their own:
-                    its own memory and chats, working with their files, and with their mail if they tell it to
-                    connect it. Only yours can change HomeBrain's settings.
-                    If you are also one of these people, choose <strong>This is me</strong> there.</p>
-                <p class="lede">The dashboard stays yours, behind the master password. Home Assistant has no
-                    per-device permissions, so a person you add there can control every device.</p>
+                <p class="lede">Each person gets their own files and photo backup, with one password for everything you
+                    tick. Only you can open this dashboard.{% if has_gpu %} <strong>assistant +</strong> gives a person
+                    their own assistant on Telegram; if you are one of these people, choose <strong>This is me</strong>
+                    there.{% endif %}</p>
                 <div id="household-errors"></div>
                 <div id="household-list"><span class="skeleton sk-wide"></span></div>
                 <div id="household-unmatched" class="mt"></div>
@@ -340,35 +335,8 @@
                             <button onclick="saveMemberSheet()">Save sheet</button>
                         </div>
                     </div>
-                    <div id="member-mesh" class="notice mt" hidden>
-                        <strong>Share this box with one person</strong>
-                        <p id="member-access" role="status"></p>
-                        <div id="member-share" hidden>
-                            <p>In <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noreferrer">Machines ↗</a>,
-                                find <strong id="member-machine"></strong> and choose Share → Copy invite link.
-                                Leave Reusable off. Paste the link here to include it with the steps.</p>
-                            <label for="member-invite">Single-use share link</label>
-                            <div class="inline-row">
-                                <input id="member-invite" type="url" autocomplete="off" spellcheck="false" class="grow">
-                                <button class="btn-primary" onclick="copyMemberSteps(true)">Copy invitation</button>
-                            </div>
-                            <p class="hint">Send privately to one person. Give them their password separately.</p>
-                        </div>
-                        <div class="inline-row mt">
-                            <button id="member-check-access" onclick="checkMemberAccess()">Check access</button>
-                            <button onclick="goTo('connectivity', 'mesh-card')">Remote access settings</button>
-                        </div>
-                    </div>
-                    <p class="mt" id="member-network"></p>
-                    <div class="inline-row">
-                        <button class="btn-primary" onclick="copyMemberSteps()">Copy setup steps</button>
-                        <span class="hint">No invite link, password or QR code.</span>
-                    </div>
-                    <div class="inline-row mt">
-                        <strong>Check on the phone</strong>
-                        <span id="member-progress" role="status"></span>
-                    </div>
-                    <div id="member-steps" onchange="updateMemberProgress()"></div>
+                    <button class="btn-primary mt" onclick="copyMemberInvitation()">Copy invitation</button>
+                    <div id="member-steps" class="row-list mt"></div>
                 </section>
             </section>
 
@@ -524,8 +492,8 @@
                 <p class="hint">Uses the address, user and folder above. Keep passwords separately.</p>
             </section>
 
-            <section class="section">
-                <h3>Receive Backups</h3>
+            <details class="section">
+                <summary><h3>Receive Backups</h3></summary>
                 <p class="lede">Creates a dedicated <code>replica</code> account another {{ platform.product_name }} can use as its
                     off-site target. Received archives stay out of your files and out of this box's own backups.</p>
                 <div id="replica-status"><span class="skeleton sk-wide"></span></div>
@@ -541,11 +509,11 @@
                     <button id="replica-reset" hidden onclick="toggleReplica(true)">Reset replica password</button>
                     <button id="replica-btn" onclick="toggleReplica()" disabled>Loading…</button>
                 </div>
-            </section>
+            </details>
 
             {% if has_gpu %}
-            <section class="section">
-                <h3>Agent Workspace</h3>
+            <details class="section">
+                <summary><h3>Agent Workspace</h3></summary>
                 <p class="lede">Conversation history and agent memory. Backups are encrypted with your master password.</p>
                 <div class="stat-item"><span>Config file</span> <span id="oc-backup-config-status" class="skeleton sk-mid"></span></div>
                 <div class="stat-item">
@@ -565,11 +533,11 @@
                            onchange="updateOpenClawBackupSetting('exclude_caches', this.checked)">
                     <span>Exclude model caches (smaller backups)</span>
                 </label>
-            </section>
+            </details>
             {% endif %}
 
-            <section class="section">
-                <h3>Restore</h3>
+            <details class="section">
+                <summary><h3>Restore</h3></summary>
                 <div class="notice notice-danger" style="margin-bottom:16px;">
                     <strong>Restoring overwrites everything.</strong> All current data is replaced with the selected
                     snapshot. This cannot be undone.
@@ -578,7 +546,7 @@
                     <select id="backup-list" class="grow"></select>
                     <button class="btn-danger" onclick="confirmRestore()">Restore</button>
                 </div>
-            </section>
+            </details>
 
         </div>
     </div>
@@ -594,9 +562,8 @@
 
             <section class="section" id="mesh-card">
                 <h3><span>Remote access</span> <span id="mesh-chip"></span></h3>
-                <p class="lede">Reach this box away from home over a private network on your own Tailscale
-                    account. {{ platform.product_name }} runs no server for this. Traffic is encrypted between
-                    your devices and this box: Tailscale carries it and cannot read it.</p>
+                <p class="lede">Reach this box away from home over a private network on your own Tailscale account.
+                    Tailscale carries the encrypted traffic and cannot read it.</p>
                 <div id="mesh-body"><span class="skeleton sk-wide"></span></div>
                 <div id="mesh-secrets" class="notice notice-warning mt" style="display:none;">
                     <strong>Write these down now — they are shown only once.</strong>
@@ -609,8 +576,8 @@
 
             <!-- Moved here from Settings: both of these answer "how do devices
                  on my network reach this box?", which is what this tab is for. -->
-            <section class="section" id="network-card">
-                <h3>Network <span class="h-note">— a stable address for cameras and devices</span></h3>
+            <details class="section" id="network-card">
+                <summary><h3>Network <span class="h-note">— a stable address for cameras and devices</span></h3></summary>
                 <p class="lede">Cameras and many smart devices can't resolve <code>{{ names.dashboard.home }}</code> — they need
                     a numeric IP. Pin a fixed address so the target never changes. Phones and computers use the names
                     (<code>https://{{ names.nextcloud.home }}</code> and the others), not the IP.</p>
@@ -633,10 +600,10 @@
                         <span id="net-countdown" class="muted small"></span>
                     </div>
                 </div>
-            </section>
+            </details>
 
-            <section class="section" id="ftp-card">
-                <h3>FTP Server <span class="h-note">— for camera uploads</span></h3>
+            <details class="section" id="ftp-card">
+                <summary><h3>FTP Server <span class="h-note">— for camera uploads</span></h3></summary>
                 <p class="lede">Create dedicated FTP accounts that deliver into a Nextcloud user's folder.</p>
 
                 <div class="split-wide">
@@ -680,7 +647,7 @@
                         For a target that never changes, pin a fixed address under Network.
                     </p>
                 </div>
-            </section>
+            </details>
 
         </div>
     </div>
@@ -690,8 +657,8 @@
         <div class="stack">
 
             {% if has_gpu %}
-            <section class="section" id="owner-email-card">
-                <h3>Owner email <span class="h-note">— where HomeBrain and Nextcloud reach you</span></h3>
+            <details class="section" id="owner-email-card">
+                <summary><h3>Owner email <span class="h-note">— where HomeBrain and Nextcloud reach you</span></h3></summary>
                 <p class="lede">Health alerts, Nextcloud notifications and calendar invites, and anything
                     your agent emails you go here. Password resets stay with your master password and
                     recovery phrase.</p>
@@ -793,11 +760,11 @@
                     <small class="hint">The agent will treat a flagged mailbox as its own. Leave the box off if this is a personal inbox it may only read and draft. For Protonmail, run Proton Bridge and use 127.0.0.1:12143 IMAP /
                         127.0.0.1:12025 SMTP. For Gmail, iCloud or Fastmail use an app-specific password.</small>
                 </div>
-            </section>
+            </details>
             {% endif %}
 
-            <section class="section" id="nighttime-card">
-                <h3>Nighttime</h3>
+            <details class="section" id="nighttime-card">
+                <summary><h3>Nighttime</h3></summary>
                 <p class="lede">Turn the box off each night and start it again in the morning.
                     Files, vault sync, home automations and the agent are unavailable while it is off.</p>
                 <form id="nighttime-form" onsubmit="saveNighttime(event)" oninput="nighttimeDirty = true">
@@ -825,10 +792,10 @@
                 </div>
                 <p class="hint">A wake test shuts down in two minutes and starts the box five minutes later.
                     Stay nearby with access to its power button. The dashboard is unreachable while the box is off.</p>
-            </section>
+            </details>
 
-            <section class="section" id="vault-config-card">
-                <h3>Vault</h3>
+            <details class="section" id="vault-config-card">
+                <summary><h3>Vault</h3></summary>
                 <p class="lede">Self-hosted password manager. Use the official
                     <a href="https://bitwarden.com/download/" target="_blank" rel="noreferrer">Bitwarden apps</a>
                     and point the server URL at your vault domain.</p>
@@ -882,10 +849,10 @@
                     <a id="vault-docs-open" href="#" target="_blank" class="link-out" style="display:none;">Open in Nextcloud<span aria-hidden="true">↗</span></a>
                 </div>
                 <small id="vault-docs-msg" class="hint"></small>
-            </section>
+            </details>
 
-            <section class="section">
-                <h3>Maintenance &amp; Updates</h3>
+            <details class="section">
+                <summary><h3>Maintenance &amp; Updates</h3></summary>
 
                 <div class="stat-item"><span>Maintenance mode</span> <span id="st-maint" class="skeleton sk-mid"></span></div>
                 <p class="hint">Pause services for safe maintenance. Reversible at any time.</p>
@@ -920,20 +887,20 @@
                             Shut down (or briefly press the power button) before you cut the power.</small>
                     </div>
                 </div>
-            </section>
+            </details>
 
-            <section class="section" id="selftest-card">
-                <h3>Self-test</h3>
+            <details class="section" id="selftest-card">
+                <summary><h3>Self-test</h3></summary>
                 <p class="lede">Checks what this box claims, through the real interfaces —
                     logs in to each service with the password it has stored, reads the newest backup,
                     and reports what it could not check as exactly that.</p>
                 <button id="btn-selftest" onclick="runSelfTest()">Run self-test</button>
                 <p id="selftest-summary" class="small" style="min-height:1.3em;"></p>
                 <div id="selftest-rows"></div>
-            </section>
+            </details>
 
-            <section class="section">
-                <h3>System Configuration</h3>
+            <details class="section">
+                <summary><h3>System Configuration</h3></summary>
                 <p class="lede">Advanced hardware and task management.</p>
                 <table>
                     <tr id="watchdog-row" style="display:none;">
@@ -997,20 +964,20 @@
                         </td>
                     </tr>
                 </table>
-            </section>
+            </details>
 
-            <section class="section">
-                <h3>Home Assistant Hardware</h3>
+            <details class="section">
+                <summary><h3>Home Assistant Hardware</h3></summary>
                 <p class="lede">Pass a Zigbee or Z-Wave USB dongle through to Home Assistant.</p>
                 <label for="zigbee-device">Serial device</label>
                 <div class="inline-row">
                     <select id="zigbee-device" class="grow"><option value="none">None</option></select>
                     <button onclick="updateZigbee()">Save</button>
                 </div>
-            </section>
+            </details>
 
-            <section class="section" id="master-password-card">
-                <h3>Master Password</h3>
+            <details class="section" id="master-password-card">
+                <summary><h3>Master Password</h3></summary>
                 <p class="lede">One password for the Dashboard, Nextcloud, Home Assistant and your managed owner vault. Changing it
                     updates HomeBrain-managed service logins. Independently managed accounts keep their own passwords. Check the task result for any service that needs a retry.</p>
                 <label for="mp-current">Current password</label>
@@ -1034,10 +1001,10 @@
                     <p class="hint">Replaces the master password on your saved sheet. This change does not
                         touch your recovery phrase — keep whichever sheet holds it.</p>
                 </div>
-            </section>
+            </details>
 
-            <section class="section" id="recovery-card">
-                <h3>Recovery Phrase</h3>
+            <details class="section" id="recovery-card">
+                <summary><h3>Recovery Phrase</h3></summary>
                 <p class="lede">A short sequence of words that resets your master password if you forget it,
                     and that opens your encrypted backups if the box is gone. It is stored only as a one-way
                     hash, so it can be shown once when generated and never again. Recovery restores admin
@@ -1063,7 +1030,7 @@
                         label is a good place.</p>
                 </div>
                 <p id="recovery-msg" class="hint" style="min-height:1em;"></p>
-            </section>
+            </details>
 
             <!-- Folded by default: irreversible, and it used to sit permanently
                  open at the bottom of the tab with the same weight as a form. -->

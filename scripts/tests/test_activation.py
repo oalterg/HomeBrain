@@ -35,6 +35,7 @@ def _payload(**overrides):
         backup_scheduled=False,
         offsite_enabled=False,
         skips={},
+        remote_on=True,
         phone_members=0,
         phone_with_device=0,
     )

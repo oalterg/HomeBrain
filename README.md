@@ -34,7 +34,7 @@ A GPU runs the agent. Without one, the same install is **HomeCloud**: files, hom
 
 At home, open `https://homebrain.local`. The apps have names of their own — `nc-homebrain.local`, `vault-homebrain.local`, `ha-homebrain.local` — all HTTPS on 443, no ports. Install this box's certificate (a link on the Status tab) on each phone once, and the browser and the apps trust it.
 
-Away from home, the apps travel over a private network on your own Tailscale account: **Connectivity → Remote access**, connect, sign in, then turn remote access on. HomeBrain runs no server for it. Encryption ends on your phone and on the box; Tailscale carries the traffic and cannot read it. Turn on the network lock to control which new devices are admitted. Each phone that should reach the apps away from home runs the Tailscale app; nothing on the box is given a public address. Save the phone setup sheet from the same card for the app addresses and joining steps. On your own devices, a browser takes the short form: `homebrain/` for the dashboard, `homebrain/nc/`, `homebrain/vault/` and `homebrain/ha/` for the apps. At home it also works without Tailscale when the router knows device names. Household members get the box shared to their own Tailscale account: they reach Nextcloud, Vault and Home Assistant, and nothing else of yours. Encrypted backups carry the device identity; after a restore you choose whether to resume it. Design and limits: [REMOTE_ACCESS.md](docs/plans/REMOTE_ACCESS.md).
+Away from home, the apps travel over a private network on your own Tailscale account: **Connectivity → Remote access**, paste a one-day Tailscale key, and the box does the rest. HomeBrain runs no server for it. Encryption ends on your phone and on the box; Tailscale carries the traffic and cannot read it. Turn on the network lock to control which new devices are admitted. Each phone that should reach the apps away from home runs the Tailscale app; nothing on the box is given a public address. **Household → Set up phone → Copy invitation** gives each person one message with every step. On your own devices, a browser takes the short form: `homebrain/` for the dashboard, `homebrain/nc/`, `homebrain/vault/` and `homebrain/ha/` for the apps. At home it also works without Tailscale when the router knows device names. Household members get the box shared to their own Tailscale account: they reach Nextcloud, Vault and Home Assistant, and nothing else of yours. Encrypted backups carry the device identity; after a restore you choose whether to resume it. Design and limits: [REMOTE_ACCESS.md](docs/plans/REMOTE_ACCESS.md).
 
 <p align="center">
   <img src="res/remote.png" alt="The Remote access card: the private-network chip, and the Nextcloud, Vault, Home Assistant and dashboard addresses on the owner's tailnet" width="860">
@@ -119,12 +119,11 @@ On AMD, inference is Vulkan via Mesa RADV. No ROCm. On the Arc Pro B60 it is SYC
 ```bash
 # Ubuntu 24.04+ / Raspberry Pi OS 64-bit
 curl -fsSL https://raw.githubusercontent.com/oalterg/HomeBrain/main/install | sudo bash
-sudo /opt/homebrain/scripts/provision.sh
 ```
 
 Open `https://homebrain.local`, log in, and initialize. Setup starts on the home network; turn on Remote access from the dashboard afterwards. The wizard shows the generated master password and recovery phrase **once**. (Restoring from backup: enter the old master password to keep it, or the recovery phrase to decrypt and set a new one.)
 
-`provision.sh` prepares the host and starts the manager. It prints a factory password once if you did not pass `--factory-pass`; that password opens the wizard and is stored in `factory_config.txt` (mode 600). On AMD GPU hardware a reboot is recommended so kernel parameters take effect; it is not required to open the wizard.
+The installer prepares the host and starts the manager (`provision.sh`; add options after `sudo bash -s --`). It prints a factory password once if you did not pass `--factory-pass`; that password opens the wizard and is stored in `factory_config.txt` (mode 600). On AMD GPU hardware a reboot is recommended so kernel parameters take effect; it is not required to open the wizard.
 
 ---
 

@@ -239,19 +239,6 @@ function escapeHtml(text) {
         .replace(/'/g, '&#039;');
 }
 
-/* True when `host` looks like a LAN-only hostname the box should be
-   directly reachable on (loopback, RFC1918, mDNS .local). */
-function isLanHostname(host) {
-    if (!host) return true;
-    host = host.toLowerCase();
-    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return true;
-    if (host.endsWith('.local')) return true;
-    if (/^10\./.test(host)) return true;
-    if (/^192\.168\./.test(host)) return true;
-    if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(host)) return true;
-    return false;
-}
-
 // --- Global error capture (client-side logging) ---
 window.onerror = function (msg, url, line) {
     fetch('/api/logs/client', {
@@ -383,6 +370,7 @@ function goTo(tab, cardId) {
     openTab(tab);
     const card = document.getElementById(cardId);
     if (!card) return;
+    if (card.tagName === 'DETAILS') card.open = true;
     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     card.classList.remove('flash-highlight');
     void card.offsetWidth;                 // restart the animation if re-clicked
@@ -1160,6 +1148,7 @@ function vaultOpenAdmin(ev) {
 /* --- Remote access over the owner's private network (src/mesh.py) --- */
 let _meshTimer = null;
 let _meshQr = '';
+const TS_CONSOLE = 'https://login.tailscale.com/admin';
 
 function meshMsg(text, isError) {
     const el = document.getElementById('mesh-msg');
@@ -1168,15 +1157,19 @@ function meshMsg(text, isError) {
     el.style.color = isError ? 'var(--danger)' : '';
 }
 
-async function meshPost(path, body) {
-    const res = await fetch(path, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body || {}),
-    });
-    if (res.status === 401) { location.reload(); return null; }
-    const d = await res.json().catch(() => ({}));
-    d._ok = res.ok;
-    return d;
+/* One request to the dashboard. A body makes it a POST. Never throws: _ok says
+ * whether it worked and error says why not. */
+async function api(path, body, method = body ? 'POST' : 'GET') {
+    try {
+        const res = await fetch(path, {
+            method, headers: { 'Content-Type': 'application/json' },
+            body: body && JSON.stringify(body),
+        });
+        if (res.status === 401) location.reload();
+        return { ...await res.json().catch(() => ({})), _ok: res.ok };
+    } catch {
+        return { _ok: false, error: 'The box did not answer. Try again.' };
+    }
 }
 
 function meshRow(label, value) {
@@ -1188,17 +1181,26 @@ function meshLink(url) {
     return `<a href="${u}" target="_blank" rel="noopener">${u}</a>`;
 }
 
+/* The one-day key: the box then does every step in the Tailscale console. */
+function meshKeyForm(label, isNew) {
+    return `<ol class="small"><li>Open <a href="${TS_CONSOLE}/settings/keys" target="_blank" rel="noopener">Tailscale: Keys ↗</a>. ` +
+        `Sign in, or make a free account.</li>` +
+        // Only before the box joins: a new name breaks the addresses in use.
+        (isNew ? `<li>For addresses with words instead of numbers, open <a href="${TS_CONSOLE}/dns" target="_blank" rel="noopener">Tailscale: DNS ↗</a>, ` +
+            `choose <strong>Rename tailnet</strong> and pick a pair of words. Do this now: later it breaks the addresses on your phones.</li>` : '') +
+        `<li>Under Keys, choose <strong>Generate access token</strong> with an expiration of 1 day, and copy it.</li>` +
+        `<li>Paste it here. The box uses it once, then deletes it.</li></ol>` +
+        `<form class="inline-row" onsubmit="meshSetup(event)">` +
+        `<input type="password" id="mesh-token" class="grow" placeholder="tskey-api-…" aria-label="Tailscale access token" autocomplete="off" required>` +
+        `<button class="btn-primary">${label}</button></form>`;
+}
+
 async function loadMesh() {
     const body = document.getElementById('mesh-body');
     if (!body) return;
     if (_meshTimer) { clearTimeout(_meshTimer); _meshTimer = null; }
-    let st;
-    try {
-        st = await (await fetch('/api/mesh/status', { credentials: 'include' })).json();
-    } catch (e) {
-        body.textContent = 'Remote access status unavailable.';
-        return;
-    }
+    const st = await api('/api/mesh/status');
+    if (!st._ok) { body.textContent = 'Remote access status unavailable.'; return; }
     const chip = document.getElementById('mesh-chip');
     chip.innerHTML = '';
     const state = st.state;
@@ -1231,60 +1233,45 @@ async function loadMesh() {
         return;
     }
     if (state !== 'running') {
-        body.innerHTML =
-            `<p class="small">Not connected. You need a Tailscale account; the free plan is enough. ` +
-            `This box joins as <code>homebrain</code>, and that name appears in a public certificate log.</p>` +
-            `<button class="btn-primary" id="mesh-connect-btn" onclick="meshConnect()">Connect</button>`;
+        body.innerHTML = meshKeyForm('Turn on remote access', true) +
+            `<p class="hint">The name of this box and of your network will appear in a public certificate log. ` +
+            `<button id="mesh-connect-btn" onclick="meshConnect()">Sign in without a key</button></p>`;
         return;
     }
 
     _meshQr = '';
     const name = escapeHtml(st.dns_name || '');
     const on = st.configured_name && st.configured_name === st.dns_name &&
-        Object.values(HB.names).every(n => Object.hasOwn(st.published || {}, n.port));
+        Object.values(HB.names).every(n => (st.published || []).includes(n.port));
     if (!on) {
         body.innerHTML =
             meshRow('This box', `<code>${name}</code>`) +
             `<p class="small mt">Connected, but remote access is not fully set up. Turning it on restarts Nextcloud, ` +
             `Home Assistant and Vault, and their away-from-home addresses become the ones under this name.</p>` +
             `<div class="inline-row mt">` +
-            `<button class="btn-primary" onclick="meshPublish(true)">Turn on remote access</button>` +
+            `<button class="btn-primary" onclick="meshPublish()">Turn on remote access</button>` +
             `<button class="btn-danger" onclick="meshDisconnect()">Disconnect</button></div>`;
         return;
     }
 
-    chip.innerHTML = `<span class="chip chip-local">${st.public ? 'Private network · apps public' : 'Private network'}</span>`;
+    chip.innerHTML = '<span class="chip chip-local">On</span>';
     const u = st.urls || {};
     const lock = st.lock || {};
-    const short = st.short_urls || [];
-    _meshSheet = { name: st.dns_name, urls: u, short, home: Object.values(HB.names).map(n => n.home), isPublic: !!st.public, lockOn: !!lock.enabled };
     const expiry = st.key_expiry ? new Date(st.key_expiry) : null;
     let html =
+        meshRow('Dashboard', meshLink(u.dashboard || '')) +
         meshRow('Nextcloud', meshLink(u.nextcloud || '')) +
         meshRow('Vault', meshLink(u.vault || '')) +
         meshRow('Home Assistant', meshLink(u.homeassistant || '')) +
-        meshRow('Dashboard <span class="muted">— private network only</span>', meshLink(u.dashboard || '')) +
-        meshRow('Short addresses', short.map(s =>
-            `<a href="${escapeHtml(s)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.replace('http://', ''))}</a>`).join(' · ')) +
-        `<p class="hint">Type one in a browser on any of your own devices, with Tailscale on. At home most routers also know the name without it. Keep the last slash. ` +
-        `If the browser still searches for it, as Firefox on Android does, type http:// first. People you share this box with, and the phone apps, need the full addresses.</p>` +
-        meshRow('Lock', lock.enabled
-            ? (lock.signed ? '<span class="status-badge status-running">On</span>'
-                           : '<span class="status-badge status-stopped">This box is locked out</span>')
-            : '<span class="status-badge status-unknown">Off</span>');
+        `<p class="hint">In a browser on your own devices, <code>${escapeHtml((st.short_urls || [''])[0])}</code> is enough. Keep the last slash.</p>` +
+        meshRow('Lock <span class="muted">— you approve each new device of yours</span>', !lock.enabled
+            ? '<button onclick="meshLock()">Turn on</button>'
+            : lock.signed ? '<span class="status-badge status-running">On</span>'
+                : '<span class="status-badge status-stopped">This box is locked out</span>');
 
     if (expiry && !isNaN(expiry)) {
-        html += meshRow('Sign-in expires', escapeHtml(expiry.toLocaleDateString())) +
-            `<p class="hint">Remote access stops on that date until you sign this box in again. To avoid ` +
-            `that, open the Tailscale admin console, find <code>homebrain</code> under Machines and ` +
-            `choose “Disable key expiry”.</p>`;
-    }
-    if (!lock.enabled) {
-        html += `<div class="notice notice-warning mt"><strong>The lock is off.</strong> ` +
-            `<span class="small">Until it is on, Tailscale could add a device of its own to your network. ` +
-            `With it on, each new device of your own has to be approved here. It applies to your whole Tailscale ` +
-            `network; devices already in it stay approved.</span>` +
-            `<div class="mt"><button class="btn-primary" onclick="meshLock()">Turn on the lock</button></div></div>`;
+        html += meshRow(`Stops on ${escapeHtml(expiry.toLocaleDateString())}`,
+            `<a href="${TS_CONSOLE}/machines" target="_blank" rel="noopener">Disable key expiry ↗</a>`);
     }
     const device = (p) => (p.name ? '' : 'a device of someone you share this box with, ') +
         `<code>${escapeHtml(p.name || p.ip)}</code>`;
@@ -1295,73 +1282,31 @@ async function loadMesh() {
         html += meshRow(`Waiting: ${device(p)}`, approve(p) +
             ` <button onclick="meshDeny('${escapeHtml(p.nodekey)}')">Deny</button>`);
     });
-    if (waiting.some(p => !p.name)) {
-        html += `<p class="hint">HomeBrain approves the devices of people you share this box with by itself, when the ` +
-            `access rule under Household says Limited. If this one stays here for a minute, check that.</p>`;
-    }
     if (denied.length) {
         html += `<details class="mt"><summary class="small">Denied devices (${denied.length})</summary>` +
             denied.map(p => meshRow(device(p), approve(p))).join('') + `</details>`;
     }
-    html += `<div id="mesh-household" class="mt"></div>` +
-        `<div class="inline-row mt">` +
-        (st.public ? `<button onclick="meshPublish(false)">Make the apps private</button>` : '') +
-        `<button onclick="savePhoneSheet()">Save phone setup sheet</button>` +
-        `<button class="btn-danger" onclick="meshDisconnect()">Turn off remote access</button></div>`;
+    html += `<div id="mesh-rule"></div>` +
+        `<details class="mt"><summary class="small">Make more share links</summary>${meshKeyForm('Make links')}</details>` +
+        `<div class="mt"><button class="btn-danger" onclick="meshDisconnect()">Turn off remote access</button></div>`;
     body.innerHTML = html;
-    loadMeshHousehold();
+    loadMeshRule();
 }
 
-/* Household: who else reaches this box, and whether the network's rules keep
- * them to the three apps (mesh.household). The box holds no key for the
- * owner's account, so the two steps that change anything happen in the
- * Tailscale console; this section says which, and checks that they took. */
-const TS_CONSOLE = 'https://login.tailscale.com/admin';
+/* Says something only when people you share with reach more than the apps. */
 let _meshRule = '';
 
-async function loadMeshHousehold() {
-    const box = document.getElementById('mesh-household');
-    if (!box) return;
-    let h;
-    try {
-        h = await (await fetch('/api/mesh/household', { credentials: 'include' })).json();
-    } catch (e) {
-        box.textContent = 'Household status unavailable.';
-        return;
-    }
-    if (h.error) { box.textContent = h.error; return; }
+async function loadMeshRule() {
+    const h = await api('/api/mesh/household');
+    const box = document.getElementById('mesh-rule');
+    if (!box || h.limited) return;
     _meshRule = h.rule || '';
-    let html = '<h4>Household</h4>' + meshRow('Access rule', h.limited
-        ? '<span class="status-badge status-running">Limited</span>'
-        : h.limited === false ? '<span class="status-badge status-stopped">Not limited</span>'
-            : '<span class="status-badge status-unknown">Unknown</span>');
-    (h.people || []).forEach((p) => {
-        const devices = p.devices.map(d => (d.name ? escapeHtml(d.name) + ' ' : '') +
-            (d.online ? 'online' : 'offline')).join(', ');
-        html += meshRow(`${escapeHtml(p.name)} <span class="muted">· ${devices}</span>`,
-            p.shared ? 'Shared: this box only' : 'Member: all your devices');
-    });
-    if (!(h.people || []).length) html += meshRow('People', 'Nobody yet');
-    html += `<div class="inline-row mt">` +
-        (h.limited ? '' :
-            `<button class="btn-primary" onclick="meshCopyRule()">Copy rule</button>` +
-            `<button onclick="window.open('${TS_CONSOLE}/acls/file', '_blank', 'noopener')">Open policy editor</button>`) +
-        `<button onclick="window.open('${TS_CONSOLE}/machines', '_blank', 'noopener')">Open Machines</button>` +
-        `<button onclick="loadMeshHousehold()">Check access</button></div>` +
-        `<details class="mt"><summary class="small">How this works</summary><div class="small">` +
-        `<p><strong>Limited</strong> means only your own devices reach the dashboard and SSH. Anyone you ` +
-        `share this box with gets Nextcloud, Vault and Home Assistant, and nothing else of yours.</p>` +
-        `<p><strong>To limit:</strong> Copy rule, Open policy editor, replace everything in it with the ` +
-        `rule, save, then Check access.</p>` +
-        `<p><strong>To add someone:</strong> Open Machines, find <code>homebrain</code>, choose ⋯ then ` +
-        `Share, then Copy invite link with Reusable off. Send it to one person. They sign in to Tailscale ` +
-        `with their own account and open it, and appear here once they have accepted. Their devices need no ` +
-        `approval, also not a new phone. To remove someone: ` +
-        `the same Share dialog, Revoke.</p>` +
-        `<p><strong>Member</strong> means someone is on your Tailscale network itself and reaches all your ` +
-        `devices. Remove them under Users, then share the box with them instead.</p>` +
-        `<pre class="mono">${escapeHtml(_meshRule)}</pre></div></details>`;
-    box.innerHTML = html;
+    box.innerHTML = `<div class="notice notice-warning mt"><strong>${h.limited === false ? 'The access rule is missing.' : 'The access rule could not be checked.'}</strong> ` +
+        `<span class="small">People you share this box with could reach more than the three apps. ` +
+        `Copy the rule, replace everything in the policy editor with it, and save.</span>` +
+        `<div class="inline-row mt"><button class="btn-primary" onclick="meshCopyRule()">Copy rule</button>` +
+        `<button onclick="window.open('${TS_CONSOLE}/acls/file', '_blank', 'noopener')">Open policy editor</button>` +
+        `<button onclick="loadMesh()">Check again</button></div></div>`;
 }
 
 async function meshCopyRule() {
@@ -1373,57 +1318,49 @@ async function meshCopyRule() {
     }
 }
 
-async function meshConnect() {
-    const btn = document.getElementById('mesh-connect-btn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
-    meshMsg('Installing the private network software if needed. This can take a minute.');
-    const d = await meshPost('/api/mesh/connect');
-    if (!d) return;
-    if (!d._ok) { meshMsg(d.error || 'Could not start the sign-in.', true); }
-    else { meshMsg(''); _meshQr = d.qr || ''; }
+/* The answer to a step that moves the apps: say what failed, or wait for the restart. */
+function meshDone(d, toast) {
+    meshMsg('');
+    if (d._ok && d.status === 'started') {
+        hbToast(toast);
+        pollTask();
+        setTimeout(() => location.reload(), 3000);
+        return;
+    }
+    if (!d._ok) {
+        meshMsg(d.error || 'That did not work.', true);
+        if (d.enable_url) document.getElementById('mesh-msg').insertAdjacentHTML('beforeend', ' ' + meshLink(d.enable_url));
+    }
     loadMesh();
 }
 
-async function meshPublish(first) {
-    if (!await hbConfirm(first ? {
+async function meshSetup(event) {
+    event.preventDefault();
+    const token = event.target.querySelector('input').value.trim();
+    event.target.reset();
+    event.target.querySelector('button').disabled = true;
+    meshMsg('Setting up. This takes about a minute.');
+    meshDone(await api('/api/mesh/setup', { token }), 'Turning on remote access…');
+}
+
+async function meshConnect() {
+    document.getElementById('mesh-connect-btn').disabled = true;
+    meshMsg('Preparing. This can take a minute.');
+    const d = await api('/api/mesh/connect', {});
+    _meshQr = d.qr || '';
+    meshDone(d);
+}
+
+async function meshPublish() {
+    if (!await hbConfirm({
         title: 'Turn on remote access?',
         body: 'Nextcloud, Home Assistant and Vault restart and move to their private-network addresses. '
             + 'This takes a minute or two. Phones already paired need the new address.',
         detail: `The names on your home network (${HB.names.nextcloud.home} and the others) keep working.`,
         confirm: 'Turn on',
-    } : {
-        title: 'Make the apps private?',
-        body: 'Phones without the Tailscale app switched on will stop reaching Nextcloud, Vault and '
-            + 'Home Assistant away from home.',
-        confirm: 'Make private',
     })) return;
     meshMsg('Working…');
-    const d = await meshPost('/api/mesh/publish');
-    if (!d) return;
-    if (!d._ok) {
-        const el = document.getElementById('mesh-msg');
-        el.style.color = 'var(--danger)';
-        el.innerHTML = escapeHtml(d.error || 'That did not work.') +
-            (d.enable_url ? ' ' + meshLink(d.enable_url) : '');
-        loadMesh();
-        return;
-    }
-    meshMsg('');
-    if (d.status === 'started') {
-        hbToast('Turning on remote access…');
-        pollTask();
-        setTimeout(() => location.reload(), 3000);
-        return;
-    }
-    loadMesh();
-}
-
-// What the phone sheet needs, kept from the last status read.
-let _meshSheet = null;
-
-function savePhoneSheet() {
-    if (!_meshSheet || typeof downloadPhoneSheet !== 'function') return;
-    downloadPhoneSheet(_meshSheet);
+    meshDone(await api('/api/mesh/publish', {}), 'Turning on remote access…');
 }
 
 async function meshResume() {
@@ -1434,32 +1371,10 @@ async function meshResume() {
         detail: 'Only resume if the old box is permanently offline and still trusted. If it was stolen, revoke it in Tailscale and connect as a new device.',
         confirm: 'Old box is offline and trusted — resume',
     })) return;
-    const btn = document.getElementById('mesh-resume-btn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Resuming…'; }
     meshMsg('Resuming. This can take a minute.');
-    const d = await meshPost('/api/mesh/resume');
-    if (!d) return;
-    if (!d._ok) {
-        const el = document.getElementById('mesh-msg');
-        el.style.color = 'var(--danger)';
-        el.innerHTML = escapeHtml(d.error || 'Could not resume.') +
-            (d.enable_url ? ' ' + meshLink(d.enable_url) : '');
-        loadMesh();
-        return;
-    }
-    if (d.status === 'needs_login') {
-        meshMsg('The saved sign-in is no longer valid. Press Connect and sign in again.', true);
-        loadMesh();
-        return;
-    }
-    meshMsg('');
-    if (d.status === 'started') {
-        hbToast('Resuming remote access…');
-        pollTask();
-        setTimeout(() => location.reload(), 3000);
-        return;
-    }
-    loadMesh();
+    const d = await api('/api/mesh/resume', {});
+    if (d.status === 'needs_login') { d._ok = false; d.error = 'The saved sign-in is no longer valid. Connect as a new device.'; }
+    meshDone(d, 'Resuming remote access…');
 }
 
 async function meshLock() {
@@ -1470,8 +1385,7 @@ async function meshLock() {
         detail: 'You will be shown two secrets once. They are the only way to turn the lock off if this box is lost.',
         confirm: 'Turn on the lock',
     })) return;
-    const d = await meshPost('/api/mesh/lock');
-    if (!d) return;
+    const d = await api('/api/mesh/lock', {});
     if (!d._ok) { meshMsg(d.error || 'Could not turn on the lock.', true); return; }
     document.getElementById('mesh-secrets-list').innerHTML =
         (d.secrets || []).map((s) => `<div>${escapeHtml(s)}</div>`).join('');
@@ -1480,16 +1394,14 @@ async function meshLock() {
 }
 
 async function meshSign(nodekey) {
-    const d = await meshPost('/api/mesh/sign', { nodekey });
-    if (!d) return;
+    const d = await api('/api/mesh/sign', { nodekey });
     if (!d._ok) { meshMsg(d.error || 'Could not approve that device.', true); return; }
     hbToast('Device approved.');
     loadMesh();
 }
 
 async function meshDeny(nodekey) {
-    const d = await meshPost('/api/mesh/deny', { nodekey });
-    if (!d) return;
+    const d = await api('/api/mesh/deny', { nodekey });
     if (!d._ok) { meshMsg(d.error || 'Could not deny that device.', true); return; }
     hbToast('Device denied. It stays blocked.');
     loadMesh();
@@ -1503,16 +1415,7 @@ async function meshDisconnect() {
         detail: 'The names on your home network keep working. The lock, if on, stays on for your other devices.',
         confirm: 'Turn off', danger: true,
     })) return;
-    const d = await meshPost('/api/mesh/disconnect');
-    if (!d) return;
-    if (!d._ok) { meshMsg(d.error || 'Could not turn it off.', true); return; }
-    if (d.status === 'started') {
-        hbToast('Turning off remote access…');
-        pollTask();
-        setTimeout(() => location.reload(), 3000);
-        return;
-    }
-    loadMesh();
+    meshDone(await api('/api/mesh/disconnect', {}), 'Turning off remote access…');
 }
 
 /* =====================================================================
@@ -2594,70 +2497,36 @@ function setupMemberPhone(index) {
 
 function closeMemberSetup() {
     _memberSheet = null;
-    document.getElementById('member-invite').value = '';
     document.getElementById('member-pair').hidden = true;
     document.getElementById('member-pass').textContent = '';
     document.getElementById('member-steps').replaceChildren();
 }
 
-async function checkMemberAccess() {
-    const sheet = _memberSheet;
-    const status = document.getElementById('member-access');
-    const share = document.getElementById('member-share');
-    share.hidden = true;
-    const button = document.getElementById('member-check-access');
-    button.disabled = true;
-    status.textContent = 'Checking access…';
-    try {
-        const res = await fetch('/api/mesh/household');
-        const h = await res.json();
-        if (_memberSheet !== sheet) return;
-        if (!res.ok || h.limited !== true) {
-            status.textContent = h.error || (h.limited === false
-                ? 'Check the access rule in Remote access settings. Limit sharing to the three apps before inviting anyone.'
-                : 'Could not verify the access rule. Check Remote access settings before sharing.');
-            return;
-        }
-        const names = (h.people || []).filter(p => p.shared).map(p => p.name || 'Unnamed account');
-        status.textContent = 'Access limited to three apps. ' +
-            (names.length ? 'Shared with ' + names.join(', ') + '.' : 'No accepted shares yet.');
-        share.hidden = false;
-    } catch {
-        if (_memberSheet === sheet) status.textContent = 'Could not check access. Retry before sharing.';
-    } finally {
-        if (_memberSheet === sheet) button.disabled = false;
+/* One message with everything the person needs, except the password. */
+async function copyMemberInvitation() {
+    const steps = _memberSheet.steps;
+    let noLink = false;
+    if (_memberSheet.needsMeshApp) {
+        const d = await api('/api/mesh/invite', {});
+        if (!d._ok) { hbToast(d.error, 'error'); return; }
+        // No link left: still right for a new phone of someone who has access.
+        steps[0] = d.link
+            ? ['Private network', 'Open the share link. Install Tailscale, sign in with your own account, accept, and leave Tailscale on.', d.link]
+            : ['Private network', 'Install Tailscale, sign in with the account that has access, and leave Tailscale on.', ''];
+        noLink = !d.link;
     }
-}
-
-function updateMemberProgress() {
-    const steps = document.querySelectorAll('#member-steps input');
-    const done = document.querySelectorAll('#member-steps input:checked').length;
-    document.getElementById('member-progress').textContent = `${done} of ${steps.length} confirmed`;
-}
-
-async function copyMemberSteps(includeInvite = false) {
-    const input = document.getElementById('member-invite');
-    const link = includeInvite ? input.value.trim() : '';
-    // A user invite (/uinv/) joins the whole network. Accept only device shares.
-    if (includeInvite && !/^https:\/\/(?:login|console)\.tailscale\.com\/admin\/invite\/[a-zA-Z0-9_-]+$/.test(link)) {
-        hbToast('Paste the device share link from Machines, then try again.', 'error');
-        input.focus();
-        return;
-    }
-    const steps = Array.from(document.querySelectorAll('#member-steps label'), label => label.innerText);
     try {
-        await navigator.clipboard.writeText(['HomeBrain phone setup',
-            document.getElementById('member-network').textContent, link, ...steps].filter(Boolean).join('\n\n'));
-        if (includeInvite) input.value = '';
-        hbToast(includeInvite ? 'Invitation copied. Send it privately.' : 'Setup steps copied.');
+        await navigator.clipboard.writeText('HomeBrain phone setup\n\n' + steps.map((t, i) => `${i + 1}. ${t.filter(Boolean).join('\n')}`).join('\n\n'));
+        hbToast(noLink
+            ? 'Copied without a share link, for a person who already has access. For a new person, first make more links under Connectivity, Remote access.'
+            : 'Invitation copied. Send it to one person, and the password separately.');
     } catch {
-        hbToast('Clipboard unavailable. Select the setup steps and copy them manually.', 'error');
+        hbToast('Clipboard unavailable. Open the dashboard over https and try again.', 'error');
     }
 }
 
 function showMemberPairing(d) {
     hideServiceAdded();
-    document.getElementById('member-invite').value = '';
     const vault = d.services ? d.services.vault === 'ok' : d.vault;
     const home = d.services ? d.services.home === 'ok' : d.home;
     _memberSheet = {
@@ -2671,42 +2540,19 @@ function showMemberPairing(d) {
     document.getElementById('member-pair-who').textContent = _memberSheet.name;
     document.getElementById('member-secret').hidden = !d.password;
     document.getElementById('member-pass').textContent = d.password || '';
-    document.getElementById('member-mesh').hidden = !d.needs_mesh_app;
-    document.getElementById('member-network').textContent = d.needs_mesh_app
-        ? 'Install Tailscale, sign in with your own account and accept the share link. Keep Tailscale on and test with Wi-Fi off.'
-        : 'Connect to your home Wi-Fi. These addresses only work at home. Ask the owner for the HomeBrain certificate if needed.';
-    if (d.needs_mesh_app) {
-        document.getElementById('member-machine').textContent = new URL(d.url).hostname.split('.')[0];
-        checkMemberAccess();
-    }
-
-    const steps = document.getElementById('member-steps');
-    steps.replaceChildren();
-    function step(title, instruction, address, login) {
-        const row = document.createElement('label');
-        row.innerHTML = '<input type="checkbox"> <strong></strong><span></span>';
-        row.querySelector('strong').textContent = title;
-        row.querySelector('span').textContent = instruction;
-        if (address) {
-            const line = document.createElement('code');
-            line.textContent = address + ' · ' + login;
-            row.append(line);
-        }
-        steps.append(row);
-    }
-    step('Files', 'Sign in to Nextcloud and open a file or folder.', d.url, d.user);
-    if (d.qr) {
-        const qr = document.createElement('img');
-        qr.id = 'member-qr';
-        qr.alt = 'Nextcloud login QR code';
-        qr.src = d.qr;
-        steps.append(qr);
-        qr.insertAdjacentHTML('afterend', '<p class="hint">Or scan this code from the Nextcloud login screen.</p>');
-    }
-    step('Photos', 'In Nextcloud, enable Auto Upload for the camera folder. Take a photo and check it appears in Files.');
-    if (vault) step('Passwords', 'In Bitwarden, choose Self-hosted, enter the server URL, sign in and sync.', d.vault_url, d.vault_email);
-    if (home) step('Smart home', 'In Home Assistant, enter the address manually and check that your devices appear.', d.home_url, d.user);
-    updateMemberProgress();
+    const steps = _memberSheet.steps = [
+        ['Files', 'In the Nextcloud app, enter this address and sign in as ' + d.user + '. Then turn on Auto Upload for your photos.', d.url],
+    ];
+    if (d.needs_mesh_app) steps.unshift(['Private network',
+        'Install Tailscale, accept the share link in the invitation, and leave Tailscale on.', '']);
+    if (vault) steps.push(['Passwords', 'In the Bitwarden app, choose Self-hosted, enter this address and sign in as ' + d.vault_email + '.', d.vault_url]);
+    // Opens the Home Assistant app with the address filled in. The part after # never leaves the phone.
+    if (home) steps.push(['Smart home', 'Install the Home Assistant app, open this link and sign in as ' + d.user + '.',
+        'https://my.home-assistant.io/invite/#url=' + encodeURIComponent(d.home_url)]);
+    document.getElementById('member-steps').innerHTML = steps.map(([title, text, link]) =>
+        `<div class="row-item"><div class="row-main"><strong>${title}</strong><span class="row-meta">${escapeHtml(text)}</span>` +
+        (link ? `<code>${escapeHtml(link)}</code>` : '') + `</div></div>`).join('') +
+        (d.qr ? `<p class="hint">With the phone here, scan this in the Nextcloud app instead:</p><img id="member-qr" alt="Nextcloud login QR code" src="${d.qr}">` : '');
     document.getElementById('member-pair').hidden = false;
     document.getElementById('member-pair-title').focus({ preventScroll: true });
     document.getElementById('member-pair').scrollIntoView({ block: 'start' });
@@ -3862,16 +3708,12 @@ async function loadActivation() {
         if (!box) return;
         box.innerHTML = rows.map(s => {
             const skip = s.skip
-                ? `<button onclick="activationSkip('${s.skip}')">${escapeHtml(s.skip_cta || 'Skip')}</button>`
-                : '';
-            const extra = s.id === 'phone'
-                ? `<a class="link-out" href="/api/vault/local-ca">This box's certificate</a>`
+                ? `<button onclick="activationSkip('${s.skip}', '${escapeHtml(s.title)}', '${escapeHtml(s.skip_cost)}')">${escapeHtml(s.skip_cta || 'Skip')}</button>`
                 : '';
             return `<div class="row-item">
                 <div class="row-main">
                   <strong>${escapeHtml(s.title)}</strong>
                   <span class="row-meta">${escapeHtml(s.detail)}</span>
-                  ${extra}
                 </div>
                 <div class="row-actions">
                   <button class="btn-primary" onclick="return goTo('${s.tab}','${s.card}')">${escapeHtml(s.cta)}</button>
@@ -3885,17 +3727,8 @@ async function loadActivation() {
     }
 }
 
-async function activationSkip(step) {
-    const costs = {
-        offsite: 'If this box burns, the copy on it burns with it.',
-        phone: 'Phones will show a certificate warning and cannot back up photos.',
-    };
-    if (!await hbConfirm({
-        title: step === 'offsite' ? 'Skip off-site copy?' : 'Skip phone setup?',
-        body: costs[step] || '',
-        confirm: 'Skip',
-        danger: true,
-    })) return;
+async function activationSkip(step, title, cost) {
+    if (!await hbConfirm({ title: `Skip “${title}”?`, body: cost, confirm: 'Skip', danger: true })) return;
     try {
         const r = await fetch('/api/activation/skip', {
             method: 'POST', credentials: 'include',

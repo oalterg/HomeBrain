@@ -90,6 +90,7 @@ with sync_playwright() as pw:
     page.route("**/*", serve)
     page.goto("https://homebrain.local/")
     page.locator('[data-tab="settings"]').click()
+    page.locator("#owner-email-card > summary").click()
     message = page.locator("#em-msg")
 
     assert not calls and "email" not in client.get("/api/activation").get_data(as_text=True), "nobody has to do it"
@@ -111,6 +112,7 @@ with sync_playwright() as pw:
     # The code can take a while: the page still waits for it after a reload.
     page.reload()
     page.locator('[data-tab="settings"]').click()
+    page.locator("#owner-email-card > summary").click()
     page.get_by_text("Enter email code…", exact=True).click()
     expect(page.locator("#em-create-address")).to_have_text(address)
     page.locator("#em-create-code").fill("999999")

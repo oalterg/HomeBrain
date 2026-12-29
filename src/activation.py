@@ -20,7 +20,8 @@ ACTIVATION_FILE = os.path.join(STATE_DIR, "activation.json")
 
 SKIP_OFFSITE = "offsite"
 SKIP_PHONE = "phone"
-SKIPPABLE = (SKIP_OFFSITE, SKIP_PHONE)
+SKIP_REMOTE = "remote"
+SKIPPABLE = (SKIP_OFFSITE, SKIP_REMOTE, SKIP_PHONE)
 
 # Consequence-first copy. Buttons are verbs that exist on the dashboard.
 STEPS = {
@@ -70,21 +71,27 @@ STEPS = {
             "If this box burns, the copy on it burns with it."
         ),
     },
+    "remote": {
+        "id": "remote",
+        "title": "Turn on remote access",
+        "detail": "The apps then work away from home, and no phone needs this box's certificate.",
+        "cta": "Set up remote access",
+        "tab": "connectivity",
+        "card": "mesh-card",
+        "skip": SKIP_REMOTE,
+        "skip_cta": "Only at home",
+        "skip_cost": "The apps then work only on this network, and each phone needs this box's certificate.",
+    },
     "phone": {
         "id": "phone",
         "title": "Put this box on a phone",
-        "detail": (
-            "Nextcloud, Vault, and Home Assistant on a phone need this box's "
-            "certificate, and a household account — not admin."
-        ),
+        "detail": "Add each person, you too. Their invitation has every step.",
         "cta": "Add a phone",
         "tab": "household",
         "card": "household-card",
         "skip": SKIP_PHONE,
         "skip_cta": "I only use computers on this network",
-        "skip_cost": (
-            "Phones will show a certificate warning and cannot back up photos."
-        ),
+        "skip_cost": "No phone backs up its photos to this box.",
     },
 }
 
@@ -229,6 +236,7 @@ def payload(
     backup_scheduled: bool,
     offsite_enabled: bool,
     skips: dict | None,
+    remote_on: bool,
     phone_members: int,
     phone_with_device: int,
     phone_unknown: bool = False,
@@ -243,6 +251,8 @@ def payload(
         remaining.append(_step("backup"))
     if not offsite_enabled and not skips.get(SKIP_OFFSITE):
         remaining.append(_step("offsite"))
+    if not remote_on and not skips.get(SKIP_REMOTE):
+        remaining.append(_step("remote"))
     phone_done = bool(skips.get(SKIP_PHONE) or phone_with_device > 0)
     if not phone_done:
         remaining.append(_step("phone"))

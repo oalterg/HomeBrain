@@ -16,11 +16,7 @@ None of them is 443. The client binds <tailnet address>:<port> on the host
 for each one, and on 443 that stops Docker publishing Caddy on every address:
 the LAN names went dark on the first box this ran on.
 
-All four are reachable only from devices on the owner's network. A public
-address (Funnel) was built and taken out before release: it put three login
-pages on the internet, and its name lives in a DNS zone Tailscale controls.
-publish() turns a public address OFF if it finds one, and status() still
-reports one, so a box where the owner switched it on by hand says so.
+All four are reachable only from devices on the owner's network.
 
 Everything that touches the outside world goes through run(), which tests
 replace. See scripts/tests/test_mesh.py.
@@ -34,7 +30,10 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import time
+
+import requests
 
 from names import NAMES
 
@@ -60,6 +59,9 @@ IDENTITY_FILE = "/var/lib/homebrain/mesh_identity.state"
 # keeps them from asking again. A device that signs in anew gets a new key.
 DENIED_FILE = "/var/lib/homebrain/mesh_denied.json"
 
+# Share links from setup() that nobody has yet.
+INVITES_FILE = "/var/lib/homebrain/mesh_invites.json"
+
 # Printed when a feature is switched off for the owner's network. The CLI then
 # either waits or exits 0 (cmd/tailscale/cli enableFeatureInteractive), so the
 # link — not the exit code — is the signal.
@@ -67,6 +69,10 @@ _ENABLE_URL = re.compile(r"https://login\.tailscale\.com/\S+")
 _SECRET = re.compile(r"disablement-secret:[0-9A-Fa-f]+")
 _NODEKEY = re.compile(r"^nodekey:[0-9a-f]{64}$")
 _TLPUB = re.compile(r"^tlpub:[0-9a-f]{64}$")
+_TOKEN = re.compile(r"^tskey-api-[A-Za-z0-9]+-[A-Za-z0-9]+$")
+
+# Share links made at setup. Unused ones expire after 30 days.
+INVITES = 5
 
 
 def run(argv, timeout=20):
@@ -132,18 +138,10 @@ def host_port(dns_name, app):
     return f"{dns_name}:{APPS[app][0]}"
 
 
-def _published(serve):
-    """{port: is_public} from `tailscale serve status --json`."""
-    out = {}
-    serve = serve or {}
-    funnel = serve.get("AllowFunnel") or {}
-    for port in (serve.get("TCP") or {}):
-        try:
-            p = int(port)
-        except (TypeError, ValueError):
-            continue
-        out[p] = any(k.endswith(f":{p}") and v for k, v in funnel.items())
-    return out
+def _published():
+    """The ports this box publishes, from `tailscale serve status --json`."""
+    serve = _json(["serve", "status", "--json"]) or {}
+    return sorted(int(port) for port in serve.get("TCP") or {})
 
 
 def status():
@@ -177,14 +175,13 @@ def status():
         "key_expiry": me.get("KeyExpiry") or "",
         "carried": carried,
         "lock": {"enabled": False, "signed": False, "pending": []},
-        "published": {},
-        "public": False,
+        "published": [],
     }
     if state != "running":
         return out
 
     lock = _json(["lock", "status", "--json"]) or {}
-    denied = _denied()
+    denied = _load(DENIED_FILE)
     out["lock"] = {
         "enabled": bool(lock.get("Enabled")),
         # This box's own key is signed. False on a locked network means the
@@ -201,9 +198,7 @@ def status():
             if _NODEKEY.match(p.get("NodeKey") or "")
         ],
     }
-    published = _published(_json(["serve", "status", "--json"]))
-    out["published"] = {str(p): pub for p, pub in sorted(published.items())}
-    out["public"] = any(published.get(port) for port, _ in APPS.values())
+    out["published"] = _published()
     out["urls"] = urls(dns_name)
     out["short_urls"] = short_urls(dns_name)
     return out
@@ -232,9 +227,8 @@ def household_rule():
 def household():
     """Who else reaches this box, and whether the rules keep them to the apps.
 
-    Read from the box's own view of the network. HomeBrain holds no key for
-    the owner's account, so it can check the rules but not write them, and it
-    cannot see a share link until someone has accepted it.
+    Read from the box's own view of the network, because the box keeps no key
+    for the owner's account after setup().
 
     limited: True when nothing but the three app ports is open to a device
     that is not the owner's; None when the rules could not be read.
@@ -326,14 +320,92 @@ def connect():
     return {"error": (out.strip().splitlines() or ["No sign-in link was offered."])[-1][:200]}
 
 
+def _api(token, method, path, body=None, **headers):
+    """One call to the Tailscale API. Raises requests.RequestException."""
+    r = requests.request(method, f"https://api.tailscale.com/api/v2/{path}", json=body,
+                         headers={"Authorization": f"Bearer {token}", **headers}, timeout=20)
+    r.raise_for_status()
+    return r.json() if r.content else None
+
+
+def setup(token):
+    """Do everything the owner would otherwise do in the Tailscale console.
+
+    token is an API access token the owner made for this. It can change their
+    whole network, so it is used here, deleted at Tailscale, and never stored.
+    Safe to repeat: a second run only adds share links.
+
+    Returns {} or {"error"}.
+    """
+    if not _TOKEN.match(token or ""):
+        return {"error": "That is not a Tailscale API access token. It starts with tskey-api-."}
+    try:
+        return _setup(token)
+    except requests.HTTPError as e:
+        if e.response.status_code == 401:
+            return {"error": "Tailscale does not accept this key. Make a new one."}
+        logging.warning("private network setup: %s", e)
+        return {"error": f"Tailscale refused a step ({e.response.status_code}). Try again."}
+    except requests.RequestException:
+        return {"error": "Tailscale could not be reached. Check the internet connection."}
+    finally:
+        try:
+            _api(token, "DELETE", f"tailnet/-/keys/{token.split('-')[2]}")
+        except requests.RequestException as e:
+            logging.warning("private network setup: could not delete the key: %s", e)
+
+
+def _setup(token):
+    me = _json(["status", "--json"]) or {}
+    if me.get("BackendState") != "Running":
+        key = _api(token, "POST", "tailnet/-/keys", {
+            "capabilities": {"devices": {"create": {"preauthorized": True}}},
+            "expirySeconds": 600})["key"]
+        # From a file: arguments are visible to every process on the box.
+        with tempfile.NamedTemporaryFile("w") as f:
+            f.write(key)
+            f.flush()
+            rc, out = run(["up", f"--hostname={HOSTNAME}", f"--auth-key=file:{f.name}",
+                           "--timeout=60s"], timeout=70)
+        if rc != 0:
+            return {"error": ((out or "").strip().splitlines() or ["Could not join."])[-1][:200]}
+        me = _json(["status", "--json"]) or {}
+    # 404 when the key belongs to another network than the box.
+    device = "device/" + me["Self"]["ID"]
+    _api(token, "POST", f"{device}/key", {"keyExpiryDisabled": True})
+    _api(token, "PATCH", "tailnet/-/settings", {"httpsEnabled": True})
+    try:
+        # Only over the policy Tailscale made: never over the owner's own rules.
+        _api(token, "POST", "tailnet/-/acl", json.loads(household_rule()), **{"If-Match": '"ts-default"'})
+    except requests.HTTPError as e:
+        if e.response.status_code != 412:
+            raise
+        # The dashboard says when the owner's rules let people past the apps.
+    res = publish()
+    if res.get("error"):
+        return res
+    made = _api(token, "POST", f"{device}/device-invites", [{}] * INVITES)
+    _save(INVITES_FILE, _load(INVITES_FILE)
+          + [{"url": i["inviteUrl"], "made": time.time()} for i in made])
+    return {}
+
+
+def take_invite():
+    """A share link nobody has yet, or "". Each works once, and Tailscale
+    drops an unused one after 30 days."""
+    links = [i for i in _load(INVITES_FILE) if time.time() - i["made"] < 29 * 86400]
+    link = links.pop(0)["url"] if links else ""
+    _save(INVITES_FILE, links)
+    return link
+
+
 def publish():
     """Publish the three apps and the dashboard on the box's name, private.
 
-    `serve` on a port that has a public address takes it away. Returns
-    {"ok": True} or {"error", "enable_url"} — the link is the page where the
+    Returns {"ok": True} or {"error", "enable_url"} — the link is the page where the
     owner switches HTTPS on for their network.
     """
-    before = _published(_json(["serve", "status", "--json"]))
+    before = _published()
     was_on = bool(before)
     wanted = list(APPS.values()) + [DASHBOARD]
     # Anything else this box still publishes is from an earlier layout.
@@ -346,9 +418,9 @@ def publish():
             return _publish_failed(bad, was_on)
 
     # Trust what the daemon reports, not our exit codes.
-    got = _published(_json(["serve", "status", "--json"]))
+    got = _published()
     for port, _target in wanted:
-        if got.get(port) is not False:
+        if port not in got:
             return _publish_failed({"error": f"Port {port} did not come up on the "
                                              "private network."}, was_on)
     return {"ok": True}
@@ -405,12 +477,17 @@ def lock_sign(nodekey):
     return {"ok": True}
 
 
-def _denied():
+def _load(path):
     try:
-        with open(DENIED_FILE) as f:
+        with open(path) as f:
             return json.load(f)
     except (OSError, ValueError):
         return []
+
+
+def _save(path, items):
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(items, f)
 
 
 def lock_deny(nodekey):
@@ -420,9 +497,8 @@ def lock_deny(nodekey):
     if nodekey not in waiting:
         return {"error": "That device is no longer waiting."}
     # Keys that are no longer waiting drop out here, so the list cannot grow.
-    keep = [k for k in _denied() if k in waiting and k != nodekey]
-    with open(DENIED_FILE, "w") as f:
-        json.dump(keep + [nodekey], f)
+    keep = [k for k in _load(DENIED_FILE) if k in waiting and k != nodekey]
+    _save(DENIED_FILE, keep + [nodekey])
     return {"ok": True}
 
 
@@ -454,7 +530,7 @@ def approve_shared():
     approval. The owner's own new devices, which reach everything, still wait.
     Returns how many were approved."""
     lock = _json(["lock", "status", "--json"]) or {}
-    denied = _denied()
+    denied = _load(DENIED_FILE)
     waiting = [p for p in lock.get("FilteredPeers") or []
                if lock.get("NodeKeySigned") and p.get("NodeKey") not in denied]
     if not waiting:
@@ -486,6 +562,9 @@ def disconnect():
     if rc not in (0, 127) and "not logged in" not in (out or "").lower() \
             and "logged out" not in (out or "").lower():
         return {"error": ((out or "").strip().splitlines() or ["failed"])[-1][:200]}
+    # They share the device that just left the network.
+    if os.path.exists(INVITES_FILE):
+        os.remove(INVITES_FILE)
     return {"ok": True}
 
 
@@ -497,8 +576,8 @@ def health(st=None):
     if st["lock"]["enabled"] and not st["lock"]["signed"]:
         return False, "This box is locked out of the private network and needs signing."
     missing = [name for name, (port, _t) in APPS.items()
-               if str(port) not in st["published"]]
-    if str(DASHBOARD[0]) not in st["published"]:
+               if port not in st["published"]]
+    if DASHBOARD[0] not in st["published"]:
         missing.append("dashboard")
     if missing:
         return False, "Not published: " + ", ".join(missing) + "."

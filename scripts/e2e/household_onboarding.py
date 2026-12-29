@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
+import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -48,6 +49,9 @@ network = {"BackendState": "Running", "Self": {"UserID": 1, "TailscaleIPs": ["10
            "Peer": {"phone": {"UserID": 2, "ShareeNode": True}}}
 netmap = {"UserProfiles": {"2": {"DisplayName": "Alex T"}}}
 hb.mesh._json = lambda args, **kwargs: network if args[0] == "status" else netmap
+link = "https://login.tailscale.com/admin/invite/device"
+hb.mesh.INVITES_FILE = os.path.join(root.name, "invites.json")
+hb.mesh._save(hb.mesh.INVITES_FILE, [{"url": link + n, "made": time.time()} for n in "12"])
 devices = [{"name": "Alex phone", "id": 8, "last_activity": 1}]
 
 
@@ -59,7 +63,7 @@ def serve(route):
     if path == "/api/household/members/alex/devices/8" and req.method == "DELETE":
         devices.clear()
         return route.fulfill(json={"status": "ok"})
-    if path in ("/", "/api/household/members", "/api/mesh/household") or path.startswith("/static/"):
+    if path in ("/", "/api/household/members", "/api/mesh/invite") or path.startswith("/static/"):
         response = client.open(path, method=req.method, base_url="https://homebrain.local",
                                json=req.post_data_json if req.method == "POST" else None)
         return route.fulfill(status=response.status_code, body=response.data,
@@ -77,34 +81,28 @@ with sync_playwright() as pw:
     page.locator('[data-tab="household"]').click()
     page.get_by_text("Set up phone", exact=True).click(timeout=4000)
     guide = page.locator("#member-pair")
-    for port in (9443, 8443, 10000):
+    for port in (9443, 8443):
         expect(guide).to_contain_text(f"https://{domain}:{port}")
+    expect(guide).to_contain_text("my.home-assistant.io/invite/#url=https%3A%2F%2Fbox.test.ts.net%3A10000")
     expect(guide).not_to_contain_text("https://vault-homebrain.local")
-    expect(guide.locator("#member-qr")).to_be_hidden()
-    expect(guide).to_contain_text("Could not verify the access rule")
-    expect(guide.locator("#member-invite")).to_be_hidden()
+    expect(guide.locator("#member-qr")).to_have_count(0)
+    copy = guide.get_by_text("Copy invitation", exact=True)
+    # No share link leaves the box until the rule keeps people to the apps.
+    copy.click()
+    expect(page.get_by_text("The access rule is not confirmed")).to_be_visible()
+    page.get_by_label("Dismiss").click()
     rule = {"SrcIPs": ["100.64.0.2"], "DstPorts": [{"Ports": {"First": 0, "Last": 65535}}]}
     netmap["PacketFilterRules"] = [rule]
-    guide.get_by_text("Check access", exact=True).click()
-    expect(guide).to_contain_text("Check the access rule")
-    expect(guide.locator("#member-invite")).to_be_hidden()
+    copy.click()
+    expect(page.get_by_text("The access rule is not confirmed")).to_have_count(1)
+    page.get_by_label("Dismiss").first.click()
+    assert len(hb.mesh._load(hb.mesh.INVITES_FILE)) == 2
     rule["DstPorts"] = [{"Ports": {"First": port, "Last": port}} for port in (9443, 8443, 10000)]
-    guide.get_by_text("Check access", exact=True).click()
-    expect(guide).to_contain_text("Alex T")
-    invite = guide.locator("#member-invite")
-    invite.fill("https://login.tailscale.com/uinv/network")
-    guide.get_by_text("Copy invitation", exact=True).click()
-    expect(invite).to_be_focused()
-    url = "https://login.tailscale.com/admin/invite/device"
-    invite.fill(url)
-    guide.get_by_text("Copy invitation", exact=True).click()
-    expect(invite).to_have_value("")
+    copy.click()
+    expect(page.get_by_text("Invitation copied").last).to_be_visible()
     message = page.evaluate("navigator.clipboard.readText()")
-    assert message.count(url) == 1 and "alex@homebrain.local" in message and ":4443" not in message
+    assert message.count(link + "1") == 1 and "alex@homebrain.local" in message and ":4443" not in message
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    for box in guide.get_by_role("checkbox").all():
-        box.check()
-    expect(guide).to_contain_text("4 of 4 confirmed")
     guide.get_by_text("Close", exact=True).click()
     page.get_by_text("Storage & devices", exact=True).click()
     page.get_by_text("Lost a phone?", exact=True).click()
@@ -120,16 +118,24 @@ with sync_playwright() as pw:
     page.locator("#member-svc-home").check()
     page.get_by_text("Add member", exact=True).click()
     expect(guide).to_contain_text("one-time-secret")
-    invite.fill(url)
-    guide.get_by_text("Copy invitation", exact=True).click()
-    expect(invite).to_have_value("")
+    page.evaluate("navigator.clipboard.writeText('')")
+    copy.click()
+    page.wait_for_function("navigator.clipboard.readText().then(t => t.includes('sam'))")
     message = page.evaluate("navigator.clipboard.readText()")
-    assert message.count(url) == 1 and "one-time-secret" not in message and "data:image" not in message
+    assert message.count(link + "2") == 1 and "one-time-secret" not in message and "data:image" not in message
     assert "sam@homebrain.local" in message and message.count(domain) == 3
     with page.expect_download() as download:
         guide.get_by_text("Save sheet", exact=True).click()
     sheet = download.value.path().read_text()
-    assert "one-time-secret" in sheet and sheet.count(domain) == 3 and url not in sheet
+    assert "one-time-secret" in sheet and sheet.count(domain) == 3 and link not in sheet
+    guide.get_by_text("Close", exact=True).click()
+
+    # No link left, as after an update: the steps still help with a new phone.
+    page.get_by_text("Set up phone", exact=True).first.click()
+    copy.click()
+    expect(page.get_by_text("Copied without a share link")).to_be_visible()
+    message = page.evaluate("navigator.clipboard.readText()")
+    assert link not in message and "the account that has access" in message and message.count(domain) == 3
     guide.get_by_text("Close", exact=True).click()
 
     env.pop("MESH_DOMAIN")
@@ -139,8 +145,8 @@ with sync_playwright() as pw:
     expect(guide).to_contain_text("one-time-secret")
     expect(guide.locator("#member-qr")).to_be_visible()
     expect(guide).not_to_contain_text("Tailscale")
-    expect(guide.get_by_role("checkbox")).to_have_count(2)
-    guide.get_by_text("Copy setup steps", exact=True).click()
+    copy.click()
+    page.wait_for_function("navigator.clipboard.readText().then(t => t.includes('as jo'))")
     steps = page.evaluate("navigator.clipboard.readText()")
     assert "Auto Upload" in steps and "jo" in steps and "one-time-secret" not in steps
     guide.get_by_text("Close", exact=True).click()
