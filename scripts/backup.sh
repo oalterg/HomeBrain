@@ -54,6 +54,31 @@ flock -n 200 || die "Backup is already running."
 # but ensure we have a fallback or cleaner error if mount fails.
 STAGING_BASE="$BACKUP_MOUNTDIR"
 
+# The assistant is paused while its files are copied, not stopped: a stop cuts
+# off the reply it is writing, maybe the one that started this backup.
+# `suspend` waits until it is idle and then holds new messages in their queue.
+# If nobody resumes it, the pause ends by itself after two minutes.
+OPENCLAW_PAUSE=""
+pause_openclaw() {
+    local out
+    command -v openclaw &>/dev/null || return 0
+    run_as_admin systemctl --user is-active --quiet openclaw-gateway || return 0
+    log_info "Pausing the assistant (waits up to 2 minutes for a running reply)..."
+    out=$(run_as_admin timeout 180 openclaw gateway suspend --wait 120 --json 2>&1) || true
+    OPENCLAW_PAUSE=$(sed -n 's/.*"suspensionId": *"\([^"]*\)".*/\1/p' <<< "$out")
+    [[ -n "$OPENCLAW_PAUSE" ]] && return 0
+    out=$(grep -o '"message": *"[^"]*"' <<< "$out" || tail -c 300 <<< "$out")
+    log_warn "The assistant could not be paused, so its files are copied while it runs: $(tr '\n' ' ' <<< "$out")"
+}
+# Fails if the pause had already ended.
+resume_openclaw() {
+    [[ -n "$OPENCLAW_PAUSE" ]] || return 0
+    local out
+    out=$(run_as_admin timeout 60 openclaw gateway resume "$OPENCLAW_PAUSE" --json 2>&1) || true
+    OPENCLAW_PAUSE=""
+    [[ "$out" =~ \"resumed\":\ *true ]]
+}
+
 # TRAP to ensure cleanup and maintenance mode is turned off on exit/error
 cleanup() {
     log_info "Cleaning up..."
@@ -70,12 +95,8 @@ cleanup() {
     if [[ -n "${VAULT_CID:-}" ]]; then
         docker start "$VAULT_CID" >/dev/null 2>&1 || true
     fi
-    # The agent is stopped for the snapshot too. A run that failed or was
-    # killed before the restart below left it down until someone noticed.
-    if [[ "${OPENCLAW_STOPPED:-false}" == "true" ]]; then
-        sudo -u "${HOMEBRAIN_USER}" openclaw daemon start >/dev/null 2>&1 || true
-    fi
-    
+    resume_openclaw || true
+
     # Remove staging directory safely
     if [[ -n "${STAGING_DIR:-}" && -d "$STAGING_DIR" ]]; then
         rm -rf "$STAGING_DIR"
@@ -256,98 +277,12 @@ fi
 
 # The box's place on the owner's private network (common.sh).
 capture_mesh_identity "$STAGING_DIR" "$ENCRYPT"
-# 5. Stop Services / Enable Maintenance Mode
-log_info "Preparing services..."
-
-# Stop OpenClaw daemon for consistent snapshot
-if [[ "${HAS_GPU:-false}" == "true" ]] && command -v openclaw &>/dev/null; then
-    log_info "Stopping OpenClaw daemon for consistent backup..."
-    OPENCLAW_STOPPED=true
-    timeout 10 sudo -u "${HOMEBRAIN_USER}" openclaw daemon stop 2>/dev/null \
-        || log_warn "OpenClaw daemon stop timed out — backup may be inconsistent"
-fi
-
-set_maintenance_mode "--on"
-
-# 6. Database Dump (full + system)
-if [[ "$STRATEGY" != "data_only" && -n "$DB_CID" ]]; then
-    log_info "Dumping Nextcloud Database..."
-
-    # Health check first
-    docker run --rm \
-        --network container:"$DB_CID" \
-        -e MYSQL_PWD="$MYSQL_PASSWORD" \
-        mysql:8 \
-        mysqladmin -h 127.0.0.1 -u "$MYSQL_USER" ping >/dev/null || die "Database is not responding."
-
-# Then dump (clean output)
-    docker run --rm \
-        --network container:"$DB_CID" \
-        -e MYSQL_PWD="$MYSQL_PASSWORD" \
-        mysql:8 \
-        mysqldump --column-statistics=0 -h 127.0.0.1 -u "$MYSQL_USER" "$MYSQL_DATABASE" \
-        > "$STAGING_DIR/nc_db/nextcloud.sql" || die "Database dump failed."
-
-    # Verify dump is not empty
-    if [ ! -s "$STAGING_DIR/nc_db/nextcloud.sql" ]; then
-        die "Database dump created but file is empty. Backup aborted."
-    fi
-fi
-
-# 6.5 Nextcloud Apps (full + system - To backup installed apps like Passwords)
-if [[ "$STRATEGY" != "data_only" && -n "$NC_CID" ]]; then
-    log_info "Syncing Nextcloud Custom User Apps..."
-
-    # 1. Identify the volume mounted at /var/www/html
-    NC_VOL=$(docker inspect "$NC_CID" --format '{{ range .Mounts }}{{ if eq .Destination "/var/www/html" }}{{ .Name }}{{ end }}{{ end }}')
-    
-    # 2. Backup only /custom_apps
-    # We mount the whole html volume to /volume, then copy /volume/custom_apps
-    docker run --rm -v "${NC_VOL}:/volume:ro" -v "$STAGING_DIR/nc_apps":/backup alpine \
-        sh -c "if [ -d /volume/custom_apps ]; then cp -a /volume/custom_apps/. /backup/; fi" || die "NC Apps backup failed."
-fi
-
-# 7. Nextcloud Data (Rsync host path — skipped for system snapshots)
-# The "replica" account holds another HomeBrain's off-site archives — backing
-# those up again would double every backup with data the other box already owns.
-if [[ "$STRATEGY" != "system" ]]; then
-    log_info "Syncing Nextcloud Data..."
-    rsync -a --delete --exclude=/replica/ "$NEXTCLOUD_DATA_DIR"/ "$STAGING_DIR/nc_data/" || die "NC Data Sync failed."
-else
-    rmdir "$STAGING_DIR/nc_data" 2>/dev/null || true
-fi
-
-# 8. Nextcloud Config (Helper Container - full + system)
-if [[ "$STRATEGY" != "data_only" && -n "$NC_CID" ]]; then
-    log_info "Syncing Nextcloud Config..."
-    NC_VOL=$(docker inspect "$NC_CID" --format '{{ range .Mounts }}{{ if eq .Destination "/var/www/html" }}{{ .Name }}{{ end }}{{ end }}')
-    docker run --rm -v "${NC_VOL}:/volume:ro" -v "$STAGING_DIR/nc_config":/backup alpine \
-        sh -c "cp -a /volume/config/. /backup/" || die "NC Config backup failed."
-fi
-
-# 9. Home Assistant Config (Helper Container - All Strategies)
-# Stop only for this copy. Holding HA down across the Nextcloud rsync (the old
-# order) left it stopped for minutes, and a rotation's detached backup made
-# that look like "change password and Home Assistant dies".
-if [[ -n "$HA_CID" ]]; then
-    log_info "Stopping Home Assistant for a consistent snapshot..."
-    docker stop "$HA_CID"
-    log_info "Syncing Home Assistant Config..."
-    # We use --volumes-from because HA uses a named volume, not a bind mount.
-    # The container is stopped; the volume is still mountable from its ID.
-    if ! docker run --rm --volumes-from "$HA_CID" \
-        -v "$STAGING_DIR/ha_config":/backup \
-        alpine sh -c "cp -a /config/. /backup/"; then
-        docker start "$HA_CID" >/dev/null 2>&1 || true
-        die "HA Config backup failed."
-    fi
-    log_info "Restarting Home Assistant..."
-    docker start "$HA_CID" || log_warn "Failed to restart Home Assistant — start it from the dashboard if it stays down."
-fi
-
 # ── OpenClaw Config & Workspace ─────────────────────────────────────────────
+# Before Nextcloud's maintenance mode, so that waiting for a reply to finish
+# does not keep everyone's files offline.
 if [[ "${HAS_GPU:-false}" == "true" ]]; then
     OPENCLAW_DIR="${HOMEBRAIN_HOME}/.openclaw"
+    pause_openclaw
 
     # Always back up config file
     if [[ -f "${OPENCLAW_DIR}/openclaw.json" ]]; then
@@ -433,6 +368,89 @@ if [[ "${HAS_GPU:-false}" == "true" ]]; then
             log_warn "OpenClaw workspace directory not found — skipping."
         fi
     fi
+
+    resume_openclaw || log_warn "The assistant's pause ended before all its files were copied."
+fi
+
+# 5. Stop Services / Enable Maintenance Mode
+log_info "Preparing services..."
+
+set_maintenance_mode "--on"
+
+# 6. Database Dump (full + system)
+if [[ "$STRATEGY" != "data_only" && -n "$DB_CID" ]]; then
+    log_info "Dumping Nextcloud Database..."
+
+    # Health check first
+    docker run --rm \
+        --network container:"$DB_CID" \
+        -e MYSQL_PWD="$MYSQL_PASSWORD" \
+        mysql:8 \
+        mysqladmin -h 127.0.0.1 -u "$MYSQL_USER" ping >/dev/null || die "Database is not responding."
+
+# Then dump (clean output)
+    docker run --rm \
+        --network container:"$DB_CID" \
+        -e MYSQL_PWD="$MYSQL_PASSWORD" \
+        mysql:8 \
+        mysqldump --column-statistics=0 -h 127.0.0.1 -u "$MYSQL_USER" "$MYSQL_DATABASE" \
+        > "$STAGING_DIR/nc_db/nextcloud.sql" || die "Database dump failed."
+
+    # Verify dump is not empty
+    if [ ! -s "$STAGING_DIR/nc_db/nextcloud.sql" ]; then
+        die "Database dump created but file is empty. Backup aborted."
+    fi
+fi
+
+# 6.5 Nextcloud Apps (full + system - To backup installed apps like Passwords)
+if [[ "$STRATEGY" != "data_only" && -n "$NC_CID" ]]; then
+    log_info "Syncing Nextcloud Custom User Apps..."
+
+    # 1. Identify the volume mounted at /var/www/html
+    NC_VOL=$(docker inspect "$NC_CID" --format '{{ range .Mounts }}{{ if eq .Destination "/var/www/html" }}{{ .Name }}{{ end }}{{ end }}')
+    
+    # 2. Backup only /custom_apps
+    # We mount the whole html volume to /volume, then copy /volume/custom_apps
+    docker run --rm -v "${NC_VOL}:/volume:ro" -v "$STAGING_DIR/nc_apps":/backup alpine \
+        sh -c "if [ -d /volume/custom_apps ]; then cp -a /volume/custom_apps/. /backup/; fi" || die "NC Apps backup failed."
+fi
+
+# 7. Nextcloud Data (Rsync host path — skipped for system snapshots)
+# The "replica" account holds another HomeBrain's off-site archives — backing
+# those up again would double every backup with data the other box already owns.
+if [[ "$STRATEGY" != "system" ]]; then
+    log_info "Syncing Nextcloud Data..."
+    rsync -a --delete --exclude=/replica/ "$NEXTCLOUD_DATA_DIR"/ "$STAGING_DIR/nc_data/" || die "NC Data Sync failed."
+else
+    rmdir "$STAGING_DIR/nc_data" 2>/dev/null || true
+fi
+
+# 8. Nextcloud Config (Helper Container - full + system)
+if [[ "$STRATEGY" != "data_only" && -n "$NC_CID" ]]; then
+    log_info "Syncing Nextcloud Config..."
+    NC_VOL=$(docker inspect "$NC_CID" --format '{{ range .Mounts }}{{ if eq .Destination "/var/www/html" }}{{ .Name }}{{ end }}{{ end }}')
+    docker run --rm -v "${NC_VOL}:/volume:ro" -v "$STAGING_DIR/nc_config":/backup alpine \
+        sh -c "cp -a /volume/config/. /backup/" || die "NC Config backup failed."
+fi
+
+# 9. Home Assistant Config (Helper Container - All Strategies)
+# Stop only for this copy. Holding HA down across the Nextcloud rsync (the old
+# order) left it stopped for minutes, and a rotation's detached backup made
+# that look like "change password and Home Assistant dies".
+if [[ -n "$HA_CID" ]]; then
+    log_info "Stopping Home Assistant for a consistent snapshot..."
+    docker stop "$HA_CID"
+    log_info "Syncing Home Assistant Config..."
+    # We use --volumes-from because HA uses a named volume, not a bind mount.
+    # The container is stopped; the volume is still mountable from its ID.
+    if ! docker run --rm --volumes-from "$HA_CID" \
+        -v "$STAGING_DIR/ha_config":/backup \
+        alpine sh -c "cp -a /config/. /backup/"; then
+        docker start "$HA_CID" >/dev/null 2>&1 || true
+        die "HA Config backup failed."
+    fi
+    log_info "Restarting Home Assistant..."
+    docker start "$HA_CID" || log_warn "Failed to restart Home Assistant — start it from the dashboard if it stays down."
 fi
 
 # Serialize only the vault/escrow snapshot, not the long Nextcloud copy,
@@ -508,14 +526,6 @@ if [[ -n "$HA_CID" ]]; then
     docker start "$HA_CID" || log_warn "Home Assistant did not restart — the backup continues."
 fi
 set_maintenance_mode "--off"
-
-# Restart OpenClaw daemon
-if [[ "${HAS_GPU:-false}" == "true" ]] && command -v openclaw &>/dev/null; then
-    log_info "Restarting OpenClaw daemon..."
-    sudo -u "${HOMEBRAIN_USER}" openclaw daemon start 2>/dev/null \
-        || log_warn "OpenClaw daemon restart failed after backup — restart manually if needed"
-    OPENCLAW_STOPPED=false
-fi
 
 # 11. Compress (+ encrypt)
 if [[ "$ENCRYPT" == "true" ]]; then

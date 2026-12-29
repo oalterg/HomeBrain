@@ -50,6 +50,29 @@ hold_power_lock() {
     flock -sn 197 || die "Nighttime shutdown is starting; retry after the box wakes."
 }
 
+# Run a command as the HomeBrain OS user with systemd user session environment.
+# Required for openclaw daemon/gateway which uses systemd user services.
+run_as_admin() {
+    local hb_uid
+    hb_uid=$(id -u "${HOMEBRAIN_USER}")
+    # Ensure linger is enabled (allows user services without login)
+    loginctl enable-linger "${HOMEBRAIN_USER}" 2>/dev/null || true
+    # Ensure runtime dir exists
+    mkdir -p "/run/user/${hb_uid}" 2>/dev/null || true
+    chown "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "/run/user/${hb_uid}" 2>/dev/null || true
+    # From a directory the admin user can enter. Run by hand via sudo, the
+    # caller's cwd is often a home directory it cannot, and OpenClaw's node
+    # then fails to spawn systemctl (EACCES): `daemon install` and doctor's
+    # gateway ownership check both break.
+    (
+        cd / || exit
+        sudo -u "${HOMEBRAIN_USER}" \
+            XDG_RUNTIME_DIR="/run/user/${hb_uid}" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${hb_uid}/bus" \
+            "$@"
+    )
+}
+
 # --- Downgrade Protection ---
 # HomeBrain's update path is one-way. Two things make a downgrade unsafe:
 #   1. Nextcloud migrates its data + config version forward the first time a
