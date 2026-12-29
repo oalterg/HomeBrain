@@ -44,6 +44,7 @@ from flask import jsonify, request, session
 import activation
 import household
 import household_agents
+import locks
 import names
 import recovery
 
@@ -973,9 +974,8 @@ def connect_own_services(again: bool = False) -> bool:
     """Connect the owner's agent to the files and the Home Assistant of this
     box. Once only: what the owner disconnects later stays off, unless they
     ask for it with `again`. True when nothing is left to do."""
-    import fcntl
     with open("/tmp/homebrain-own-services.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        locks.wait_for_lock(lock)
         env = _read_env()
         if env.get("AGENT_SERVICES_CONNECTED") == "true" and not again:
             return True
