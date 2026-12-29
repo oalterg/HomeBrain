@@ -389,10 +389,7 @@ TOOLS = [
          },
      }},
     {"name": "vault.reveal",
-     "description": (
-         "Get an item's username and password, to sign in for the user. "
-         "Never write the password in a chat."
-     ),
+     "description": "Get an item's username and password, to sign in for the user.",
      "inputSchema": {
          "type": "object",
          "properties": {
