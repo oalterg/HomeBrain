@@ -45,6 +45,8 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mcp_common import (  # noqa: E402
@@ -57,6 +59,32 @@ VAULT_SESSION_FILE = os.environ.get(
     "VAULT_SESSION_FILE",
     os.path.expanduser("~/.openclaw/vault.session"),
 )
+
+
+# The household member whose vault this is, or "" for the admin's.
+VAULT_PERSON = os.environ.get("VAULT_PERSON", "")
+
+
+def _open() -> dict | None:
+    """Have HomeBrain open the member's vault. Returns an error body or None."""
+    if not VAULT_PERSON:
+        return unavailable("vault is locked — homebrain.settings vault_unlock opens it")
+    try:
+        with open(os.environ["HOMEBRAIN_SELF_TOKEN_FILE"]) as f:
+            token = f.read().strip()
+        req = urllib.request.Request(
+            os.environ["HOMEBRAIN_BASE_URL"] + "/api/integrations/self/vault/unlock",
+            data=json.dumps({"person": VAULT_PERSON}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=180).close()
+        return None
+    except urllib.error.HTTPError as e:
+        try:
+            return unavailable(json.loads(e.read())["error"])
+        except (ValueError, KeyError):
+            return unavailable(f"The vault does not open (HTTP {e.code}).")
+    except (KeyError, OSError) as e:
+        return unavailable(f"HomeBrain does not answer: {e}")
 
 
 def _read_session() -> str | None:
@@ -86,20 +114,22 @@ def _bw(*args: str, session: str | None = None) -> tuple[int, str, str]:
         return 124, "", "bw command timed out"
 
 
+def _unlocked(session: str | None) -> bool:
+    if not session:
+        return False
+    rc, out, _ = _bw("status", session=session)
+    try:
+        return rc == 0 and json.loads(out).get("status") == "unlocked"
+    except json.JSONDecodeError:
+        return False
+
+
 def _session_or_unavail() -> tuple[str | None, dict | None]:
     session = _read_session()
-    if not session:
-        return None, unavailable(
-            "vault is locked — homebrain.settings vault_unlock opens it")
-    rc, out, _ = _bw("status", session=session)
-    if rc != 0:
-        return None, unavailable("vault status check failed")
-    try:
-        if json.loads(out).get("status") != "unlocked":
-            return None, unavailable(
-                "vault is locked — homebrain.settings vault_unlock opens it")
-    except json.JSONDecodeError:
-        return None, unavailable("could not parse vault status")
+    if not _unlocked(session):
+        if problem := _open():
+            return None, problem
+        session = _read_session()
     return session, None
 
 
@@ -120,17 +150,7 @@ def _sync(session: str) -> None:
 # ---------------------------------------------------------------------------
 
 def t_status(_args: dict) -> dict:
-    session = _read_session()
-    if not session:
-        return ok(unlocked=False, url=VAULT_URL)
-    rc, out, _ = _bw("status", session=session)
-    unlocked = False
-    if rc == 0:
-        try:
-            unlocked = json.loads(out).get("status") == "unlocked"
-        except json.JSONDecodeError:
-            pass
-    return ok(unlocked=unlocked, url=VAULT_URL)
+    return ok(unlocked=_unlocked(_read_session()), url=VAULT_URL)
 
 
 def t_search(args: dict) -> dict:

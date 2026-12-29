@@ -398,15 +398,17 @@ try:
                {"settings", "setup_status", "setup_skip", "backup_schedule_set", "nighttime_set", "nighttime_skip"}
                or t in {"gateway", "openclaw", "plugins"}}
     check("homebrain-self__homebrain-settings" in missing, "the owner's agent can configure HomeBrain", owner_tools)
-    personal = ("homebrain-nextcloud", "homebrain-email")
-    check({t for t in owner_tools - offered() if not t.startswith((*personal, "homebrain-vault__"))} == missing,
+    personal = ("homebrain-nextcloud", "homebrain-email", "homebrain-vault")
+    check({t for t in owner_tools - offered() if not t.startswith(personal)} == missing,
           "Sam's cannot, and has every other tool", (sorted(owner_tools - offered()), sorted(missing)))
 
     print("== everybody's accounts are for their own agent ==")
     sams = tuple(hb.household_agents.server(name, "sam") + "__" for name in personal)
     check(not any(t.startswith(tuple(f"{name}__" for name in personal)) for t in offered())
           and any(t.startswith(sams[0]) for t in offered()), "Sam's agent has Sam's files, not the owner's", sorted(offered()))
-    check(any("vault" in t for t in owner_tools) and not any("vault" in t for t in offered()), "nor the owner's vault")
+    check({t.split("__")[1] for t in offered() if t.startswith(sams[2])}
+          == {t.split("__")[1] for t in owner_tools if t.startswith("homebrain-vault__")} != set(),
+          "and Sam's vault, not the owner's", sorted(offered()))
     check([t for t in offered() if t.startswith(sams[1])] == [sams[1] + "email-setup"],
           "without a mailbox it can only connect one", sorted(offered()))
     reply = write(MEMBER, "Connect my Gmail sam@gmail.com, abcd efgh ijkl mnop", "Connected Sam", [

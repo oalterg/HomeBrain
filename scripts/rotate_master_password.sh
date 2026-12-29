@@ -133,6 +133,9 @@ if [[ "${VAULT_OWNER_PASSWORD_MANAGED:-false}" == "true" ]]; then
         update_env_var "VAULT_OWNER_PASSWORD_STATUS" "needs_attention"
         log_warn "Owner vault was not updated. Its credential/checkpoint is retained; verify or relink it in Household, then retry."
     fi
+    # The agent's session ends with the old password. It would go on reading a
+    # copy that no longer updates.
+    rm -f "${HOMEBRAIN_HOME}/.openclaw/vault.session"
 fi
 
 # --- 4. Canonical master + dashboard-login password ------------------------

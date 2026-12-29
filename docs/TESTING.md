@@ -357,7 +357,7 @@ prompts are a HomeBrain daemon (`email_channel.json`), not
       agent answers. It uses the name from Household, also when the Telegram
       name differs. Pasting the code to the owner's agent does the same.
 - [ ] Household → **assistant +** for the person who is also the owner →
-      **This is me** → the owner's own agent opens that person's files, in the
+      **This is the admin** → the owner's own agent opens that person's files, in the
       chat that it already has.
 - [ ] The member's agent knows their name, opens their files, runs
       `sudo -n true`, and cannot change a HomeBrain setting. A picture, a

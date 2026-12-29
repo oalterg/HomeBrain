@@ -278,9 +278,10 @@
             <section class="section" id="household-card">
                 <h3>Household <span class="h-note">— files, and optionally vault and Home Assistant</span></h3>
                 <p class="lede">Each person gets their own files and photo backup, with one password for everything you
-                    tick. Only you can open this dashboard.{% if has_gpu %} <strong>assistant +</strong> gives a person
-                    their own assistant on Telegram; if you are one of these people, choose <strong>This is me</strong>
-                    there.{% endif %}</p>
+                    tick. Only the admin can open this dashboard.{% if has_gpu %} <strong>assistant +</strong> gives a person
+                    their own assistant on Telegram, with their files, mail and vault. Box settings stay with the
+                    admin’s assistant only. If one of these people is the admin, choose <strong>This is the
+                    admin</strong> there.{% endif %}</p>
                 <div id="household-errors"></div>
                 <div id="household-list"><span class="skeleton sk-wide"></span></div>
                 <div id="household-unmatched" class="mt"></div>
@@ -822,9 +823,9 @@
                 <hr>
 
                 {% if has_gpu %}
-                <h4>Your agent</h4>
-                <p class="lede" style="margin-top:4px;">It can use the vault while it is unlocked here, for example to
-                    sign in to a website for you. Do not send the password in a chat.</p>
+                <h4>The admin’s assistant</h4>
+                <p class="lede" style="margin-top:4px;">It can use the admin’s vault while it is unlocked here, for
+                    example to sign in to a website. Everyone else’s assistant opens only that person’s own vault.</p>
                 <div class="stat-item"><span>Vault for the agent</span> <span id="vault-mcp-state" class="skeleton sk-mid"></span></div>
                 <div id="vault-mcp-unlock-row" class="inline-row mt" style="display:none;">
                     <input type="email" id="vault-mcp-email" placeholder="Vault account email" style="display:none; flex-basis:100%;"
