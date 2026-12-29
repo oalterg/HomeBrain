@@ -13,13 +13,15 @@ ARG CAMOUFOX_URL
 ARG CAMOUFOX_SHA256
 
 # Firefox's runtime libraries, as upstream's Dockerfile lists them, without
-# yt-dlp: HomeBrain turns the YouTube plugin off.
+# yt-dlp: HomeBrain turns the YouTube plugin off. The last line of packages
+# shows the browser to a person (handover/index.js, src/browser_view.py).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgtk-3-0 libdbus-glib-1-2 libxt6 libasound2 libx11-xcb1 libxcomposite1 \
         libxcursor1 libxdamage1 libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 \
         libxtst6 libegl1 libgl1-mesa-dri libgbm1 xvfb \
         fonts-liberation fonts-noto-color-emoji fontconfig \
         ca-certificates curl unzip git util-linux \
+        procps socat x11vnc xdotool \
     && rm -rf /var/lib/apt/lists/*
 
 # The browser is read-only in /opt/camoufox. Its launcher keeps the fingerprint
@@ -66,8 +68,10 @@ RUN node --input-type=module -e \
 RUN node --input-type=module -e \
         "import 'camoufox'; import { ensureModel } from 'fpgen-js'; await ensureModel();"
 
-# Plugins off: YouTube (yt-dlp), persistence (a profile on disk) and VNC.
+# Plugins off: YouTube (yt-dlp), persistence (a profile on disk) and VNC, which
+# leaves a port open. HomeBrain's own is `handover`.
 COPY camofox.config.json /app/camofox.config.json
+COPY handover /app/plugins/handover
 
 ENV NODE_ENV=production
 ENV CAMOFOX_PORT=9377

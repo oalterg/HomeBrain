@@ -34,7 +34,7 @@ owner's Nextcloud and to Home Assistant. What the owner disconnects later stays 
 
 **Everybody's accounts are for their own agent.** OpenClaw does not tell an MCP server which agent calls it. So each
 member's agent has its own copy of the Nextcloud and email servers (`homebrain-email-<hash of the sign-in name>`) that
-opens only accounts with their `person`. `deny` keeps the other agents out: the owner's agent does not see a member's
+opens only accounts with their `person`, and of the browser, with their own website logins. `deny` keeps the other agents out: the owner's agent does not see a member's
 servers, and no member sees the owner's Nextcloud, mail or Vault. `household_agents.write` writes both together. Members
 connect a mailbox by telling their agent (`email.setup`).
 

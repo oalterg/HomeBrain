@@ -597,11 +597,14 @@ camofox_installed() {
     docker image inspect "${CAMOFOX_IMAGE}:current" >/dev/null 2>&1
 }
 
-# One tag per pin set: a changed pin builds a new image, an unchanged one
-# builds nothing. INSTALL_DIR, not SCRIPT_DIR: update.sh re-execs itself from
-# a temp dir that holds only update.sh and common.sh.
+# One tag per set of pins and of our own files in the image: a change builds a
+# new image, otherwise nothing is built. INSTALL_DIR, not SCRIPT_DIR: update.sh
+# re-execs itself from a temp dir that holds only update.sh and common.sh.
 camofox_tag() {
-    jq -r '.camofox | "\(.browser.version)-\(.camoufox.version)-\(.camoufox.release)"' \
+    local files
+    files="$(cd "${INSTALL_DIR}/config/camofox" && find . -type f | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+    jq -r --arg files "$files" \
+        '.camofox | "\(.browser.version)-\(.camoufox.version)-\(.camoufox.release)-\($files)"' \
         "${INSTALL_DIR}/config/versions.json"
 }
 

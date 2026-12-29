@@ -27,7 +27,8 @@ OWNER_ONLY = [f"homebrain-self__homebrain-{tool}" for tool in (
 
 
 # These MCP servers open personal accounts, so each member's agent gets its own.
-PERSONAL = ("homebrain-nextcloud", "homebrain-email")
+# The browser counts: a person signs in to websites with it (browser.handover).
+PERSONAL = ("homebrain-nextcloud", "homebrain-email", "homebrain-browser")
 
 
 def server(name, user):
