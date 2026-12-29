@@ -203,13 +203,16 @@ services:
     networks:
       - camofox
     shm_size: "1gb"
-    mem_limit: 2g
+    mem_limit: 3g
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     environment:
       - CAMOFOX_ACCESS_KEY=${CAMOFOX_ACCESS_KEY}
+      # Above this the browser restarts, and every website login is gone. It
+      # adds up all its processes, shared memory each time: 3200 is about 2 GB.
+      - BROWSER_RSS_RESTART_THRESHOLD_MB=3200
       # Crash reports would send the pages visited to the developer's server.
       - CAMOFOX_CRASH_REPORT_ENABLED=false
     logging:
