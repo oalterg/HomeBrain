@@ -92,6 +92,9 @@ services:
     # network is down, and the box CA is downloadable from homebrain.local either way.
     image: caddy:2.11.9-alpine
     restart: unless-stopped
+    # Reaps the ssl_client that wget leaves behind at each health check. Caddy
+    # as PID 1 does not, and the zombies pile up to the container's PID limit.
+    init: true
     ports:
       - "80:80"
       - "443:443"
@@ -196,6 +199,8 @@ services:
     image: homebrain-camofox:current
     pull_policy: never
     restart: unless-stopped
+    # Reaps the browser processes that a browser restart leaves behind.
+    init: true
     ports:
       - "127.0.0.1:9377:9377"
     # Its own network: a page it renders cannot reach the database, Redis or
