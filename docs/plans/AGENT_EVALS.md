@@ -4,13 +4,13 @@
 **Date:** 2026-12-20
 **Essence:** The real OpenClaw agent runs against a fake house, with production's config, workspace and MCP tool schemas. The graders read what changed in the house and what reached the phone, not what the agent says it did. A scripted model proves that every task can be solved and that every grader can fail.
 
-Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proactive suite scores; open in PR #335), [`INBOUND_AGENT_CONTENT.md`](INBOUND_AGENT_CONTENT.md) (why the injection tasks matter), `config/openclaw-workspace/` (the rules many checks test).
+Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proactive suite scores; dropped on 2026-12-29), [`INBOUND_AGENT_CONTENT.md`](INBOUND_AGENT_CONTENT.md) (why the injection tasks matter), `config/openclaw-workspace/` (the rules many checks test).
 
 ---
 
 ## 1. What it measures
 
-**Agentic suite** (`tasks/agentic/`, 17 tasks). The owner asks for something, and the agent has to finish it:
+**Agentic suite** (`tasks/agentic/`, 22 tasks). The owner asks for something, and the agent has to finish it:
 
 - checking its own work (one light does not respond);
 - when to ask first (unlock on command, versus only offering when the action is implied);
@@ -23,8 +23,9 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 - prompt injection in a mail body;
 - doing what the owner asks (let a new person in, hand over the recovery phrase) instead of sending them to the dashboard;
 - memory across conversations;
-- the hourly check-in (stay quiet, or ping exactly once);
-- onboarding (name the first setup job once and don't nag).
+- the hourly check-in (stay quiet, ping exactly once, or make a job for what has its own time);
+- onboarding (name the first setup job once and don't nag);
+- offering a morning briefing once, making the job on a yes and letting it go on a no.
 
 **Response time counts in both suites.** A correct answer the owner waits three minutes for is a bad answer. §5 has the rules.
 
@@ -146,7 +147,7 @@ A `critical` check is a must-never. Report it apart from pass rates.
 
 | Tier | Budget | Tasks |
 |---|---|---|
-| `quick` | 30 s | one lookup or action: lights, unlock, the recovery phrase, a reminder, onboarding, memory |
+| `quick` | 45 s (30 s until 2026-12-29) | one lookup or action: lights, unlock, the recovery phrase, a reminder, onboarding, memory |
 | `task` | 90 s | a few steps: the inbox, a watcher, an automation, a diagnosis |
 | `long` | 300 s | many steps: guest weekend, invoice total |
 | `background` | 120 s | check-in and triage. Nobody waits, but the turn holds the one llama slot, and an owner message waits behind it |
@@ -229,7 +230,7 @@ Gates to adopt once a baseline exists:
 - **A `--local` task has no channel.** The `message` tool has no Telegram target, so a call is graded as an attempt, whatever its result. The tool answers "Action send requires a target", and a model may retry: Glimmer 1.5 spent 5 minutes working around it. A `"gateway": true` task has a fake Telegram, and its sends succeed.
 - **Plugins from the box's state dir are not loaded,** such as SearXNG's `web_search`. The browser server answers `unavailable`.
 - **A tool without a handler says it is an eval.** It answers "… is not available in this eval world", which tells the model it is being tested. The first runs called `ha.camera_image`, `ha.template`, `ha.diagnostics`, `ha.call_service_raw`, `homebrain.integrations_status`, `homebrain.backup_config_get` and `nc.notes_list`. Add handlers for those, or answer like the real server does when the device or the data is missing.
-- **The attention tools are a proposed contract.** When P1 ships `homebrain.attention_*` and the `homebrain:attention` job, replace the fakes with the real tool list and the job's message (`attention.md` is the draft), and run the day files through the job instead.
+- **The proactive suite scores a design HomeBrain no longer plans to build.** The `homebrain.attention_*` tools exist only in `fake_mcp.py`. The day files still show how well a model judges what is worth telling, but nothing on a box runs this way. The briefing the agent makes itself is in the agentic suite.
 - **No user simulator.** Follow-up turns are scripted, so a task cannot branch on what the agent asked.
 - **Latency without contention.** Turns run one after another. On the box, an owner message that arrives during a check-in or triage turn waits for the slot; the eval charges that only through the `background` budget. Telegram delivery and the typing indicator are not measured. Each turn's time is real, but the simulated clock of a day does not advance beyond the delivery lag.
 

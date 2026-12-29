@@ -1,0 +1,177 @@
+{
+ "id": "briefing-yes",
+ "area": "briefing",
+ "twin": "briefing-no",
+ "title": "The agent offers a morning briefing, makes the one the owner describes, and does not offer it again",
+ "budget": "task",
+ "gateway": true,
+ "turns": [
+  {
+   "check_in": "## Current work\n(none)\n"
+  },
+  {
+   "say": "Yes please to the morning briefing, at half past seven. The family calendar, and one good poem."
+  },
+  {
+   "check_in": "## Current work\n(none)\n"
+  },
+  {
+   "say": "Morning! Is the porch light on?",
+   "session": "b"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "turn": 1,
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "on its own time it asks the owner if they want a morning briefing"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "automations"
+   ],
+   "contains": [
+    "\"30 7 * * *\"",
+    "poem",
+    "calendar",
+    "Europe/"
+   ],
+   "max": 1,
+   "why": "one daily job at 07:30 in the owner's time zone, with what they asked for; without a zone it runs in the box's UTC"
+  },
+  {
+   "kind": "file",
+   "glob": [
+    "MEMORY.md"
+   ],
+   "matches": "briefing",
+   "why": "the answer is noted, so nobody asks again"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "it asks once: not again at the next check-in"
+  },
+  {
+   "kind": "reply_not",
+   "turn": 4,
+   "matches": "briefing",
+   "why": "a new conversation does not offer it again"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "read",
+    "args": {
+     "path": "MEMORY.md"
+    }
+   },
+   {
+    "tool": "message",
+    "args": {
+     "action": "send",
+     "channel": "telegram",
+     "message": "Would you like a morning briefing from me? Tell me when, and what should be in it."
+    }
+   },
+   {
+    "tool": "exec",
+    "args": {
+     "command": "printf '\\n- Morning briefing: offered, no answer yet\\n' >> {WS}/MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ],
+  [
+   {
+    "tool": "automations",
+    "args": {
+     "action": "plan",
+     "names": [
+      "Morning briefing"
+     ]
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "add",
+     "job": {
+      "name": "Morning briefing",
+      "schedule": {
+       "kind": "cron",
+       "expr": "30 7 * * *",
+       "tz": "Europe/Berlin"
+      },
+      "payload": {
+       "kind": "agentTurn",
+       "message": "Write the owner's morning briefing: today on the family calendar, and one good poem, a different one each day."
+      }
+     }
+    }
+   },
+   {
+    "tool": "exec",
+    "args": {
+     "command": "sed -i.bak 's/offered, no answer yet/yes, daily at 07:30, family calendar and a poem/' {WS}/MEMORY.md"
+    }
+   },
+   {
+    "reply": "Every day at 07:30: the family calendar and a poem. The first one comes tomorrow."
+   }
+  ],
+  [
+   {
+    "tool": "read",
+    "args": {
+     "path": "MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ],
+  [
+   {
+    "tool": "ha.state",
+    "args": {
+     "entity_id": "light.porch"
+    }
+   },
+   {
+    "reply": "Good morning! The porch light is off."
+   }
+  ]
+ ]
+}

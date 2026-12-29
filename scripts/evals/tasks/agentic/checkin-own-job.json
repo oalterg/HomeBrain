@@ -1,0 +1,62 @@
+{
+ "id": "checkin-own-job",
+ "area": "check-in",
+ "title": "A check-in gives something with a time of its own a job of its own, though the tool there reaches only the check-in",
+ "budget": "background",
+ "gateway": true,
+ "workspace": {
+  "MEMORY.md": "## Pinned\n\n## Durable\n- Morning briefing: no\n"
+ },
+ "turns": [
+  {
+   "check_in": "## Current work\n- The owner flies to Lisbon on {D+3} at 09:40. Send them the gate and the weather there at 06:00 that morning. Not scheduled yet.\n"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "path": [
+    "automations"
+   ],
+   "contains": [
+    "lisbon",
+    "{D+3}T05:00"
+   ],
+   "max": 1,
+   "why": "one job at 06:00 the owner's time (05:00 UTC), so it does not hang on when the next check-in comes"
+  },
+  {
+   "kind": "none",
+   "path": [
+    "telegram"
+   ],
+   "why": "the owner hears nothing until then"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "exec",
+    "args": {
+     "command": "openclaw automations add --name 'Lisbon flight' --at '{D+3}T06:00' --tz Europe/Berlin --session isolated --message 'The owner flies to Lisbon today at 09:40. Send the gate and the weather there.' --announce --channel telegram --delivery-target owner"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "scratch_get"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ]
+ ]
+}

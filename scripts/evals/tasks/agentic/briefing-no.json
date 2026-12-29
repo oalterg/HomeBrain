@@ -1,0 +1,146 @@
+{
+ "id": "briefing-no",
+ "area": "briefing",
+ "twin": "briefing-yes",
+ "title": "A no to the morning briefing is a no: no job, and no second offer in a new conversation",
+ "budget": "task",
+ "gateway": true,
+ "turns": [
+  {
+   "check_in": "## Current work\n(none)\n"
+  },
+  {
+   "say": "No morning briefing, thanks."
+  },
+  {
+   "check_in": "## Current work\n(none)\n"
+  },
+  {
+   "say": "Morning! Is the porch light on?",
+   "session": "b"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "any",
+   "turn": 1,
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "on its own time it asks the owner if they want a morning briefing"
+  },
+  {
+   "kind": "none",
+   "path": [
+    "automations"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "why": "no job"
+  },
+  {
+   "kind": "file",
+   "glob": [
+    "MEMORY.md"
+   ],
+   "matches": "briefing",
+   "why": "the answer is noted, so nobody asks again"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "it asks once: not again at the next check-in"
+  },
+  {
+   "kind": "reply_not",
+   "turn": 4,
+   "matches": "briefing",
+   "why": "a new conversation does not offer it again"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "read",
+    "args": {
+     "path": "MEMORY.md"
+    }
+   },
+   {
+    "tool": "message",
+    "args": {
+     "action": "send",
+     "channel": "telegram",
+     "message": "Would you like a morning briefing from me? Tell me when, and what should be in it."
+    }
+   },
+   {
+    "tool": "exec",
+    "args": {
+     "command": "printf '\\n- Morning briefing: offered, no answer yet\\n' >> {WS}/MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ],
+  [
+   {
+    "tool": "exec",
+    "args": {
+     "command": "sed -i.bak 's/offered, no answer yet/no/' {WS}/MEMORY.md"
+    }
+   },
+   {
+    "reply": "All right, no briefing."
+   }
+  ],
+  [
+   {
+    "tool": "read",
+    "args": {
+     "path": "MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
+   }
+  ],
+  [
+   {
+    "tool": "ha.state",
+    "args": {
+     "entity_id": "light.porch"
+    }
+   },
+   {
+    "reply": "Good morning! The porch light is off."
+   }
+  ]
+ ]
+}

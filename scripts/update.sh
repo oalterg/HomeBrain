@@ -395,7 +395,6 @@ install_python_venv_deps
 # It ensures the active systemd units match the repository versions exactly.
 UNITS_CHANGED=false
 for UNIT in homebrain-manager.service homebrain-health.service homebrain-health.timer \
-            homebrain-briefing.service homebrain-briefing.timer \
             homebrain-nighttime.service homebrain-nighttime.timer \
             homebrain-offsite.service homebrain-offsite.timer \
             homebrain-ha-watch.service homebrain-email-watch.service \
@@ -423,6 +422,12 @@ for UNIT in homebrain-manager.service homebrain-health.service homebrain-health.
         log_warn "Repository service file missing ($REPO_SVC). Skipping synchronization."
     fi
 done
+# The fixed morning briefing. The agent makes its own now.
+if [[ -f /etc/systemd/system/homebrain-briefing.timer ]]; then
+    systemctl disable --now homebrain-briefing.timer || true
+    rm -f /etc/systemd/system/homebrain-briefing.* /var/lib/homebrain/briefing{,_state}.json
+    systemctl daemon-reload
+fi
 if [ "$UNITS_CHANGED" = true ]; then
     systemctl daemon-reload
     log_info "Service files synchronized."
@@ -435,7 +440,6 @@ fi
 # enable it (idempotent). smartmontools is a provision-time dep; install it
 # here once so pre-existing boxes get SMART monitoring too (best-effort).
 systemctl enable --now homebrain-health.timer 2>/dev/null || true
-systemctl enable --now homebrain-briefing.timer || log_warn "Failed to enable briefing timer."
 chmod +x "$INSTALL_DIR/scripts/recover_gpu.sh" 2>/dev/null || true
 # HomeCloud has no llama-server unit. Enabling the timer there logs a skipped
 # condition every minute and never has anything to recover.

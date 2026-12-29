@@ -1,40 +1,18 @@
 # Proactive updates
 
-**Implementation as of 2026-12-25** — opt-in under Settings → Morning briefing.
-The briefing from #335 is included here. The original OpenClaw proposal below
-describes the research and the simulated evals. The implementation uses a
-single local decision request with no tools. The proposal's eval scores
-do not measure this implementation.
+**Dropped on 2026-12-29.** v2026.12.25 shipped a small version of this, off by
+default: a fixed briefing on backups, disk space, watcher alerts and invoices,
+and one model call that could only sort those facts. The owner's verdict: too
+bloated, and it held the agent back. The agent now offers a briefing at its
+check-in, or in chat to household members, and runs it as a job of its own, with every tool it has. OpenClaw's scheduler already
+delivers to the right person, keeps the text in that chat so they can answer it,
+and stays silent when the agent has nothing to say. All HomeBrain adds is a
+section in the workspace `AGENTS.md` and a line in the check-in's message. The
+hourly check-in is the agent's own time in the same way (`check-in.prompt`). Health
+alerts and watcher pings are separate and stay as they were.
 
-- `homebrain-briefing.timer` checks every five minutes without waking the box.
-  No configuration means no worker. The fixed briefing runs once from 08:00
-  until noon. AI mode replaces it with reviews starting at 07:30 and 18:00 in
-  the chosen zone. Nighttime defines quiet hours when enabled, otherwise
-  22:00–07:00. Health alerts and HA watcher pings always take their direct paths.
-- `scripts/briefing.py` reads the latest backup and off-site checks, samples the
-  files disk once per day for the forecast, and optionally considers up to five
-  recent watcher pings and invoice counts and dates. The selected mailbox is
-  read-only. Raw subjects, message bodies, attachments, watcher messages and
-  pictures stay out of the model request. The model cannot query other sources.
-- `scripts/attention.py` checks the local llama slot before inference. No new
-  facts means no turn. A busy slot defers the review. The model selects drop,
-  digest, now, ask or later and a reason from a fixed list for each fact.
-  HomeBrain validates the whole response and formats messages itself. A later
-  decision gets a fresh check after two hours. Resolved warnings fall away.
-  Three messages outside the morning digest are allowed per day. Excess items
-  wait for morning. Unchanged facts are suppressed for up to seven days. A new
-  day count or free-space figure alone is not a change.
-- A morning review still outstanding an hour after its first chance uses the
-  fixed briefing. That is 08:30 on most days, and later when Nighttime or a
-  late start delays the first chance. It uses the owner's selected sources and bypasses
-  AI preferences. The date is reserved before delivery because a timeout can
-  mean a message arrived. A disconnected destination pauses delivery.
-- `homebrain.settings` exposes `briefing` and `briefing_set` for recent
-  messages and owner preferences. The dashboard and worker use mode 0600
-  files `briefing.json` and `briefing_state.json` in `/var/lib/homebrain`.
-  Switching off clears both. On .69 (Glimmer 1.5, 2026-12-25) a review of nine
-  made-up facts took 35 s and up to 734 output tokens including thinking.
-  No live household trial has been run.
+The proposal below is kept for its measurements, and because the proactive eval
+suite simulates it ([`AGENT_EVALS.md`](AGENT_EVALS.md)).
 
 ## Original design proposal, 2026-12-20
 
