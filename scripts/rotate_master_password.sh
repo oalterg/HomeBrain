@@ -30,21 +30,6 @@ SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 source "$SCRIPT_DIR/common.sh"
 hold_power_lock
 
-# Minimal copy of utilities.sh:run_as_admin — avoids sourcing utilities.sh just
-# for one helper (and its top-level side effects). Runs a command as the
-# homebrain user with a working user-systemd session.
-run_as_admin() {
-    local hb_uid
-    hb_uid=$(id -u "${HOMEBRAIN_USER}")
-    loginctl enable-linger "${HOMEBRAIN_USER}" 2>/dev/null || true
-    mkdir -p "/run/user/${hb_uid}" 2>/dev/null || true
-    chown "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "/run/user/${hb_uid}" 2>/dev/null || true
-    sudo -u "${HOMEBRAIN_USER}" \
-        XDG_RUNTIME_DIR="/run/user/${hb_uid}" \
-        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${hb_uid}/bus" \
-        "$@"
-}
-
 SECRETS_FILE="${1:-}"
 [[ -n "$SECRETS_FILE" && -f "$SECRETS_FILE" ]] || die "usage: rotate_master_password.sh <new-password-file>"
 cleanup() { shred -u "$SECRETS_FILE" 2>/dev/null || rm -f "$SECRETS_FILE" 2>/dev/null || true; }

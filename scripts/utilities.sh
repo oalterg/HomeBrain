@@ -2723,29 +2723,6 @@ seed_openclaw_workspace() {
     fi
 }
 
-# Run a command as the HomeBrain OS user with systemd user session environment.
-# Required for openclaw daemon/gateway which uses systemd user services.
-run_as_admin() {
-    local hb_uid
-    hb_uid=$(id -u "${HOMEBRAIN_USER}")
-    # Ensure linger is enabled (allows user services without login)
-    loginctl enable-linger "${HOMEBRAIN_USER}" 2>/dev/null || true
-    # Ensure runtime dir exists
-    mkdir -p "/run/user/${hb_uid}" 2>/dev/null || true
-    chown "${HOMEBRAIN_USER}:${HOMEBRAIN_USER}" "/run/user/${hb_uid}" 2>/dev/null || true
-    # From a directory the admin user can enter. Run by hand via sudo, the
-    # caller's cwd is often a home directory it cannot, and OpenClaw's node
-    # then fails to spawn systemctl (EACCES): `daemon install` and doctor's
-    # gateway ownership check both break.
-    (
-        cd / || exit
-        sudo -u "${HOMEBRAIN_USER}" \
-            XDG_RUNTIME_DIR="/run/user/${hb_uid}" \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${hb_uid}/bus" \
-            "$@"
-    )
-}
-
 # One-shot migration: HomeBrain is Telegram-only now. Earlier releases
 # shipped WhatsApp via two plugins — the homebrain-whatsapp-login QR route
 # and the lazily-installed @openclaw/whatsapp channel. Uninstall both so
@@ -3773,8 +3750,12 @@ case "${1:-}" in
         setup_openclaw
         ;;
     stop_ai)
-        run_as_admin openclaw daemon stop 2>/dev/null || true
-        log_info "OpenClaw stopped."
+        # Not `openclaw daemon stop`: it refuses without a terminal.
+        if run_as_admin systemctl --user stop openclaw-gateway; then
+            log_info "OpenClaw stopped."
+        else
+            log_warn "OpenClaw did not stop."
+        fi
         systemctl disable --now llama-server 2>/dev/null || true
         log_info "llama-server stopped and disabled."
         systemctl disable --now whisper-proxy 2>/dev/null || true
@@ -3784,7 +3765,7 @@ case "${1:-}" in
     switch_model)
         log_info "=== Switching AI model ==="
         # Stop running services
-        run_as_admin openclaw daemon stop 2>/dev/null || true
+        run_as_admin systemctl --user stop openclaw-gateway || log_warn "OpenClaw did not stop."
         systemctl stop llama-server 2>/dev/null || true
         systemctl stop whisper-server 2>/dev/null || true
         log_info "Stopped AI services."
