@@ -68,6 +68,11 @@ RUN node --input-type=module -e \
 RUN node --input-type=module -e \
         "import 'camoufox'; import { ensureModel } from 'fpgen-js'; await ensureModel();"
 
+# No page zoom. A pinch on a phone would zoom out to 20 %, and the handover finds
+# a page's window by coordinates that the zoom scales.
+RUN printf 'defaultPref("zoom.minPercent", 100);\ndefaultPref("zoom.maxPercent", 100);\n' \
+        >> /opt/camoufox/camoufox.cfg
+
 # Plugins off: YouTube (yt-dlp), persistence (a profile on disk) and VNC, which
 # leaves a port open. HomeBrain's own is `handover`.
 COPY camofox.config.json /app/camofox.config.json

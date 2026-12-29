@@ -666,6 +666,21 @@ ensure_camofox() {
     retire_headless_browser
 }
 
+# The Bitwarden CLI, with which the agent reads the vault (mcp-vault.py). The
+# version in versions.json was tried with the Vaultwarden pinned next to it.
+ensure_bw() {
+    local versions="${INSTALL_DIR}/config/versions.json" want have
+    want="$(jq -r .bitwarden_cli.version "$versions")"
+    have="$(jq -r .version "$(npm root -g)/@bitwarden/cli/package.json" 2>/dev/null)"
+    [[ "$have" == "$want" ]] && return 0
+    if [[ "$(npm view "@bitwarden/cli@${want}" dist.integrity 2>/dev/null)" != "$(jq -r .bitwarden_cli.integrity "$versions")" ]]; then
+        log_warn "The Bitwarden CLI ${want} is not the one HomeBrain was tested with."
+        return 1
+    fi
+    npm install -g "@bitwarden/cli@${want}" --ignore-scripts --no-fund --no-audit >/dev/null 2>&1 || return 1
+    log_info "Installed the Bitwarden CLI ${want}."
+}
+
 # Chrome or Chromium that HomeBrain installed on AI boxes for OpenClaw's own
 # browser tool, before the agent's browser moved into a container.
 retire_headless_browser() {

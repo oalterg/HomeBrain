@@ -57,7 +57,8 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
   - A PDF on screen comes out of the browser's own viewer. That works for files a page built itself (`blob:` addresses) and for links that work only once.
   - It reads the file from the container over the loopback API and writes it to `~/.openclaw/media/browser/` (folder 0700, files 0600), where the Nextcloud and Telegram tools can take it. Files older than 24 h are deleted.
   - The server keeps a finished download for 15 minutes, 50 MB at most.
-- **Handover:** some steps need a person: a password they don't want to put in a chat, a code, an "I am human" box.
+- **Signing in:** the owner's agent reads the login from the vault (`vault.search`, `vault.reveal`) and types it in itself. The password goes from the vault to the model to the page, all on the box; the Telegram preview of a tool call shows the field, not the text.
+- **Handover:** some steps need a person: a code, an "I am human" box, or a login that isn't in the vault.
   1. The agent calls `browser.handover` and gets a link, `https://<dashboard>/browser/<token>`. It gives the link to the person with OpenClaw's `ask_user`, which waits for them.
   2. The page shows the agent's browser live, on a phone or a computer. The person taps, types and pastes, then presses **Done**.
   3. Done ends the handover and presses "Ready to recheck" in the chat for them. The agent carries on.

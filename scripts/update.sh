@@ -285,6 +285,7 @@ if command -v jq >/dev/null 2>&1 && [[ -f "$INSTALL_DIR/config/versions.json" ]]
     # image exists.
     if [[ "${HAS_GPU:-false}" == "true" ]] && command -v openclaw >/dev/null 2>&1; then
         ensure_camofox || log_warn "The agent keeps the browser it had until the next update."
+        ensure_bw || log_warn "The agent cannot read the vault until the next update."
     fi
     # Resolve from INSTALL_DIR, not SCRIPT_DIR: after the self-reload re-exec'd
     # the new update.sh from /tmp/homebrain_self_update, $SCRIPT_DIR points there
