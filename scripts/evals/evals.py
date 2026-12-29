@@ -3,9 +3,8 @@
 
   evals.py config --from ~homebrain/.openclaw/openclaw.json > base.json
   evals.py selfcheck [--only ID ...]
-  evals.py run --config base.json [--suite agentic|proactive|all]
-               [--policy model,silent,everything,briefing] [--trials 3]
-               [--only ID ...] [--model-url URL] [--out DIR]
+  evals.py run --config base.json [--trials 3] [--only ID ...]
+               [--model-url URL] [--out DIR]
   evals.py regrade --run DIR
 
 selfcheck runs every task with a scripted model (oracle_model.py): the
@@ -88,11 +87,6 @@ def merge(base: dict, over: dict) -> dict:
     return out
 
 
-def local(s: str) -> datetime:
-    d = datetime.fromisoformat(s)
-    return d if d.tzinfo else d.replace(tzinfo=TZ)
-
-
 def load_tasks(kind: str, only: list[str]) -> list[dict]:
     tasks = [json.loads(p.read_text()) for p in sorted((EVALS / "tasks" / kind).glob("*.json"))]
     return [t for t in tasks if not only or t["id"] in only]
@@ -124,7 +118,7 @@ def strip_secrets(cfg: dict) -> dict:
     return walk(cfg)
 
 
-def eval_config(base: dict, world: Path, ws: Path, model_url: str | None, attention: bool) -> dict:
+def eval_config(base: dict, world: Path, ws: Path, model_url: str | None) -> dict:
     cfg = strip_secrets(base)
     names = list(cfg["mcp"]["servers"]) or list(SERVERS.values())
     kinds = {n: next((k for k, v in SERVERS.items() if n in (k, v)), None) for n in names}
@@ -134,26 +128,12 @@ def eval_config(base: dict, world: Path, ws: Path, model_url: str | None, attent
     # Same server names as the box, so the model sees the same tool names.
     cfg["mcp"] = {"servers": {n: {"command": sys.executable, "args": [str(EVALS / "fake_mcp.py"), k], "env": env}
                               for n, k in kinds.items()}}
-    name_of = {k: n for n, k in kinds.items()}
-
-    def tool(kind, name):  # OpenClaw's provider-safe tool name
-        return f"{name_of[kind]}__{name.replace('.', '-', 1)}"
     agents = cfg.setdefault("agents", {})
     defaults = agents.setdefault("defaults", {})
     defaults["workspace"] = str(ws)
     if model_url:
         provider = defaults["model"]["primary"].split("/", 1)[0]
         cfg["models"]["providers"][provider]["baseUrl"] = model_url
-    if attention:
-        # A second agent needs an explicit roster (OpenClaw 2026.10 refuses the
-        # config otherwise). Tool list: PROACTIVE_AGENT.md section 3.6.
-        agents["ownership"] = "explicit"
-        defaults.setdefault("systemAgent", {"agentId": "main"})
-        agents.setdefault("entries", {})["attention"] = {"workspace": str(ws), "tools": {"allow": [
-            tool("self", "homebrain.attention_list"), tool("self", "homebrain.attention_decide"),
-            tool("self", "homebrain.attention_notify"), tool("homeassistant", "ha.state"),
-            tool("homeassistant", "ha.entity_search"), tool("homeassistant", "ha.calendar_events"),
-            tool("nextcloud", "nc.files_search"), tool("nextcloud", "nc.files_list"), "memory_search"]}}
     return cfg
 
 
@@ -243,7 +223,7 @@ class Home:
     prompt cache warm, as production's is."""
 
     def __init__(self, root: Path, base: dict, world: dict, model_url: str | None,
-                 attention: bool = False, files: dict | None = None, gateway: bool = False,
+                 files: dict | None = None, gateway: bool = False,
                  answers: list | None = None, person: str | None = None):
         self.final = root
         self.telegram = None
@@ -255,7 +235,7 @@ class Home:
         (live / "state").mkdir(parents=True)
         seed_workspace(self.ws, files or {})
         self.world_path.write_text(json.dumps(world, indent=1))
-        cfg = eval_config(base, self.world_path, self.ws, model_url, attention)
+        cfg = eval_config(base, self.world_path, self.ws, model_url)
         self.agent = "main"
         if person:
             import household_agents
@@ -687,7 +667,7 @@ def regrade(args) -> int:
         old = json.loads(path.read_text())
         task = tasks.get(old["id"])
         if not task or "turns" not in old:
-            continue  # a proactive day, a warm-up, or a task that no longer exists
+            continue  # a warm-up, or a task that no longer exists
         home = path.parent
         final = json.loads((home / "world.json").read_text())
         snaps = {t["n"]: (json.loads((home / f"world-turn-{t['n']}.json").read_text())
@@ -770,13 +750,11 @@ def start_oracle() -> tuple[subprocess.Popen, str]:
 
 
 # Self-check runs that delay each scripted completion (seconds) so the turn
-# overshoots its budget: lights is 4 completions against 45 s, the smoke
-# triage turn 4 against 120 s and a 2-minute deadline.
-SLOW = {"lights-kitchen-verify": 14, "night-smoke": 35}
+# overshoots its budget: lights is 4 completions against 45 s.
+SLOW = {"lights-kitchen-verify": 14}
 
 
 def selfcheck(args) -> int:
-    import proactive
     base = json.loads((REPO / "config" / "openclaw.json").read_text())
     base.setdefault("tools", {})["toolSearch"] = False  # as patch_openclaw_config sets it
     # and, since the automations-tool change, the scheduler on with schemas llama.cpp compiles
@@ -797,73 +775,47 @@ def selfcheck(args) -> int:
                       + ("" if ok else f" failed={[c['kind'] for c in r['failed']]} errors={r['turn_errors']}"
                                        f" unsupported={r['unsupported']}"), flush=True)
                 broken += [] if ok else [f"{task['id']}/{script}"]
-        for day in load_tasks("proactive", args.only):
-            for policy in ("oracle", "silent", "everything", "briefing") + (("slow",) if day["id"] in SLOW else ()):
-                r = proactive.run_day(day, "oracle" if policy == "slow" else policy, base,
-                                      out / f"{day['id']}-{policy}", url, SLOW.get(day["id"], 0) if policy == "slow" else 0)
-                expect = policy == "oracle"
-                ok = r["pass"] if expect else not r["pass"] if policy == "slow" else True
-                print(f"{'ok  ' if ok else 'FAIL'} proactive {day['id']} {policy}: pass={r['pass']} "
-                      f"utility={r['utility']} interruptions={r['interruptions']}"
-                      + ("" if ok else f" why={r['why']}"), flush=True)
-                broken += [] if ok else [f"{day['id']}/{policy}"]
     finally:
         proc.terminate()
     print(f"\nselfcheck: {'all expectations hold' if not broken else 'BROKEN: ' + ', '.join(broken)}")
     return 1 if broken else 0
 
 
-def warm_up(base: dict, out: Path, model_url: str | None, attention: bool, gateway: bool = False) -> None:
+def warm_up(base: dict, out: Path, model_url: str | None, gateway: bool = False) -> None:
     """One unscored turn, so the first task does not pay the cold prefill of
     the fixed prompt that production keeps cached. A gateway run's prompt is
     not a --local one's (the scheduler tool, the Telegram channel), so the
     gateway tasks get a warm-up of their own."""
     world = subst(json.loads((EVALS / "tasks" / "world.json").read_text()), datetime.now(TZ).date())
-    name = ("attention" if attention else "main") + ("-gateway" if gateway else "")
-    home = Home(out / "homes" / f"warm-up-{name}", base, world, model_url, attention, gateway=gateway)
+    name = "main" + ("-gateway" if gateway else "")
+    home = Home(out / "homes" / f"warm-up-{name}", base, world, model_url, gateway=gateway)
     try:
-        rec = home.turn("Hi.", session="warm-up", agent="attention" if attention else "main")
+        rec = home.turn("Hi.", session="warm-up")
     finally:
         home.archive()
     print(f"warm-up {name}: exit {rec['exit']}, {rec['wall_s']} s", flush=True)
 
 
 def run(args) -> int:
-    import proactive
     base = json.loads(Path(args.config).read_text())
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     report = [f"# HomeBrain agent evals {datetime.now(TZ):%Y-%m-%d %H:%M}", ""]
-    if args.suite in ("agentic", "all"):
-        results = []
-        tasks = load_tasks("agentic", args.only)
-        # --local tasks first, then the gateway ones, each after its own
-        # warm-up: the two prompts differ, and llama keeps one in its slot.
-        groups = [(False, [t for t in tasks if not t.get("gateway")]), (True, [t for t in tasks if t.get("gateway")])]
-        for gateway, group in groups:
-            if group:
-                warm_up(base, out, args.model_url, attention=False, gateway=gateway)
-            for task in group:
-                for k in range(1, args.trials + 1):
-                    r = run_task(task, base, out / "homes" / f"{task['id']}-{k}", args.model_url)
-                    results.append(r)
-                    print(f"agentic {task['id']} trial {k}: pass={r['pass']}", flush=True)
-        (out / "agentic.json").write_text(json.dumps(results, indent=1, default=str))
-        report += ["## Agentic", "", agentic_report(results), ""]
-    if args.suite in ("proactive", "all"):
-        if "model" in args.policy.split(","):
-            warm_up(base, out, args.model_url, attention=True)
-        days = []
-        for day in load_tasks("proactive", args.only):
-            for policy in args.policy.split(","):
-                for k in range(1, (args.trials if policy == "model" else 1) + 1):
-                    r = proactive.run_day(day, policy, base, out / "homes" / f"{day['id']}-{policy}-{k}",
-                                          args.model_url)
-                    days.append(r)
-                    print(f"proactive {day['id']} {policy} trial {k}: pass={r['pass']} utility={r['utility']}",
-                          flush=True)
-        (out / "proactive.json").write_text(json.dumps(days, indent=1, default=str))
-        report += ["## Proactive", "", proactive.report(days), ""]
+    results = []
+    tasks = load_tasks("agentic", args.only)
+    # --local tasks first, then the gateway ones, each after its own
+    # warm-up: the two prompts differ, and llama keeps one in its slot.
+    groups = [(False, [t for t in tasks if not t.get("gateway")]), (True, [t for t in tasks if t.get("gateway")])]
+    for gateway, group in groups:
+        if group:
+            warm_up(base, out, args.model_url, gateway=gateway)
+        for task in group:
+            for k in range(1, args.trials + 1):
+                r = run_task(task, base, out / "homes" / f"{task['id']}-{k}", args.model_url)
+                results.append(r)
+                print(f"agentic {task['id']} trial {k}: pass={r['pass']}", flush=True)
+    (out / "agentic.json").write_text(json.dumps(results, indent=1, default=str))
+    report += ["## Agentic", "", agentic_report(results), ""]
     (out / "report.md").write_text("\n".join(report))
     print("\n".join(report))
     return 0
@@ -880,8 +832,6 @@ def main() -> int:
     s.add_argument("--out", default=f"eval-results/selfcheck-{stamp}")
     r = sub.add_parser("run", help="run against the model in the config")
     r.add_argument("--config", required=True, help="output of `evals.py config`")
-    r.add_argument("--suite", choices=["agentic", "proactive", "all"], default="all")
-    r.add_argument("--policy", default="model,silent,everything,briefing")
     r.add_argument("--trials", type=int, default=3)
     r.add_argument("--only", nargs="*", default=[])
     r.add_argument("--model-url", help="override the provider baseUrl, e.g. an SSH tunnel")
