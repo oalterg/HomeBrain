@@ -663,6 +663,11 @@ create_ha_admin() {
             api_ready=true
             break
         fi
+        # Home Assistant drops this address when its setup is complete.
+        if [[ "$status" == "404" ]]; then
+            log_info "Home Assistant is already set up. Skipping account creation."
+            return 0
+        fi
         sleep 2
         ((retries--))
     done
@@ -724,35 +729,6 @@ create_ha_admin() {
         return 1
     fi
 
-    # 5. Complete core_config onboarding step (minimal required post-user)
-    local core_output=$(curl -s -w "\n%{http_code}" -X POST --max-time 10 \
-        -H "Authorization: Bearer $access_token" \
-        -H "Content-Type: application/json" \
-        -d "{}" \
-        "$HA_URL/api/onboarding/core_config")
-    local core_response=$(echo "$core_output" | head -n -1)
-    local core_http_code=$(echo "$core_output" | tail -n1)
-    
-    if [[ $core_http_code -ne 200 ]]; then
-        log_warn "Core config failed with HTTP $core_http_code. Response: $core_response"
-        return 1
-    fi
-    
-    if [[ -z "$core_response" || "$core_response" != "{}" ]]; then  # Empty {} indicates success
-        log_warn "Failed to complete core_config. Raw response: $core_response"
-        return 1
-    fi
-
-    # 6. Verify overall onboarding (optional hardening: re-check status)
-    onboarding_status=$(curl -s --max-time 10 "$HA_URL/api/onboarding")
-    log_info "Post-onboarding status response: $onboarding_status"
-    user_done=$(echo "$onboarding_status" | jq '.[] | select(.step == "user") | .done // false' 2>/dev/null) || user_done="false"
-    local core_done=$(echo "$onboarding_status" | jq '.[] | select(.step == "core_config") | .done // false' 2>/dev/null) || core_done="false"
-    if [[ "$user_done" != "true" || "$core_done" != "true" ]]; then
-        log_warn "Onboarding verification failed post-creation. User done: $user_done, Core done: $core_done"
-        return 1
-    fi
-
     # HomeBrain created this account, so HomeBrain owns its password. Recorded
     # here, at the one moment the answer is known for certain, rather than
     # re-derived later from whoever happens to own the auth store — on a box
@@ -760,7 +736,24 @@ create_ha_admin() {
     # acting on it rotates a stranger's password (see common.sh).
     ha_record_account "admin" "true"
 
-    log_info "Home Assistant admin user created and minimal onboarding completed successfully."
+    # 5. Complete the other steps. While one is open, Home Assistant sends every
+    # person to its setup page, where a household member is refused and the phone
+    # app reports a connection error. The analytics step switches nothing on.
+    local step
+    for step in core_config analytics integration; do
+        curl -s -o /dev/null -X POST --max-time 20 \
+            -H "Authorization: Bearer $access_token" \
+            -H "Content-Type: application/json" \
+            -d "{\"client_id\": \"$CLIENT_ID\", \"redirect_uri\": \"$CLIENT_ID\"}" \
+            "$HA_URL/api/onboarding/$step" || true
+    done
+    onboarding_status=$(curl -s --max-time 10 "$HA_URL/api/onboarding")
+    if ! jq -e 'all(.done)' <<<"$onboarding_status" >/dev/null 2>&1; then
+        log_warn "Home Assistant setup is not complete: $onboarding_status"
+        return 1
+    fi
+
+    log_info "Home Assistant admin user created and setup completed."
     return 0
 }
 
