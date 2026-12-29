@@ -57,7 +57,7 @@ The agent can read sites that block automated browsers, such as Google, Reddit a
   - A PDF on screen comes out of the browser's own viewer. That works for files a page built itself (`blob:` addresses) and for links that work only once.
   - It reads the file from the container over the loopback API and writes it to `~/.openclaw/media/browser/` (folder 0700, files 0600), where the Nextcloud and Telegram tools can take it. Files older than 24 h are deleted.
   - The server keeps a finished download for 15 minutes, 50 MB at most.
-- **Updates:** OpenClaw keeps its tool servers running until the gateway restarts. The gateway's systemd drop-in carries a checksum of `scripts/mcp*.py`, so an update that changes one restarts the gateway.
+- **Updates:** OpenClaw keeps its tool servers running until the gateway restarts, and a chat keeps the tools it started with until the tool settings change. So each `homebrain-*` server in `openclaw.json` carries a checksum of `scripts/mcp*.py` (`HOMEBRAIN_TOOLS`, written by `household_agents.stamp`). An update that changes a tool restarts the gateway and gives running chats the new list.
 - **OpenClaw config:** with the image present, `patch_openclaw_config` turns OpenClaw's own `browser` plugin off, drops `.browser`, and removes `browser` from the main agent's `alsoAllow`.
 - **Audit:** `browser.open` writes the URL or search to `mcp-browser-audit.log`, and the Logs tab shows it under Agent activity.
 
