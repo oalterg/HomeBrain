@@ -4615,22 +4615,24 @@ def _vault_bw_url():
     return names.HOME_URLS["vault"]
 
 
+_VAULT_BW_PATH = "/usr/local/bin:/usr/bin:/bin:/home/homebrain/.npm-global/bin:/home/homebrain/.local/bin"
+
+
 def _vault_bw_executable():
-    search = "/usr/local/bin:/usr/bin:/bin:/home/homebrain/.npm-global/bin:/home/homebrain/.local/bin"
-    r = subprocess.run(["sudo", "-u", "homebrain", "env", f"PATH={search}",
-                        "sh", "-c", "command -v bw"], capture_output=True, text=True, timeout=10)
-    path = r.stdout.strip()
-    if r.returncode or not path.startswith("/"):
+    path = shutil.which("bw", path=_VAULT_BW_PATH)
+    if not path:
         raise household.HouseholdError("Bitwarden CLI is not installed for the homebrain service user")
     return path
 
 
-def _vault_bw_argv(*bw_args, session=None):
-    extra_env = ["NODE_TLS_REJECT_UNAUTHORIZED=0",
-                 "PATH=/usr/local/bin:/usr/bin:/bin:/home/homebrain/.npm-global/bin:/home/homebrain/.local/bin"]
-    if session:
-        extra_env.append(f"BW_SESSION={session}")
-    return ["sudo", "-u", "homebrain", "env", *extra_env, _vault_bw_executable(), *bw_args]
+def _vault_bw(*args, timeout=10, **secrets):
+    """Run the Bitwarden CLI as the homebrain user, whose login the agent's
+    vault tools share. Secrets go in the environment, and sudo stays out of it:
+    it writes whole command lines to the system log."""
+    return subprocess.run(
+        [_vault_bw_executable(), *args], capture_output=True, text=True, timeout=timeout,
+        user="homebrain", group="homebrain", extra_groups=[], cwd="/home/homebrain",
+        env={"HOME": "/home/homebrain", "PATH": _VAULT_BW_PATH, "NODE_TLS_REJECT_UNAUTHORIZED": "0", **secrets})
 
 
 def _vault_first_user_email():
@@ -4657,14 +4659,10 @@ def _vault_first_user_email():
         return ""
 
 
-def _vault_bw_status(session=None):
-    """Run `bw status` as the homebrain user (whose bw state the MCP uses).
-    Returns the parsed JSON dict, or {} on failure."""
+def _vault_bw_status(**secrets):
+    """`bw status` as a dict, or {} on failure."""
     try:
-        r = subprocess.run(
-            _vault_bw_argv("status", session=session),
-            capture_output=True, text=True, timeout=10,
-        )
+        r = _vault_bw("status", **secrets)
         if r.returncode == 0:
             try:
                 return json.loads(r.stdout)
@@ -4706,12 +4704,7 @@ def vault_mcp_status():
         if os.path.exists(VAULT_MCP_SESSION_FILE):
             try:
                 tok = open(VAULT_MCP_SESSION_FILE).read().strip()
-                r = subprocess.run(
-                    _vault_bw_argv("status", session=tok),
-                    capture_output=True, text=True, timeout=10,
-                )
-                if r.returncode == 0:
-                    info["unlocked"] = json.loads(r.stdout).get("status") == "unlocked"
+                info["unlocked"] = _vault_bw_status(BW_SESSION=tok).get("status") == "unlocked"
             except Exception:
                 pass
     info["known_email"] = get_env_config().get("VAULT_OWNER_EMAIL") or _vault_first_user_email()
@@ -4727,10 +4720,10 @@ def vault_mcp_unlock():
 
     Flow:
       * no password given → HomeBrain's own copy, when it manages the owner's
-      * logged in already → `bw unlock --raw <pw>`
+      * logged in already → `bw unlock --raw`
       * otherwise, or when that fails (the password changed since) →
         `bw logout`, `bw config server` → loopback Caddy URL,
-        `bw login --raw <email> <pw>`
+        `bw login --raw <email>`
 
     A password from the request is never logged or persisted."""
     if not session.get("authenticated"):
@@ -4760,18 +4753,16 @@ def vault_mcp_unlock():
     if not email:
         return jsonify({"error": "email required"}), 400
 
-    def bw(*args):
-        return subprocess.run(_vault_bw_argv(*args), capture_output=True, text=True, timeout=60)
-
+    secret = {"timeout": 60, "BW_PASSWORD": master_pw}
     try:
         proc = None
         if (_vault_bw_status().get("userEmail") or "").lower() == email:
-            proc = bw("unlock", "--raw", master_pw)
+            proc = _vault_bw("unlock", "--raw", "--passwordenv", "BW_PASSWORD", **secret)
         if proc is None or proc.returncode:
-            bw("logout")  # fails when nobody is logged in
-            proc = bw("config", "server", _vault_bw_url())
+            _vault_bw("logout", timeout=60)  # fails when nobody is logged in
+            proc = _vault_bw("config", "server", _vault_bw_url(), timeout=60)
             if not proc.returncode:
-                proc = bw("login", "--raw", email, master_pw)
+                proc = _vault_bw("login", "--raw", email, "--passwordenv", "BW_PASSWORD", **secret)
     except subprocess.TimeoutExpired:
         return jsonify({"error": "bw operation timed out"}), 504
 
@@ -4858,7 +4849,7 @@ def vault_mcp_lock():
     try:
         if os.path.exists(VAULT_MCP_SESSION_FILE):
             os.remove(VAULT_MCP_SESSION_FILE)
-        result = subprocess.run(_vault_bw_argv("lock"), capture_output=True, timeout=10)
+        result = _vault_bw("lock")
         if result.returncode:
             return jsonify({"error": "Saved session removed, but Bitwarden CLI lock failed",
                             "session_removed": True, "cli_exit_code": result.returncode}), 502

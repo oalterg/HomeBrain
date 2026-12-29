@@ -537,7 +537,7 @@ def _spec_vault() -> dict | None:
             # vault-homebrain.local is this box's Caddy (`tls internal`);
             # Node rejects the untrusted CA. Loopback via /etc/hosts —
             # a MITM there already implies code execution as root. Same
-            # reasoning as _vault_bw_argv() in app.py, which sets it for the
+            # reasoning as _vault_bw() in app.py, which sets it for the
             # dashboard's own bw calls; this spec is the other writer of the
             # vault MCP env and had drifted from it.
             #
