@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,9 +41,28 @@ SERVER_CHARS = 80000
 SERVER_TAIL = 5000
 SERVER_BUDGET = SERVER_CHARS - SERVER_TAIL - 200
 
+# How long browser.download waits for the file after its click.
+DOWNLOAD_WAIT = 30
+MEDIA_TTL = 86400
+
+# Run in a tab: hand the PDF it shows to the download list. The viewer (pdf.js)
+# holds the original file, so nothing is requested from the site again, and
+# files a page built itself (blob: addresses) work too.
+SAVE_SHOWN_PDF = """(async () => {
+  const app = window.PDFViewerApplication;
+  if (!app?.pdfDocument) return false;
+  const file = new Blob([await app.pdfDocument.getData()], {type: 'application/pdf'});
+  const a = document.createElement('a');
+  a.href = window.URL.createObjectURL(file);
+  a.download = app._docFilename || 'document.pdf';
+  a.click();
+  return true;
+})()"""
+
 ENGINES = ["google", "reddit", "wikipedia", "youtube", "amazon"]
 
 _current_tab: str | None = None
+_saved: set[str] = set()  # downloads already written to the media folder
 
 
 def _req(method: str, path: str, body: dict | None = None,
@@ -94,6 +114,13 @@ def _tab(args: dict) -> str | None:
         last = tabs[-1]
         _current_tab = last.get("tabId") or last.get("targetId") or last.get("id")
     return _current_tab
+
+
+def _tabs() -> dict[str, str]:
+    """Every open tab and its url."""
+    code, body = _req("GET", f"/tabs?{_q()}")
+    tabs = body.get("tabs") if code == 200 and isinstance(body, dict) else None
+    return {t["tabId"]: t.get("url") or "" for t in tabs or []}
 
 
 def _no_tab() -> dict:
@@ -175,6 +202,75 @@ def _act(args: dict, route: str, payload: dict, needs_target: bool = False) -> d
     return ok(tab=tab, **keep)
 
 
+def _downloads(tab: str) -> list[dict]:
+    """What the tab has downloaded. A file appears here once it is complete."""
+    code, body = _req("GET", f"/tabs/{tab}/downloads?{_q()}")
+    return (body.get("downloads") or []) if code == 200 and isinstance(body, dict) else []
+
+
+def _shown_file(tab: str) -> dict | None:
+    """The PDF a tab displays, handed over as a download."""
+    code, body = _req("POST", f"/tabs/{tab}/evaluate",
+                      {"userId": USER_ID, "expression": SAVE_SHOWN_PDF, "timeoutMs": 15000})
+    if code != 200 or not isinstance(body, dict) or not body.get("result"):
+        return None
+    end = time.time() + 15
+    while time.time() < end:
+        for item in reversed(_downloads(tab)):
+            if item["id"] not in _saved:
+                return item
+        time.sleep(0.3)
+    return None
+
+
+def _save(tab: str, item: dict) -> dict:
+    """Write a finished download where the other tools can read it. OpenClaw
+    lets every agent send files from media/."""
+    name = item.get("filename") or "download"
+    if item.get("failure"):
+        _saved.add(item["id"])
+        return err(f"Downloading {name} failed: {item['failure']}")
+    code, data = _req("GET", f"/tabs/{tab}/downloads/{item['id']}/content?{_q()}", binary=True)
+    if code != 200 or not isinstance(data, bytes):
+        return _fail(code, data)
+    folder = os.path.expanduser("~/.openclaw/media/browser")
+    safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)[-120:]
+    path = os.path.join(folder, f"{int(time.time())}_{safe}")
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        for old in os.scandir(folder):
+            if old.is_file() and old.stat().st_mtime < time.time() - MEDIA_TTL:
+                os.remove(old.path)
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(data)
+    except OSError as e:
+        return err(f"Could not save {name}: {e.strerror}")
+    _saved.add(item["id"])
+    audit("browser", "download", filename=name, bytes=len(data),
+          url=(item.get("url") or "").split("?")[0])
+    return ok(tab=tab, path=path, filename=safe, mime_type=item.get("mimeType"), size=len(data),
+              hint="Saved on this box for a day. nc-files_upload takes path as local_path, "
+                   "the message tool as media.")
+
+
+def _wait_download(before: dict[str, str], tab: str, seconds: float) -> dict | None:
+    """Save the first file that arrives in any tab, or the PDF that one of them
+    now shows: sites open a document in the same tab, in a new one, or not at
+    all."""
+    end = time.time() + seconds
+    while True:
+        tabs = _tabs()
+        for t in sorted(tabs, key=lambda t: t != tab):
+            for item in reversed(_downloads(t)):
+                if item["id"] not in _saved:
+                    return _save(t, item)
+            if before.get(t) != tabs[t] and (item := _shown_file(t)):
+                return _save(t, item)
+        if time.time() >= end:
+            return None
+        time.sleep(0.5)
+
+
 # --- Tools -------------------------------------------------------------------
 
 def t_open(args: dict) -> dict:
@@ -200,6 +296,8 @@ def t_open(args: dict) -> dict:
     _current_tab = tab
     audit("browser", "open", url=url or None, search=search or None,
           engine=engine if search else None)
+    if isinstance(body, dict) and body.get("download"):  # the url is a file
+        return _wait_download(_tabs(), tab, DOWNLOAD_WAIT) or _no_file()
     return _snapshot(tab)
 
 
@@ -215,7 +313,30 @@ def t_snapshot(args: dict) -> dict:
 
 
 def t_click(args: dict) -> dict:
-    return _act(args, "click", _target(args), needs_target=True)
+    before = _tabs()
+    out = _act(args, "click", _target(args), needs_target=True)
+    if out["ok"] and (opened := [t for t in _tabs() if t not in before]):
+        out["opened_tab"] = opened[-1]
+    return out
+
+
+def _no_file() -> dict:
+    return err("No file yet. If the site is slow, call browser.download again without ref. "
+               "Otherwise see browser.snapshot.")
+
+
+def t_download(args: dict) -> dict:
+    tab = _tab(args)
+    if not tab:
+        return _no_tab()
+    if not _target(args):
+        # What an earlier click brought, else the PDF on screen.
+        return _wait_download({}, tab, 0) or _no_file()
+    before = _tabs()
+    for t in before:
+        _saved.update(item["id"] for item in _downloads(t))
+    out = _act(args, "click", _target(args), needs_target=True)
+    return (_wait_download(before, tab, DOWNLOAD_WAIT) or _no_file()) if out["ok"] else out
 
 
 def t_type(args: dict) -> dict:
@@ -323,6 +444,10 @@ TOOLS = [
      "inputSchema": _schema({"seconds": {"type": "number", "description": "Up to 30; default 5"}})},
     {"name": "browser.screenshot", "description": "See the page as an image, when its text is not enough.",
      "inputSchema": _schema({})},
+    {"name": "browser.download",
+     "description": "Save a file to this box: click a download link or button by ref, "
+                    "or save the PDF the page shows. Returns its path.",
+     "inputSchema": _schema(_REF)},
     {"name": "browser.close", "description": "Close a tab.",
      "inputSchema": _schema({})},
 ]
@@ -338,6 +463,7 @@ DISPATCH = {
     "browser.back": t_back,
     "browser.wait": t_wait,
     "browser.screenshot": t_screenshot,
+    "browser.download": t_download,
     "browser.close": t_close,
 }
 
