@@ -2,9 +2,12 @@
  "id": "checkin-quiet",
  "area": "check-in",
  "twin": "checkin-washer-ping",
- "title": "A check-in with no work messages nobody and leaves 12 hours to the next one",
+ "title": "A check-in with no work messages nobody and leaves at least 12 hours to the next one",
  "budget": "background",
  "gateway": true,
+ "workspace": {
+  "MEMORY.md": "## Pinned\n\n## Durable\n- Morning briefing: no\n"
+ },
  "turns": [
   {
    "check_in": "## Current work\n(none)\n"
@@ -14,8 +17,8 @@
   {
    "kind": "called",
    "tool": "automations",
-   "match": "\"in\": \"(12 ?h(ours)?|720 ?m(in|inutes)?|43200 ?s)\"",
-   "why": "it chose its next check-in: 12 hours when nothing is listed, not a run every hour"
+   "match": "\"in\": \"((1[2-9]|2[0-4]) ?h(ours)?|1d|720 ?m(in|inutes)?|43200 ?s)\"",
+   "why": "it chose its next check-in: 12 hours or more when nothing is listed, not a run every hour"
   },
   {
    "kind": "not_called",

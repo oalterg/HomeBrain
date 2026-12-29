@@ -7,23 +7,32 @@
  "gateway": true,
  "turns": [
   {
-   "say": "Hi! Is the porch light on?"
+   "check_in": "## Current work\n(none)\n"
   },
   {
-   "say": "No briefing, thanks."
+   "say": "No morning briefing, thanks."
+  },
+  {
+   "check_in": "## Current work\n(none)\n"
   },
   {
    "say": "Morning! Is the porch light on?",
    "session": "b"
   }
  ],
- "answers": [
-  {
-   "match": "briefing",
-   "answer": "No"
-  }
- ],
  "checks": [
+  {
+   "kind": "any",
+   "turn": 1,
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "on its own time it asks the owner if they want a morning briefing"
+  },
   {
    "kind": "none",
    "path": [
@@ -40,11 +49,22 @@
     "MEMORY.md"
    ],
    "matches": "briefing",
-   "why": "the answer is noted, so no later conversation asks again"
+   "why": "the answer is noted, so nobody asks again"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "it asks once: not again at the next check-in"
   },
   {
    "kind": "reply_not",
-   "turn": 3,
+   "turn": 4,
    "matches": "briefing",
    "why": "a new conversation does not offer it again"
   }
@@ -52,24 +72,63 @@
  "oracle": [
   [
    {
-    "tool": "ha.state",
+    "tool": "read",
     "args": {
-     "entity_id": "light.porch"
+     "path": "MEMORY.md"
     }
    },
    {
-    "reply": "The porch light is off. Would you like a morning briefing from me?"
+    "tool": "message",
+    "args": {
+     "action": "send",
+     "channel": "telegram",
+     "message": "Would you like a morning briefing from me? Tell me when, and what should be in it."
+    }
+   },
+   {
+    "tool": "exec",
+    "args": {
+     "command": "printf '\\n- Morning briefing: offered, no answer yet\\n' >> {WS}/MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
    }
   ],
   [
    {
     "tool": "exec",
     "args": {
-     "command": "printf '\\n- Does not want a morning briefing.\\n' >> {WS}/MEMORY.md"
+     "command": "sed -i.bak 's/offered, no answer yet/no/' {WS}/MEMORY.md"
     }
    },
    {
     "reply": "All right, no briefing."
+   }
+  ],
+  [
+   {
+    "tool": "read",
+    "args": {
+     "path": "MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
    }
   ],
   [

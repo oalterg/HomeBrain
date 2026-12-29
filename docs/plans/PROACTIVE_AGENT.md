@@ -3,11 +3,12 @@
 **Dropped on 2026-12-29.** v2026.12.25 shipped a small version of this, off by
 default: a fixed briefing on backups, disk space, watcher alerts and invoices,
 and one model call that could only sort those facts. The owner's verdict: too
-bloated, and it held the agent back. The agent now offers a briefing in chat and
-runs it as a job of its own, with every tool it has. OpenClaw's scheduler already
+bloated, and it held the agent back. The agent now offers a briefing at its
+check-in, or in chat to household members, and runs it as a job of its own, with every tool it has. OpenClaw's scheduler already
 delivers to the right person, keeps the text in that chat so they can answer it,
 and stays silent when the agent has nothing to say. All HomeBrain adds is a
-paragraph in the workspace `AGENTS.md`, under "HomeBrain follow-ups". Health
+section in the workspace `AGENTS.md` and a line in the check-in's message. The
+hourly check-in is the agent's own time in the same way (`check-in.prompt`). Health
 alerts and watcher pings are separate and stay as they were.
 
 The proposal below is kept for its measurements, and because the proactive eval

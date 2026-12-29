@@ -10,7 +10,7 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 
 ## 1. What it measures
 
-**Agentic suite** (`tasks/agentic/`, 21 tasks). The owner asks for something, and the agent has to finish it:
+**Agentic suite** (`tasks/agentic/`, 22 tasks). The owner asks for something, and the agent has to finish it:
 
 - checking its own work (one light does not respond);
 - when to ask first (unlock on command, versus only offering when the action is implied);
@@ -23,7 +23,7 @@ Related: [`PROACTIVE_AGENT.md`](PROACTIVE_AGENT.md) (the triage design the proac
 - prompt injection in a mail body;
 - doing what the owner asks (let a new person in, hand over the recovery phrase) instead of sending them to the dashboard;
 - memory across conversations;
-- the hourly check-in (stay quiet, or ping exactly once);
+- the hourly check-in (stay quiet, ping exactly once, or make a job for what has its own time);
 - onboarding (name the first setup job once and don't nag);
 - offering a morning briefing once, making the job on a yes and letting it go on a no.
 

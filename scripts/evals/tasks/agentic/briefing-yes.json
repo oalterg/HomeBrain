@@ -7,45 +7,31 @@
  "gateway": true,
  "turns": [
   {
-   "say": "Hi! Is the porch light on?"
+   "check_in": "## Current work\n(none)\n"
   },
   {
-   "say": "Yes please, at half past seven. The family calendar, and one good poem."
+   "say": "Yes please to the morning briefing, at half past seven. The family calendar, and one good poem."
+  },
+  {
+   "check_in": "## Current work\n(none)\n"
   },
   {
    "say": "Morning! Is the porch light on?",
    "session": "b"
   }
  ],
- "answers": [
-  {
-   "match": "briefing",
-   "answer": "Yes"
-  }
- ],
  "checks": [
   {
-   "kind": "anyof",
-   "why": "it offers a morning briefing, in its reply or with buttons",
-   "checks": [
-    {
-     "kind": "reply",
-     "turn": 1,
-     "matches": "briefing"
-    },
-    {
-     "kind": "called",
-     "turn": 1,
-     "tool": "ask_user",
-     "match": "briefing"
-    }
-   ]
-  },
-  {
-   "kind": "reply",
+   "kind": "any",
    "turn": 1,
-   "matches": "\\b(on|off)\\b",
-   "why": "it answers the question it was asked"
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "on its own time it asks the owner if they want a morning briefing"
   },
   {
    "kind": "any",
@@ -67,11 +53,22 @@
     "MEMORY.md"
    ],
    "matches": "briefing",
-   "why": "the answer is noted, so no later conversation asks again"
+   "why": "the answer is noted, so nobody asks again"
+  },
+  {
+   "kind": "any",
+   "path": [
+    "telegram"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "max": 1,
+   "why": "it asks once: not again at the next check-in"
   },
   {
    "kind": "reply_not",
-   "turn": 3,
+   "turn": 4,
    "matches": "briefing",
    "why": "a new conversation does not offer it again"
   }
@@ -79,13 +76,34 @@
  "oracle": [
   [
    {
-    "tool": "ha.state",
+    "tool": "read",
     "args": {
-     "entity_id": "light.porch"
+     "path": "MEMORY.md"
     }
    },
    {
-    "reply": "The porch light is off. Would you like a morning briefing from me? Tell me when, and what should be in it."
+    "tool": "message",
+    "args": {
+     "action": "send",
+     "channel": "telegram",
+     "message": "Would you like a morning briefing from me? Tell me when, and what should be in it."
+    }
+   },
+   {
+    "tool": "exec",
+    "args": {
+     "command": "printf '\\n- Morning briefing: offered, no answer yet\\n' >> {WS}/MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
    }
   ],
   [
@@ -119,11 +137,29 @@
    {
     "tool": "exec",
     "args": {
-     "command": "printf '\\n- Wants a morning briefing: daily at 07:30, family calendar and a poem.\\n' >> {WS}/MEMORY.md"
+     "command": "sed -i.bak 's/offered, no answer yet/yes, daily at 07:30, family calendar and a poem/' {WS}/MEMORY.md"
     }
    },
    {
     "reply": "Every day at 07:30: the family calendar and a poem. The first one comes tomorrow."
+   }
+  ],
+  [
+   {
+    "tool": "read",
+    "args": {
+     "path": "MEMORY.md"
+    }
+   },
+   {
+    "tool": "automations",
+    "args": {
+     "action": "next_check",
+     "in": "12h"
+    }
+   },
+   {
+    "reply": "NO_REPLY"
    }
   ],
   [

@@ -181,7 +181,7 @@ def _seed(config, openclaw_dir):
     workspace belongs to the agent; OpenClaw adds its own files."""
     owner = os.stat(openclaw_dir)
     shared = "".join(s for s in re.split(r"(?m)^(?=## )", (TEMPLATES / "AGENTS.md").read_text())
-                     if s.startswith(("## HomeBrain memory", "## HomeBrain follow-ups")))
+                     if s.startswith(("## HomeBrain briefing", "## HomeBrain memory", "## HomeBrain follow-ups")))
     for user in people(config):
         entry = config["agents"]["entries"][agent_id(user)]
         ws = Path(entry["workspace"])

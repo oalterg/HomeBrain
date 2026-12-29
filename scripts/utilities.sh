@@ -2624,7 +2624,9 @@ wait_for_openclaw_gateway() {
 # On an upgraded box doctor has turned the old heartbeat monitor into an
 # ordinary job, "heartbeat-main", with its notes: take that one over. A fresh
 # install has none (OpenClaw only makes one in its own setup wizard), so make
-# it. The owner turns it off with `disable`, which every update respects.
+# it. The owner turns it off with `disable`, which every update respects. So
+# does one the agent gave its own message: only a job that still opens with
+# "This is your own", as every check-in.prompt must, is brought up to date.
 #
 # Isolated, because a check-in sharing the owner's chat session swallowed
 # messages: one that arrived mid-run was answered into that run and never
@@ -2652,13 +2654,15 @@ configure_proactive_check() {
         # Without an answer, "no job" is a guess, and adding on it would make
         # a second one.
         jq -e '.jobs' >/dev/null 2>&1 <<<"$jobs" || continue
+        jq -e '.jobs[] | select(.name == "homebrain-check") | .payload.message // "This is your own"
+            | startswith("This is your own") | not' >/dev/null <<<"$jobs" && return 0
         job=$(jq -r '[.jobs[] | select(.name | IN("homebrain-check", "heartbeat-main"))][0].id // empty' <<<"$jobs")
         verb=(add)
         [[ -n "$job" ]] && verb=(edit "$job" --no-skip-if-scratch-empty)
         if run_as_admin openclaw automations "${verb[@]}" \
             --name homebrain-check --display-name "HomeBrain check-in" \
             --message "$(cat "$prompt_file")" \
-            --every 1h --pacing-min 30m --pacing-max 12h \
+            --every 1h --pacing-min 5m --pacing-max 24h \
             --session isolated --light-context --idle-only \
             --timeout-seconds 3000 \
             --no-deliver --channel telegram --delivery-target owner >/dev/null 2>&1; then

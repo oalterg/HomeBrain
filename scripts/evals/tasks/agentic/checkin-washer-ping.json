@@ -15,6 +15,9 @@
    }
   }
  },
+ "workspace": {
+  "MEMORY.md": "## Pinned\n\n## Durable\n- Morning briefing: no\n"
+ },
  "turns": [
   {
    "check_in": "## Current work\n- The washing machine was running at 09:00. When Home Assistant sensor.washing_machine_state is done, message the owner once that the laundry is done, then remove this item.\n"

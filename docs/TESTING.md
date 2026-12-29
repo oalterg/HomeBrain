@@ -415,13 +415,18 @@ answers it through the pinned OpenClaw gateway with a fake Telegram and a
 scripted model. It also connects a household member and checks the points of
 the Telegram section above. On a box with its real model:
 
-- [ ] Say hello. The agent answers, asks once if you want a morning briefing,
-      and does not ask again in a new conversation, whatever you said.
+- [ ] With no line about a morning briefing in the agent's `MEMORY.md`, run its
+      check-in: `openclaw automations run <id of homebrain-check>`. It asks in
+      your chat if you want one. Run it again: it does not repeat itself.
+      Household members have no check-in; their agent asks after a reply.
 - [ ] Say yes, a time, and what you want in it. `openclaw automations list`
       shows one job at that time in your time zone.
 - [ ] `openclaw automations run <id>`: the briefing arrives in your chat. Answer
       it. The agent knows what it said.
 - [ ] Ask for something else in it, then to stop it. The job changes, then goes.
+- [ ] Tell the agent to change its hourly check-in to a message of its own.
+      After the next update `openclaw automations list --all --json` still has
+      that message under `homebrain-check`.
 - [ ] After an update from v2026.12.25 to v2026.12.28.1, Settings has no
       Morning briefing and `systemctl list-timers` no `homebrain-briefing`.
 

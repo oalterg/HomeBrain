@@ -388,7 +388,7 @@ try:
         {"tool": "exec", "args": {"command": "echo '- Sam likes tea.' >> MEMORY.md; echo as $(id -un)", "elevated": True}},
         {"reply": "Hello Sam."}]), "they can chat", Telegram.sent[-3:])
     check("You work on this box for Sam" in said() and "4711" not in said(), "it knows them, and not the owner's memory")
-    check("wants a morning" in said(), "it offers them a briefing of their own")
+    check("a morning briefing, end your reply" in said(), "it offers them a briefing of their own")
     result = [m["content"] for m in asked[-1]["messages"] if m["role"] == "tool"][-1]
     check("as " + getpass.getuser() in str(result), "it may run elevated commands", result)
     ws = STATE / "workspace-member-sam"
