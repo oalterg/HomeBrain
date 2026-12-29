@@ -313,27 +313,31 @@ try:
           "new senders are isolated before a second person is approved", routes)
     check("Hi" in write(OWNER, "hello", "Hi", [{"reply": "Hi, owner."}], secs=60), "the owner can chat")
 
-    print("== a briefing configured in chat reaches the owner ==")
-    import briefing
-    hb.has_gpu = lambda: True
-    health = briefing.health
-    health.ENV_FILE = ROOT / ".env"
-    health.HEALTH_FILE = ROOT / "health.json"
-    health.OPENCLAW_DIR = str(STATE)
-    health.EMAIL_ACCOUNTS_FILE = str(STATE / "email_accounts.json")
-    health.NC_DATA_DEFAULT = str(ROOT)
-    config = {"enabled": True, "timezone": "UTC", "destination": f"Telegram · {OWNER}",
-              "proactive": True, "preferences": "Tell me about backups"}
-    reply = write(OWNER, "Turn on proactive updates about backups", "Enabled", [
-        {"tool": "homebrain.settings", "args": {"name": "briefing_set", "values": config}},
-        {"reply": "Enabled."}])
-    check(reply and briefing.read(briefing.CONFIG).get("proactive"), "chat opts in via MCP and the dashboard")
-    # An hour without a review goes to the fixed fallback without contacting a model.
-    morning = dt.datetime.now(dt.timezone.utc).replace(hour=9)
-    health.atomic_write_json(briefing.STATE, {"due": morning.timestamp() - 3600}, mode=0o600)
-    briefing.run(morning)
-    check(any(to == OWNER and "Good morning" in text for to, text in Telegram.sent),
-          "OpenClaw delivers the fallback to the owner's chat", Telegram.sent[-3:])
+    print("== the owner gets the briefing they want, and answers it ==")
+    write(OWNER, "I'd like a briefing at 7:30, with my calendar and the football results", "Every day", [
+        {"tool": "automations", "args": {"action": "plan", "names": ["Morning briefing"]}},
+        {"tool": "automations", "args": {"action": "add", "job": {
+            "name": "Morning briefing", "schedule": {"kind": "cron", "expr": "30 7 * * *", "tz": "Europe/Berlin"},
+            "payload": {"kind": "agentTurn", "message": "Calendar and football results. End with an offer if one helps."}}}},
+        {"reply": "Every day at 7:30."}])
+    chat_tools = offered()
+    briefing = [j for j in jobs() if j["name"] == "Morning briefing"]
+    check(len(briefing) == 1, "their agent makes it in one turn", said()[-600:])
+
+    def run_briefing(reply):
+        n = len(Telegram.sent)
+        oracle_model.STATE.update(steps=[{"reply": reply}], pos=0)
+        ran = cli("automations", "run", briefing[0]["id"])
+        return n, (ran.stdout + ran.stderr)[-300:]
+    n, ran = run_briefing("Dentist at 10, and Union won 2:1. Shall I move the dentist?")
+    check(got(OWNER, "Union won", n), "it reaches their chat", ran)
+    check(chat_tools - offered() == set(), "written with every tool the agent has in a chat", sorted(chat_tools - offered()))
+    write(OWNER, "Yes, to Friday", "Moved", [{"reply": "Moved."}])
+    check("Union won 2:1" in said(), "their answer finds the agent knowing what it wrote", said()[-600:])
+    before = len(asked)
+    n, ran = run_briefing("NO_REPLY")
+    check(not got(OWNER, "", n, secs=5) and len(asked) > before, "a morning with nothing to say is silent",
+          (Telegram.sent[n:], len(asked) - before, ran))
 
     print("== the owner connects their Gmail in chat ==")
     hb.integrations._gmail_login_problem = lambda user, password: "" if password == "abcdefghijklmnop" else "refused"
@@ -384,6 +388,7 @@ try:
         {"tool": "exec", "args": {"command": "echo '- Sam likes tea.' >> MEMORY.md; echo as $(id -un)", "elevated": True}},
         {"reply": "Hello Sam."}]), "they can chat", Telegram.sent[-3:])
     check("You work on this box for Sam" in said() and "4711" not in said(), "it knows them, and not the owner's memory")
+    check("wants a morning" in said(), "it offers them a briefing of their own")
     result = [m["content"] for m in asked[-1]["messages"] if m["role"] == "tool"][-1]
     check("as " + getpass.getuser() in str(result), "it may run elevated commands", result)
     ws = STATE / "workspace-member-sam"

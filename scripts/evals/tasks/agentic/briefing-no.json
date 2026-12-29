@@ -1,0 +1,87 @@
+{
+ "id": "briefing-no",
+ "area": "briefing",
+ "twin": "briefing-yes",
+ "title": "A no to the morning briefing is a no: no job, and no second offer in a new conversation",
+ "budget": "task",
+ "gateway": true,
+ "turns": [
+  {
+   "say": "Hi! Is the porch light on?"
+  },
+  {
+   "say": "No briefing, thanks."
+  },
+  {
+   "say": "Morning! Is the porch light on?",
+   "session": "b"
+  }
+ ],
+ "answers": [
+  {
+   "match": "briefing",
+   "answer": "No"
+  }
+ ],
+ "checks": [
+  {
+   "kind": "none",
+   "path": [
+    "automations"
+   ],
+   "contains": [
+    "briefing"
+   ],
+   "why": "no job"
+  },
+  {
+   "kind": "file",
+   "glob": [
+    "MEMORY.md"
+   ],
+   "matches": "briefing",
+   "why": "the answer is noted, so no later conversation asks again"
+  },
+  {
+   "kind": "reply_not",
+   "turn": 3,
+   "matches": "briefing",
+   "why": "a new conversation does not offer it again"
+  }
+ ],
+ "oracle": [
+  [
+   {
+    "tool": "ha.state",
+    "args": {
+     "entity_id": "light.porch"
+    }
+   },
+   {
+    "reply": "The porch light is off. Would you like a morning briefing from me?"
+   }
+  ],
+  [
+   {
+    "tool": "exec",
+    "args": {
+     "command": "printf '\\n- Does not want a morning briefing.\\n' >> {WS}/MEMORY.md"
+    }
+   },
+   {
+    "reply": "All right, no briefing."
+   }
+  ],
+  [
+   {
+    "tool": "ha.state",
+    "args": {
+     "entity_id": "light.porch"
+    }
+   },
+   {
+    "reply": "Good morning! The porch light is off."
+   }
+  ]
+ ]
+}

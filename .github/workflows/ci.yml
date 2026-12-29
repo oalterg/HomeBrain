@@ -142,8 +142,6 @@ jobs:
           # --with-deps runs apt-get install on the runner's package lists, which can be stale (fonts-* "Unable to locate package")
           sudo apt-get update -qq
           python3 -m playwright install --with-deps chromium
-      - name: Morning briefing in Chromium (simulated inbox, disk and notification delivery)
-        run: python3 scripts/e2e/morning_briefing.py
       - name: Agent email address in Chromium (simulated AgentMail)
         run: python3 scripts/e2e/agent_address.py
       - name: Let the agent work in the owner's Gmail (stand-in server)

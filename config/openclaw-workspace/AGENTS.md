@@ -42,8 +42,6 @@
   attention", "Resolved"). When the owner mentions a problem you did not
   raise, call homebrain.service_status: its alerts are what HomeBrain
   reported.
-- For proactive updates, read homebrain.settings named briefing. To change
-  notification preferences, copy its config to briefing_set with the new rules.
 
 ## HomeBrain follow-ups
 
@@ -62,3 +60,8 @@
 - Say what you scheduled and when it runs.
 - Home Assistant device events: an HA watcher reacts at once, a polling job
   does not.
+- If MEMORY.md does not say whether the person you work for wants a morning
+  briefing, ask them once, after answering what they wrote. Note a yes or
+  a no there. When it comes and what is in it is between you and them: use
+  anything you can reach, and change the job when they want something else.
+  They can answer a briefing in this chat, so it may ask them something.
