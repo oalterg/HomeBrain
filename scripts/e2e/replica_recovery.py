@@ -22,7 +22,7 @@ def main():
         page = browser.new_page(ignore_https_errors=True)  # the box signs its own home address
         assert page.request.post(base + "/login", form={"password": os.environ["HB_FACTORY_PASSWORD"]}).ok
         page.goto(base)
-        page.check("#chk-restore")
+        page.click("#btn-restore")
         page.check("input[value=replica]")
         page.fill("#os-host", os.environ["HB_REPLICA_URL"])
         page.fill("#os-pass", os.environ["HB_REPLICA_PASSWORD"])
@@ -50,7 +50,7 @@ def main():
         else:
             page.click("#cancel-download")
             page.reload()
-            expect(page.locator("#chk-restore")).to_be_visible()
+            expect(page.locator("#btn-restore")).to_be_visible()
             print("PASS private download, unlock retry, verification and cancel before deployment")
         browser.close()
 

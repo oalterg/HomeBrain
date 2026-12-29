@@ -524,7 +524,8 @@ Considered: Tailscale Services give each app a name without a port, but the
 serving device must have a tag instead of an owner, which breaks the sign-in
 and the household share. Names under the box's own
 (`nc.homebrain.<tailnet>.ts.net`, tailscale issue 1196) would replace the ports;
-the pinned client has the code, Tailscale has not switched it on.
+the pinned client has the code, Tailscale has not switched it on. The plan
+for that day: [`SIMPLER_SETUP.md`](SIMPLER_SETUP.md), step 4.
 
 ### Tunnels removed (2026-11-26)
 

@@ -27,8 +27,5 @@ curl -L "$REPO_URL" | tar -xz --strip-components=1 -C "$INSTALL_DIR"
 # 3. Setup Permissions
 chmod +x "$INSTALL_DIR/scripts/provision.sh"
 
-echo "Installation complete."
-echo "Next: sudo $INSTALL_DIR/scripts/provision.sh"
-echo "The box starts on the local network. On a GPU box, Telegram is how you"
-echo "reach the agent from a phone. To reach the apps away from home, turn on"
-echo "remote access after setup: dashboard → Connectivity → Remote access."
+# Not from the pipe that carries this script.
+exec "$INSTALL_DIR/scripts/provision.sh" "$@" </dev/null

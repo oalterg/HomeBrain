@@ -3161,6 +3161,37 @@ def mesh_household():
     return jsonify(res), (409 if res.get("error") else 200)
 
 
+def _install_mesh_client():
+    """Install the pinned client if needed. False when that fails."""
+    try:
+        return subprocess.run(["bash", SCRIPT_UTILITIES, "ensure_tailscale"],
+                              capture_output=True, timeout=300).returncode == 0
+    except Exception:
+        return False
+
+
+@app.route("/api/mesh/setup", methods=["POST"])
+@limiter.limit("6 per minute")
+def mesh_setup():
+    """Join, publish and prepare the household with the owner's one-day key."""
+    if task_running():
+        return jsonify({"error": "Task running"}), 409
+    if not _install_mesh_client():
+        return jsonify({"error": "Could not install the private network software."}), 500
+    res = mesh.setup(((request.get_json(silent=True) or {}).get("token") or "").strip())
+    if res.get("error"):
+        return jsonify(res), 409
+    return _mesh_apply(mesh.status(), "Turn on remote access")
+
+
+@app.route("/api/mesh/invite", methods=["POST"])
+def mesh_invite():
+    """A share link for one person, once the rules keep people to the apps."""
+    if mesh.household().get("limited") is not True:
+        return jsonify({"error": "The access rule is not confirmed. See Connectivity, Remote access."}), 409
+    return jsonify({"link": mesh.take_invite()})
+
+
 @app.route("/api/mesh/connect", methods=["POST"])
 @limiter.limit("6 per minute")
 def mesh_connect():
@@ -3171,12 +3202,7 @@ def mesh_connect():
     """
     if task_running():
         return jsonify({"error": "Task running"}), 409
-    try:
-        r = subprocess.run(["bash", SCRIPT_UTILITIES, "ensure_tailscale"],
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            return jsonify({"error": "Could not install the private network software."}), 500
-    except Exception:
+    if not _install_mesh_client():
         return jsonify({"error": "Could not install the private network software."}), 500
     res = mesh.connect()
     return jsonify(res), (502 if res.get("error") else 200)
@@ -3199,17 +3225,17 @@ def mesh_publish():
     res = mesh.publish()
     if res.get("error"):
         return jsonify(res), 409
-    # Published under this identity: one a restored backup carried is now
-    # abandoned, and it is a device key lying on disk.
-    try:
-        os.remove(mesh.IDENTITY_FILE)
-    except OSError:
-        pass
     return _mesh_apply(st, "Turn on remote access")
 
 
 def _mesh_apply(st, task):
     """Point .env at the box's name and redeploy, unless it already is."""
+    # Published under this identity: one a restored backup carried is now
+    # in use or abandoned, and it is a device key lying on disk.
+    try:
+        os.remove(mesh.IDENTITY_FILE)
+    except OSError:
+        pass
     env = get_env_config()
     if (env.get("MESH_DOMAIN") == st["dns_name"] and env.get("NEXTCLOUD_TRUSTED_DOMAINS")
             == mesh.host_port(st["dns_name"], "nextcloud")):
@@ -3232,11 +3258,9 @@ def mesh_resume():
         return jsonify({"error": "Task running"}), 409
     if not os.path.exists(mesh.IDENTITY_FILE):
         return jsonify({"error": "No backup identity is waiting on this box."}), 409
+    if not _install_mesh_client():
+        return jsonify({"error": "Could not install the private network software."}), 500
     try:
-        r = subprocess.run(["bash", SCRIPT_UTILITIES, "ensure_tailscale"],
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            return jsonify({"error": "Could not prepare the private network software."}), 500
         r = subprocess.run(["bash", SCRIPT_UTILITIES, "resume_mesh_identity"],
                            capture_output=True, text=True, timeout=60)
     except Exception:
@@ -5387,6 +5411,7 @@ def activation_status():
         backup_scheduled=activation.backup_is_scheduled(),
         offsite_enabled=activation.offsite_is_enabled(env),
         skips=activation.load_skips(),
+        remote_on=bool(env.get("MESH_DOMAIN")),
         phone_members=members,
         phone_with_device=with_device,
         phone_unknown=unknown,
@@ -5614,16 +5639,6 @@ def nc_occ(*args, env_extra=None, timeout=60):
                           capture_output=True, text=True, timeout=timeout)
 
 
-def mesh_apps_private(env):
-    """True when a phone must be on the owner's private network to reach the
-    apps away from home: remote access is on and the apps have no public
-    address. The pairing code is useless to a phone that is not on it yet."""
-    if not env.get("MESH_DOMAIN"):
-        return False
-    published = mesh.status().get("published", {})
-    return not all(published.get(str(port)) for port, _ in mesh.APPS.values())
-
-
 def member_app_urls(env):
     # A phone may leave the LAN even if the owner opens Household at home.
     if env.get("MESH_DOMAIN") and env.get("DEPLOYMENT_MODE") != "local":
@@ -5732,7 +5747,7 @@ def pairing_payload(user, password, env):
     url, remote = nc_client_url(env)
     return {"qr": qr_code(f"nc://login/server:{url}&user:{user}&password:{token}"),
             "url": url, "user": user, "remote": remote,
-            "needs_mesh_app": remote and mesh_apps_private(env)}
+            "needs_mesh_app": remote and bool(env.get("MESH_DOMAIN"))}
 
 
 # HomeBrain is deliberately single-admin: one master password opens the

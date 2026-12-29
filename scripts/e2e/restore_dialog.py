@@ -53,6 +53,7 @@ with sync_playwright() as pw:
         page.route("**/*", serve)
         page.goto("https://homebrain.local/")
         page.locator('[data-tab="backup"]').click()
+        page.locator('summary', has_text='Restore').click()
         expect(page.locator("#backup-list option")).to_have_count(1)
         page.locator('button[onclick="confirmRestore()"]').click()
         page.locator(".modal input").fill("RESTORE")

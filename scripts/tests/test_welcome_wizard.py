@@ -57,25 +57,21 @@ class WelcomeHarness:
             pass
 
 
-def test_homebrain_leads_with_telegram_not_pangolin():
+def test_homebrain_does_not_mention_a_tunnel():
     h = WelcomeHarness(has_gpu=True)
     try:
         r = h.get()
         assert r.status_code == 200
         html = r.get_data(as_text=True)
-        assert "pair Telegram" in html
-        assert "turn on Remote access" in html
         assert "Pangolin" not in html and "tunnel" not in html.lower()
     finally:
         h.close()
 
 
-def test_homecloud_points_at_remote_access_not_a_tunnel():
+def test_homecloud_does_not_mention_a_tunnel():
     h = WelcomeHarness(has_gpu=False)
     try:
         html = h.get().get_data(as_text=True)
-        assert "turn on Remote access" in html
-        assert "pair Telegram" not in html
         assert "Pangolin" not in html and "tunnel" not in html.lower()
     finally:
         h.close()

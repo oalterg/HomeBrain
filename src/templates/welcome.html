@@ -12,17 +12,12 @@
     <div class="page-narrow">
         <div class="brand">Home<span>{{ platform.product_suffix }}</span></div>
         <p class="tagline">Private Cloud Setup</p>
-        <p class="muted">Your {{ platform.product_name }} starts on your home network.{% if has_gpu %} After setup, pair Telegram — that is how you reach the agent from your phone.{% endif %} To reach the dashboard and apps away from home, turn on Remote access in the dashboard after setup: a private network on your own Tailscale account.</p>
 
-        <div class="panel">
-            <h3>Restore an existing {{ platform.product_name }}</h3>
-            <label class="check">
-                <input type="checkbox" id="chk-restore" onchange="toggleRestore()">
-                <span>I am replacing a {{ platform.product_name }} and want its backup back</span>
-            </label>
+        <button class="btn-main" onclick="startSetup()" id="btn">Set up as new</button>
+        <p><button type="button" id="btn-restore" onclick="toggleRestore()">Restore a backup</button></p>
+        <p id="msg" class="muted small" style="min-height:1.3em;"></p>
 
-            <div id="restore-fields" style="display:none;">
-                <hr>
+        <div id="restore-fields" class="panel" style="display:none;">
                 <p class="small muted">Where is the backup?</p>
 
                 <label class="check">
@@ -89,25 +84,20 @@
                     </div>
                 </div>
             </div>
-        </div>
 
-        <div class="panel">
-            <h3>Hardware checklist</h3>
-            <p class="small">For a true always-on server, set your BIOS to
-                <strong>Restore on AC Power Loss → Power On</strong> so {{ platform.product_name }} restarts
-                automatically after an outage. It lives under Power Management → AC Power Recovery.</p>
-        </div>
-
-        <button class="btn-main" onclick="startSetup()" id="btn">Initialize system</button>
-        <p id="msg" class="muted small" style="min-height:1.3em; margin-top:16px;"></p>
+        <p class="hint">Tip: in the BIOS, set <strong>Restore on AC Power Loss</strong> to <strong>Power On</strong>.
+            {{ platform.product_name }} then restarts by itself after a power cut.</p>
     </div>
 
     <script>
+        var restoring = false;
+
         function toggleRestore() {
             if (transfer) cancelDownload();
-            var on = document.getElementById('chk-restore').checked;
-            document.getElementById('restore-fields').style.display = on ? 'block' : 'none';
-            document.getElementById('btn').textContent = on ? 'Restore system' : 'Initialize system';
+            restoring = !restoring;
+            el('restore-fields').style.display = restoring ? 'block' : 'none';
+            el('btn').textContent = restoring ? 'Restore system' : 'Set up as new';
+            el('btn-restore').textContent = restoring ? 'Back' : 'Restore a backup';
         }
 
         var restoreSource = 'local';
@@ -296,7 +286,7 @@
             var msg = document.getElementById('msg');
             var btn = document.getElementById('btn');
 
-            if (document.getElementById('chk-restore').checked) {
+            if (restoring) {
                 if (restoreSource !== 'local') return advanceDownload();
                 var sel = document.getElementById('os-archive');
                 var master = document.getElementById('os-master').value;
@@ -337,14 +327,14 @@
                         msg.textContent = 'Error: ' + data.error;
                         msg.style.color = 'var(--danger)';
                         btn.disabled = false;
-                        btn.textContent = 'Initialize system';
+                        btn.textContent = 'Set up as new';
                     }
                 })
                 .catch(function () {
                     msg.textContent = 'Connection failed. Check the network and try again.';
                     msg.style.color = 'var(--danger)';
                     btn.disabled = false;
-                    btn.textContent = 'Initialize system';
+                    btn.textContent = 'Set up as new';
                 });
         }
     </script>

@@ -197,7 +197,7 @@ After restoring, open **Connectivity → Remote access** on the home network:
   the device is still registered in your tailnet.
 - If the old box will keep running, choose **Connect as a new device** and
   sign in. Turning remote access on discards the staged identity. Pair phones
-  to the new addresses, and save a new phone setup sheet.
+  to the new addresses.
 - A box already signed in keeps its own identity when data is restored.
 
 An expired or removed device may need signing in again. The recovered signing

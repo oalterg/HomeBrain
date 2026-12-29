@@ -739,7 +739,7 @@ release's source, and by nothing else. Treat each as unproven until ticked.
 - [ ] Successful trigger using **default options** (AI models wiped, runtime kept)
 - [ ] After reboot:
   - Only the factory password (device label) allows login
-  - The **setup wizard** ("Initialize system") appears — *not* a handover
+  - The **setup wizard** ("Set up as new") appears — *not* a handover
     screen. A reset mints no credentials of its own; the wizard generates the
     master password and its recovery phrase together, exactly as on first boot.
   - `/opt/homebrain/install_creds.json` does **not** exist

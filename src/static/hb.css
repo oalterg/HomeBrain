@@ -802,6 +802,7 @@ tbody tr:hover td { background: var(--accent-soft); }
 
 .toast-stack {
   position: fixed;
+  pointer-events: none;  /* a message must not block the button below it */
   right: 18px;
   bottom: 18px;
   z-index: 1000;
@@ -829,6 +830,7 @@ tbody tr:hover td { background: var(--accent-soft); }
 .toast-warn  { border-left-color: var(--warning); }
 .toast-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast-close {
+  pointer-events: auto;
   flex: none;
   padding: 0 2px;
   font-size: 1.1em;
@@ -1003,16 +1005,16 @@ tbody tr:hover td { background: var(--accent-soft); }
 }
 
 .danger-zone { margin-top: 32px; border-top: 1px solid var(--danger); padding-top: 8px; }
-.danger-zone > summary {
-  padding: 14px 0;
-  font-size: 1.05em;
-  font-weight: 600;
-  color: var(--danger);
-  list-style: none;
-}
-.danger-zone > summary::-webkit-details-marker { display: none; }
-.danger-zone > summary::before { content: "▸ "; display: inline-block; transition: transform 150ms ease; }
-.danger-zone[open] > summary::before { content: "▾ "; }
+/* A section that opens on a click. */
+details.section { padding: 0; }
+details.section[open] { padding-bottom: 16px; }
+:is(details.section, .danger-zone) > summary { padding: 14px 0; list-style: none; cursor: pointer; }
+:is(details.section, .danger-zone) > summary::-webkit-details-marker { display: none; }
+:is(details.section, .danger-zone) > summary::before { content: "▸ "; }
+:is(details.section, .danger-zone)[open] > summary::before { content: "▾ "; }
+.section > summary > h3 { display: inline; font-size: 1.05em; }
+details.section > summary + .lede { margin-top: 0; }
+.danger-zone > summary { font-size: 1.05em; font-weight: 600; color: var(--danger); }
 
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--text-dim); }

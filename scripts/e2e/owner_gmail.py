@@ -159,6 +159,7 @@ with sync_playwright() as pw:
     page.route("**/*", serve)
     page.goto("https://homebrain.local/")
     page.locator('[data-tab="settings"]').click()
+    page.locator("#owner-email-card > summary").click()
     page.get_by_text("Your Gmail…", exact=True).click()
     expect(page.locator("#em-gmail-user")).to_have_value(OWNER)
     page.locator("#em-gmail-pass").fill("my normal password")
