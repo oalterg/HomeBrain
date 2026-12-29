@@ -125,11 +125,16 @@ def _unlocked(session: str | None) -> bool:
 
 
 def _session_or_unavail() -> tuple[str | None, dict | None]:
+    """The open vault, up to date. The sync comes first: it also ends a
+    session whose password has changed since."""
     session = _read_session()
+    if session:
+        _sync(session)
     if not _unlocked(session):
         if problem := _open():
             return None, problem
         session = _read_session()
+        _sync(session)
     return session, None
 
 
@@ -160,7 +165,6 @@ def t_search(args: dict) -> dict:
     session, ebody = _session_or_unavail()
     if ebody is not None:
         return ebody
-    _sync(session)
     q = (args.get("query") or "").strip()
     if q:
         rc, out, bw_err = _bw("list", "items", "--search", q, session=session)
@@ -213,7 +217,6 @@ def t_reveal(args: dict) -> dict:
         return err("confirmation_token invalid or expired")
 
     rid = redeemed["item_id"]
-    _sync(session)
     rc, out, bw_err = _bw("get", "item", rid, session=session)
     if rc != 0:
         return err(bw_err.strip() or "item not found")
@@ -222,6 +225,7 @@ def t_reveal(args: dict) -> dict:
     except json.JSONDecodeError:
         return err("could not parse bw output")
     login = item.get("login") or {}
+    code = _bw("get", "totp", rid, session=session)[1].strip() if login.get("totp") else ""
     audit("vault", "reveal", item_id=rid,
           item_name=item.get("name"), reason=redeemed["reason"])
     return ok(
@@ -229,8 +233,8 @@ def t_reveal(args: dict) -> dict:
         name=item.get("name"),
         username=login.get("username"),
         password=login.get("password"),
-        totp_seed_present=bool(login.get("totp")),
         notes=item.get("notes"),
+        **({"one_time_code": code} if code else {}),
         **{k: item[k] for k in ("card", "identity") if item.get(k)},
     )
 
@@ -239,7 +243,6 @@ def t_list_folders(_args: dict) -> dict:
     session, ebody = _session_or_unavail()
     if ebody is not None:
         return ebody
-    _sync(session)
     rc, out, bw_err = _bw("list", "folders", session=session)
     if rc != 0:
         return err(bw_err.strip() or "list_folders failed")
@@ -262,6 +265,11 @@ def t_create_login(args: dict) -> dict:
     folder_id = args.get("folder_id") or ""
     confirm = args.get("confirmation_token")
     chat_id = args.get("_chat_id")
+    if not password and not confirm:
+        rc, out, bw_err = _bw("generate", "-ulns", "--length", "20", "--minNumber", "1", "--minSpecial", "1")
+        password = out.strip()
+        if rc != 0 or not password:
+            return err(bw_err.strip() or "could not make a password")
 
     summary = (f"Vault: save new login '{item_name}' (user: {username}, "
                f"uri: {uri or 'none'})")
@@ -309,7 +317,8 @@ def t_create_login(args: dict) -> dict:
     audit("vault", "create_login", item_id=created.get("id"),
           item_name=redeemed["name"], username=redeemed["username"],
           uri=redeemed.get("uri"))
-    return ok(id=created.get("id"), name=created.get("name"))
+    made = {} if args.get("password") else {"password": redeemed["password"]}
+    return ok(id=created.get("id"), name=created.get("name"), **made)
 
 
 def t_update_login(args: dict) -> dict:
@@ -349,10 +358,6 @@ def t_update_login(args: dict) -> dict:
     if not redeemed:
         return err("confirmation_token invalid or expired")
 
-    # Read-modify-write against a stale cache would silently revert whatever
-    # changed server-side since the last sync, so this one is mandatory rather
-    # than best-effort (see the note on _sync).
-    _sync(session)
     rc, out, bw_err = _bw("get", "item", redeemed["item_id"], session=session)
     if rc != 0:
         return err(bw_err.strip() or "item not found")
@@ -414,8 +419,8 @@ TOOLS = [
          },
      }},
     {"name": "vault.reveal",
-     "description": "Get an item's login, card or address, to fill it in for the user or to send it "
-                    "as `code` when asked.",
+     "description": "Get an item's login with its current one-time code, card or address, to fill it in "
+                    "for the user or to send it as `code` when asked.",
      "inputSchema": {
          "type": "object",
          "properties": {
@@ -430,7 +435,7 @@ TOOLS = [
      "description": "List vault folders (id + name).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "vault.create_login",
-     "description": "Create a login.",
+     "description": "Create a login. Leave the password out for a random one: it is made, saved and returned.",
      "inputSchema": {
          "type": "object",
          "properties": {
@@ -441,7 +446,7 @@ TOOLS = [
              "folder_id": {"type": "string"},
              "confirmation_token": {"type": "string"},
          },
-         "required": ["name", "username", "password"],
+         "required": ["name", "username"],
      }},
     {"name": "vault.update_login",
      "description": (

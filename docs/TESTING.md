@@ -180,7 +180,7 @@ No private network; access via `homebrain.local`.
 - [ ] Run `python3 /opt/homebrain/scripts/mcp-vault.py` and pipe a JSON-RPC `tools/list` → returns vault.search/vault.reveal/vault.status
 - [ ] `tools/call` `vault.status` → `{unlocked: true, url: …}`
 - [ ] `tools/call` `vault.search` with a query → returns metadata only (no `password` field)
-- [ ] `tools/call` `vault.reveal` with a valid item ID → returns password + writes to `/var/log/homebrain/mcp-vault-audit.log`
+- [ ] `tools/call` `vault.reveal` with a valid item ID → returns the password with the current one-time code if the item has one, or the card or address + writes to `/var/log/homebrain/mcp-vault-audit.log`
 - [ ] Click "Lock session" → session file removed, tile flips to LOCKED
 - [ ] After lock, MCP server returns `{unlocked: false, hint: …}` for any tool call
 
