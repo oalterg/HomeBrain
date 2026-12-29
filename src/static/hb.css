@@ -802,6 +802,7 @@ tbody tr:hover td { background: var(--accent-soft); }
 
 .toast-stack {
   position: fixed;
+  pointer-events: none;  /* a message must not block the button below it */
   right: 18px;
   bottom: 18px;
   z-index: 1000;
@@ -829,6 +830,7 @@ tbody tr:hover td { background: var(--accent-soft); }
 .toast-warn  { border-left-color: var(--warning); }
 .toast-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast-close {
+  pointer-events: auto;
   flex: none;
   padding: 0 2px;
   font-size: 1.1em;
