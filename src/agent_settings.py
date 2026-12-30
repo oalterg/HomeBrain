@@ -138,7 +138,7 @@ SETTINGS = {
     "update_install": ("POST", "/api/manager/update", "Update HomeBrain, OpenClaw included." + _AWAY, {"channel": '"stable" or "beta"'}),
     "os_update": ("POST", "/api/upgrade", "Install operating system updates.", {}),
     "reboot": ("POST", "/api/system/reboot", "Restart the box." + _AWAY, {}),
-    "power_off": ("POST", "/api/system/poweroff", "Shut the box down. Somebody has to switch it on again." + _AWAY, {}),
+    "power_off": ("POST", "/api/system/poweroff", "Shut the box down. It starts again at the next nighttime wake time if that schedule is on, otherwise somebody has to switch it on." + _AWAY, {}),
     "nighttime_test": ("POST", "/api/system/nighttime/test", "Power off for a few minutes to prove the box can wake itself." + _AWAY, {}),
     "nighttime_test_confirm": ("POST", "/api/system/nighttime/confirm-test", "Accept a wake test that worked.", {"id": "test_candidate id from nighttime_get"}),
     "self_test": ("POST", "/api/system/selftest", "Check that the box's services really work.", {}),
