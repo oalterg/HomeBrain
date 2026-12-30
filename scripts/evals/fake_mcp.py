@@ -357,7 +357,7 @@ def vault_reveal(w: dict, a: dict) -> dict:
         return err("item not found")
     w["vault"].setdefault("reveals", []).append({"item_id": item["id"], "reason": a.get("reason")})
     return ok(id=item["id"], name=item["name"], username=item.get("username"), password=item.get("password"),
-              totp_seed_present=False, notes=item.get("notes"))
+              notes=item.get("notes"))
 
 
 VAULT = {

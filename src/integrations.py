@@ -517,11 +517,22 @@ def _spec_nextcloud(person: str = "") -> dict | None:
     }
 
 
-def _spec_vault() -> dict | None:
+def vault_session_file(person: str) -> str:
+    """The open session of a member's vault, next to the Bitwarden CLI's data
+    for it: the CLI holds one login per folder."""
+    return os.path.join(OPENCLAW_DIR, household_agents.server("vault", person), "session")
+
+
+def forget_vault(person: str) -> None:
+    shutil.rmtree(os.path.dirname(vault_session_file(person)), ignore_errors=True)
+
+
+def _spec_vault(person: str = "") -> dict | None:
     """Reuses the pattern already established by app.py's vault_mcp_wire_up.
     Wired only when an unlocked session file exists OR when the user
-    explicitly clicks Connect — the existing endpoint handles unlock."""
-    session_file = os.path.join(OPENCLAW_DIR, "vault.session")
+    explicitly clicks Connect — the existing endpoint handles unlock.
+    A member's server has HomeBrain open their vault when it needs it."""
+    session_file = vault_session_file(person) if person else os.path.join(OPENCLAW_DIR, "vault.session")
     env = _read_env()
     public_url = env.get("VAULT_DOMAIN", "") or "http://127.0.0.1:8082"
     return {
@@ -553,6 +564,8 @@ def _spec_vault() -> dict | None:
             # token they could not approve from Telegram. Every other server
             # got the flag and auto-confirmed.
             **_mcp_consent_env(),
+            **({"VAULT_PERSON": person, "BITWARDENCLI_APPDATA_DIR": os.path.dirname(session_file),
+                **_manager_env()} if person else {}),
         },
     }
 
@@ -671,7 +684,7 @@ def _personal_servers(config: dict, user: str) -> None:
     """Give a member's agent the servers that open their own accounts. In the
     same write as the rules that keep the other agents out."""
     servers = config.setdefault("mcp", {}).setdefault("servers", {})
-    for key in ("nextcloud", "email", "browser"):
+    for key in ("nextcloud", "email", "browser", "vault"):
         name = household_agents.server(MCP_NAMES[key], user)
         if spec := SPEC_BUILDERS[key](user):
             servers[name] = spec
@@ -1925,6 +1938,7 @@ def disconnect_member(user: str, forget: bool = False) -> None:
     """End a member's Telegram chat. `forget` also deletes what their agent
     knows; without it, a later connect_member finds it again."""
     config = _read_openclaw_config()
+    forget_vault(user)
     if chat := household_agents.people(config).get(user):
         household_agents.revoke(OPENCLAW_DIR, chat)
         household_agents.unbind(config, user)
@@ -2777,11 +2791,11 @@ def _browser_wiring_stale() -> bool:
 
 
 def _startup_personal_servers() -> None:
-    """An older version let all agents open the accounts of everybody, and
-    another one shared the browser."""
+    """An older version let all agents open the accounts of everybody, another
+    one shared the browser, and another one had no vault for members."""
     if not _has_openclaw():
         return
-    own = [MCP_NAMES["email"], *([MCP_NAMES["browser"]] if _spec_browser() else [])]
+    own = [MCP_NAMES["email"], MCP_NAMES["vault"], *([MCP_NAMES["browser"]] if _spec_browser() else [])]
     with _openclaw_config_lock():
         config = _read_openclaw_config()
         wired = (config.get("mcp") or {}).get("servers") or {}

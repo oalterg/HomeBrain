@@ -45,6 +45,8 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mcp_common import (  # noqa: E402
@@ -57,6 +59,32 @@ VAULT_SESSION_FILE = os.environ.get(
     "VAULT_SESSION_FILE",
     os.path.expanduser("~/.openclaw/vault.session"),
 )
+
+
+# The household member whose vault this is, or "" for the admin's.
+VAULT_PERSON = os.environ.get("VAULT_PERSON", "")
+
+
+def _open() -> dict | None:
+    """Have HomeBrain open the member's vault. Returns an error body or None."""
+    if not VAULT_PERSON:
+        return unavailable("vault is locked — homebrain.settings vault_unlock opens it")
+    try:
+        with open(os.environ["HOMEBRAIN_SELF_TOKEN_FILE"]) as f:
+            token = f.read().strip()
+        req = urllib.request.Request(
+            os.environ["HOMEBRAIN_BASE_URL"] + "/api/integrations/self/vault/unlock",
+            data=json.dumps({"person": VAULT_PERSON}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=180).close()
+        return None
+    except urllib.error.HTTPError as e:
+        try:
+            return unavailable(json.loads(e.read())["error"])
+        except (ValueError, KeyError):
+            return unavailable(f"The vault does not open (HTTP {e.code}).")
+    except (KeyError, OSError) as e:
+        return unavailable(f"HomeBrain does not answer: {e}")
 
 
 def _read_session() -> str | None:
@@ -86,20 +114,27 @@ def _bw(*args: str, session: str | None = None) -> tuple[int, str, str]:
         return 124, "", "bw command timed out"
 
 
-def _session_or_unavail() -> tuple[str | None, dict | None]:
-    session = _read_session()
+def _unlocked(session: str | None) -> bool:
     if not session:
-        return None, unavailable(
-            "vault is locked — homebrain.settings vault_unlock opens it")
+        return False
     rc, out, _ = _bw("status", session=session)
-    if rc != 0:
-        return None, unavailable("vault status check failed")
     try:
-        if json.loads(out).get("status") != "unlocked":
-            return None, unavailable(
-                "vault is locked — homebrain.settings vault_unlock opens it")
+        return rc == 0 and json.loads(out).get("status") == "unlocked"
     except json.JSONDecodeError:
-        return None, unavailable("could not parse vault status")
+        return False
+
+
+def _session_or_unavail() -> tuple[str | None, dict | None]:
+    """The open vault, up to date. The sync comes first: it also ends a
+    session whose password has changed since."""
+    session = _read_session()
+    if session:
+        _sync(session)
+    if not _unlocked(session):
+        if problem := _open():
+            return None, problem
+        session = _read_session()
+        _sync(session)
     return session, None
 
 
@@ -120,24 +155,16 @@ def _sync(session: str) -> None:
 # ---------------------------------------------------------------------------
 
 def t_status(_args: dict) -> dict:
-    session = _read_session()
-    if not session:
-        return ok(unlocked=False, url=VAULT_URL)
-    rc, out, _ = _bw("status", session=session)
-    unlocked = False
-    if rc == 0:
-        try:
-            unlocked = json.loads(out).get("status") == "unlocked"
-        except json.JSONDecodeError:
-            pass
-    return ok(unlocked=unlocked, url=VAULT_URL)
+    return ok(unlocked=_unlocked(_read_session()), url=VAULT_URL)
+
+
+ITEM_TYPES = {1: "login", 2: "note", 3: "card", 4: "identity"}
 
 
 def t_search(args: dict) -> dict:
     session, ebody = _session_or_unavail()
     if ebody is not None:
         return ebody
-    _sync(session)
     q = (args.get("query") or "").strip()
     if q:
         rc, out, bw_err = _bw("list", "items", "--search", q, session=session)
@@ -158,6 +185,7 @@ def t_search(args: dict) -> dict:
         results.append({
             "id": it.get("id"),
             "name": it.get("name"),
+            "type": ITEM_TYPES.get(it.get("type")),
             "username": login.get("username"),
             "uris": uris,
             "folder_id": it.get("folderId"),
@@ -189,7 +217,6 @@ def t_reveal(args: dict) -> dict:
         return err("confirmation_token invalid or expired")
 
     rid = redeemed["item_id"]
-    _sync(session)
     rc, out, bw_err = _bw("get", "item", rid, session=session)
     if rc != 0:
         return err(bw_err.strip() or "item not found")
@@ -198,6 +225,7 @@ def t_reveal(args: dict) -> dict:
     except json.JSONDecodeError:
         return err("could not parse bw output")
     login = item.get("login") or {}
+    code = _bw("get", "totp", rid, session=session)[1].strip() if login.get("totp") else ""
     audit("vault", "reveal", item_id=rid,
           item_name=item.get("name"), reason=redeemed["reason"])
     return ok(
@@ -205,8 +233,9 @@ def t_reveal(args: dict) -> dict:
         name=item.get("name"),
         username=login.get("username"),
         password=login.get("password"),
-        totp_seed_present=bool(login.get("totp")),
         notes=item.get("notes"),
+        **({"one_time_code": code} if code else {}),
+        **{k: item[k] for k in ("card", "identity") if item.get(k)},
     )
 
 
@@ -214,7 +243,6 @@ def t_list_folders(_args: dict) -> dict:
     session, ebody = _session_or_unavail()
     if ebody is not None:
         return ebody
-    _sync(session)
     rc, out, bw_err = _bw("list", "folders", session=session)
     if rc != 0:
         return err(bw_err.strip() or "list_folders failed")
@@ -237,6 +265,11 @@ def t_create_login(args: dict) -> dict:
     folder_id = args.get("folder_id") or ""
     confirm = args.get("confirmation_token")
     chat_id = args.get("_chat_id")
+    if not password and not confirm:
+        rc, out, bw_err = _bw("generate", "-ulns", "--length", "20", "--minNumber", "1", "--minSpecial", "1")
+        password = out.strip()
+        if rc != 0 or not password:
+            return err(bw_err.strip() or "could not make a password")
 
     summary = (f"Vault: save new login '{item_name}' (user: {username}, "
                f"uri: {uri or 'none'})")
@@ -284,7 +317,8 @@ def t_create_login(args: dict) -> dict:
     audit("vault", "create_login", item_id=created.get("id"),
           item_name=redeemed["name"], username=redeemed["username"],
           uri=redeemed.get("uri"))
-    return ok(id=created.get("id"), name=created.get("name"))
+    made = {} if args.get("password") else {"password": redeemed["password"]}
+    return ok(id=created.get("id"), name=created.get("name"), **made)
 
 
 def t_update_login(args: dict) -> dict:
@@ -324,10 +358,6 @@ def t_update_login(args: dict) -> dict:
     if not redeemed:
         return err("confirmation_token invalid or expired")
 
-    # Read-modify-write against a stale cache would silently revert whatever
-    # changed server-side since the last sync, so this one is mandatory rather
-    # than best-effort (see the note on _sync).
-    _sync(session)
     rc, out, bw_err = _bw("get", "item", redeemed["item_id"], session=session)
     if rc != 0:
         return err(bw_err.strip() or "item not found")
@@ -378,7 +408,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "vault.search",
      "description": (
-         "List vault items (name, username, URI — no secrets). "
+         "List vault items: logins, cards, identities, notes (no secrets). "
          "Omit query to list all."
      ),
      "inputSchema": {
@@ -389,8 +419,8 @@ TOOLS = [
          },
      }},
     {"name": "vault.reveal",
-     "description": "Get an item's username and password, to sign in for the user or to send them "
-                    "as `code` when asked.",
+     "description": "Get an item's login with its current one-time code, card or address, to fill it in "
+                    "for the user or to send it as `code` when asked.",
      "inputSchema": {
          "type": "object",
          "properties": {
@@ -405,7 +435,7 @@ TOOLS = [
      "description": "List vault folders (id + name).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "vault.create_login",
-     "description": "Create a login.",
+     "description": "Create a login. Leave the password out for a random one: it is made, saved and returned.",
      "inputSchema": {
          "type": "object",
          "properties": {
@@ -416,7 +446,7 @@ TOOLS = [
              "folder_id": {"type": "string"},
              "confirmation_token": {"type": "string"},
          },
-         "required": ["name", "username", "password"],
+         "required": ["name", "username"],
      }},
     {"name": "vault.update_login",
      "description": (

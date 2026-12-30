@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import contextlib
 import os
 import re
 import struct
@@ -4625,14 +4626,14 @@ def _vault_bw_executable():
     return path
 
 
-def _vault_bw(*args, timeout=10, **secrets):
+def _vault_bw(*args, timeout=10, **env):
     """Run the Bitwarden CLI as the homebrain user, whose login the agent's
-    vault tools share. Secrets go in the environment, and sudo stays out of it:
+    vault tools share. Secrets go in `env`, and sudo stays out of it:
     it writes whole command lines to the system log."""
     return subprocess.run(
         [_vault_bw_executable(), *args], capture_output=True, text=True, timeout=timeout,
         user="homebrain", group="homebrain", extra_groups=[], cwd="/home/homebrain",
-        env={"HOME": "/home/homebrain", "PATH": _VAULT_BW_PATH, "NODE_TLS_REJECT_UNAUTHORIZED": "0", **secrets})
+        env={"HOME": "/home/homebrain", "PATH": _VAULT_BW_PATH, "NODE_TLS_REJECT_UNAUTHORIZED": "0", **env})
 
 
 def _vault_first_user_email():
@@ -4659,10 +4660,10 @@ def _vault_first_user_email():
         return ""
 
 
-def _vault_bw_status(**secrets):
+def _vault_bw_status(**env):
     """`bw status` as a dict, or {} on failure."""
     try:
-        r = _vault_bw("status", **secrets)
+        r = _vault_bw("status", **env)
         if r.returncode == 0:
             try:
                 return json.loads(r.stdout)
@@ -4714,59 +4715,87 @@ def vault_mcp_status():
 @app.route("/api/vault/mcp/unlock", methods=["POST"])
 @limiter.limit("5 per minute")
 def vault_mcp_unlock():
-    """Authenticate bw to the local vault and persist a usable BW_SESSION at
-    VAULT_MCP_SESSION_FILE (mode 0600). Runs bw as the homebrain user so
-    cached vault data lands where the openclaw MCP server can read it.
+    """Open the owner's vault for their agent."""
+    if not session.get("authenticated"):
+        return jsonify({"error": "unauthenticated"}), 401
+    data = request.get_json(silent=True) or {}
+    body, status = _open_vault(password=data.get("master_password", ""), email=data.get("email") or "")
+    return jsonify(body), status
+
+
+@app.route("/api/integrations/self/vault/unlock", methods=["POST"])
+def self_vault_unlock():
+    """Open a member's vault for their agent (scripts/mcp-vault.py)."""
+    if not integrations._check_bearer():
+        return jsonify({"error": "unauthorised"}), 401
+    person = str((request.get_json(silent=True) or {}).get("person") or "")
+    if person not in household_agents.people(integrations._read_openclaw_config()):
+        return jsonify({"error": f"{person} has no assistant."}), 404
+    body, status = _open_vault(person)
+    return jsonify(body), status
+
+
+def _open_vault(person="", password="", email=""):
+    """Log the Bitwarden CLI in and store its session token where the agent's
+    vault tools read it: the owner's, or those of the member `person`.
 
     Flow:
-      * no password given → HomeBrain's own copy, when it manages the owner's
+      * no password given → HomeBrain's own copy, if it has one
       * logged in already → `bw unlock --raw`
       * otherwise, or when that fails (the password changed since) →
         `bw logout`, `bw config server` → loopback Caddy URL,
         `bw login --raw <email>`
 
-    A password from the request is never logged or persisted."""
-    if not session.get("authenticated"):
-        return jsonify({"error": "unauthenticated"}), 401
+    A password from the request is never logged or persisted.
+    Returns (json_body, http_status)."""
     try:
         _vault_bw_executable()
     except (household.HouseholdError, OSError, subprocess.SubprocessError):
-        return jsonify({"error": "Bitwarden CLI is not installed for the homebrain service user"}), 503
-
-    data = request.get_json(silent=True) or {}
+        return {"error": "Bitwarden CLI is not installed for the homebrain service user"}, 503
     env_cfg = get_env_config()
     if env_cfg.get("VAULT_ENABLED", "true").lower() == "false":
-        return jsonify({"error": "vault not provisioned"}), 503
-    master_pw = data.get("master_password", "")
-    email = (data.get("email") or env_cfg.get("VAULT_OWNER_EMAIL") or "").strip().lower()
-    if not master_pw and env_cfg.get("VAULT_OWNER_PASSWORD_MANAGED") == "true":
-        try:
-            master_pw = member_escrow.open_password(
-                env_cfg.get("NEXTCLOUD_ADMIN_USER") or "admin", env_cfg.get("RECOVERY_BACKUP_KEY", ""))
-            email = env_cfg["VAULT_OWNER_EMAIL"].lower()
-        except (member_escrow.EscrowError, KeyError) as e:
-            return jsonify({"error": f"HomeBrain could not read the vault password: {e}"}), 409
-    if not master_pw:
-        return jsonify({"error": "HomeBrain does not know this vault's password. "
-                                 "The owner unlocks it in the dashboard: Settings, Vault."}), 400
-    email = email or _vault_first_user_email()
-    if not email:
-        return jsonify({"error": "email required"}), 400
+        return {"error": "vault not provisioned"}, 503
 
-    secret = {"timeout": 60, "BW_PASSWORD": master_pw}
+    session_file, where = VAULT_MCP_SESSION_FILE, {}
+    key = env_cfg.get("RECOVERY_BACKUP_KEY", "")
+    try:
+        if person:
+            session_file = integrations.vault_session_file(person)
+            where = {"BITWARDENCLI_APPDATA_DIR": os.path.dirname(session_file)}
+            email = vault_account.vault_email(person)
+            with contextlib.suppress(*SERVICE_ERRORS):  # then the login decides
+                if email not in {(v.get("email") or "").strip().lower() for v in _list_vault_users()}:
+                    return {"error": f"{person} has no vault. The admin can add one in Household."}, 404
+            password = member_escrow.open_password(person, key)
+        elif not password and env_cfg.get("VAULT_OWNER_PASSWORD_MANAGED") == "true":
+            password = member_escrow.open_password(env_cfg.get("NEXTCLOUD_ADMIN_USER") or "admin", key)
+            email = env_cfg["VAULT_OWNER_EMAIL"]
+    except (member_escrow.EscrowError, KeyError) as e:
+        return {"error": f"HomeBrain could not read the vault password: {e}"}, 409
+    if not password:
+        return {"error": "HomeBrain does not know this vault's password. "
+                         "The owner unlocks it in the dashboard: Settings, Vault."}, 400
+    email = (email or env_cfg.get("VAULT_OWNER_EMAIL") or _vault_first_user_email()).strip().lower()
+    if not email:
+        return {"error": "email required"}, 400
+
+    secret = {"timeout": 60, "BW_PASSWORD": password, **where}
     try:
         proc = None
-        if (_vault_bw_status().get("userEmail") or "").lower() == email:
+        if (_vault_bw_status(**where).get("userEmail") or "").lower() == email:
             proc = _vault_bw("unlock", "--raw", "--passwordenv", "BW_PASSWORD", **secret)
         if proc is None or proc.returncode:
-            _vault_bw("logout", timeout=60)  # fails when nobody is logged in
-            proc = _vault_bw("config", "server", _vault_bw_url(), timeout=60)
+            _vault_bw("logout", timeout=60, **where)  # fails when nobody is logged in
+            proc = _vault_bw("config", "server", _vault_bw_url(), timeout=60, **where)
             if not proc.returncode:
                 proc = _vault_bw("login", "--raw", email, "--passwordenv", "BW_PASSWORD", **secret)
     except subprocess.TimeoutExpired:
-        return jsonify({"error": "bw operation timed out"}), 504
+        return {"error": "bw operation timed out"}, 504
 
     if proc.returncode != 0:
+        if person:
+            return {"error": f"HomeBrain does not know the password of {person}'s vault: they changed it in the "
+                             "Bitwarden app. It opens again with the password HomeBrain gave them."}, 409
         # `bw` prints a hard error line we can surface — usually
         # "Username or password is incorrect" or a server-reachability hint.
         detail = (proc.stderr or proc.stdout or "").strip()
@@ -4777,14 +4806,14 @@ def vault_mcp_unlock():
             and "NODE_TLS_REJECT_UNAUTHORIZED" not in ln
             and "trace-deprecation" not in ln
         ).strip()
-        return jsonify({"error": "unlock failed", "detail": detail[:300]}), 401
+        return {"error": "unlock failed", "detail": detail[:300]}, 401
 
     token = proc.stdout.strip()
     if not token:
-        return jsonify({"error": "no session token returned"}), 502
+        return {"error": "no session token returned"}, 502
 
-    os.makedirs(os.path.dirname(VAULT_MCP_SESSION_FILE), exist_ok=True)
-    fd = os.open(VAULT_MCP_SESSION_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.makedirs(os.path.dirname(session_file), exist_ok=True)
+    fd = os.open(session_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, token.encode())
     finally:
@@ -4792,10 +4821,10 @@ def vault_mcp_unlock():
     try:
         import pwd
         hb_uid = pwd.getpwnam("homebrain").pw_uid
-        os.chown(VAULT_MCP_SESSION_FILE, hb_uid, hb_uid)
+        os.chown(session_file, hb_uid, hb_uid)
     except Exception:
         pass
-    return jsonify({"status": "unlocked"})
+    return {"status": "unlocked"}, 200
 
 
 @app.route("/api/vault/mcp/wire-up", methods=["POST"])
@@ -6578,6 +6607,7 @@ def reset_household_password(user):
     if on_vault and old:
         try:
             verdict = _reset_vault_password(user, old, password)
+            integrations.forget_vault(user)
             results["vault"] = "ok" if verdict == "recoverable" else verdict
         except SERVICE_ERRORS as e:
             results["vault"] = str(e)
@@ -6672,6 +6702,7 @@ def delete_household_member(user):
                             raise household.HouseholdError(
                                 f"Vault refused to delete the account ({dr.status_code})")
                     break
+            integrations.forget_vault(user)
             results["vault"] = "ok"
         except Exception as e:
             results["vault"] = str(e)[:200]

@@ -28,7 +28,7 @@ OWNER_ONLY = [f"homebrain-self__homebrain-{tool}" for tool in (
 
 # These MCP servers open personal accounts, so each member's agent gets its own.
 # The browser counts: a person signs in to websites with it (browser.handover).
-PERSONAL = ("homebrain-nextcloud", "homebrain-email", "homebrain-browser")
+PERSONAL = ("homebrain-nextcloud", "homebrain-email", "homebrain-browser", "homebrain-vault")
 
 
 def server(name, user):
@@ -179,7 +179,7 @@ def write(config, openclaw_dir, paired):
         for user, aid in zip(users, ids):
             entries[aid]["workspace"] = os.path.join(openclaw_dir, f"workspace-{aid}")
             entries[aid]["tools"] = {**tools, "deny": [
-                *deny, *OWNER_ONLY, "homebrain-vault__*", *(f"{name}__*" for name in PERSONAL),
+                *deny, *OWNER_ONLY, *(f"{name}__*" for name in PERSONAL),
                 *(f"{s}__*" for other, own in theirs.items() if other != user for s in own)]}
         _seed(config, openclaw_dir)
     for name in servers:

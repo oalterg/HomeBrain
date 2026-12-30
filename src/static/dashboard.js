@@ -2104,7 +2104,7 @@ function svcChip(label, on, user, canAdd) {
 function assistantChip(m, index, ready) {
     if (m.assistant) {
         return `<button type="button" class="chip chip-local" onclick="disconnectAssistant(${index})"
-                        title="${m.is_owner ? 'Your own assistant uses these files' : 'Disconnect their assistant'}">${m.is_owner ? 'assistant (you)' : 'assistant'}</button>`;
+                        title="${m.is_owner ? 'The admin’s assistant uses these files' : 'Disconnect their assistant'}">${m.is_owner ? 'assistant (admin)' : 'assistant'}</button>`;
     }
     return ready ? `<button type="button" class="chip chip-add" onclick="connectAssistant(${index})"
                             title="Give them an assistant on Telegram">assistant +</button>` : '';
@@ -2124,8 +2124,8 @@ async function connectAssistant(index) {
             confirmLabel: 'Connect',
             build: root => {
                 root.innerHTML = `
-                    ${mayBeMe ? `<div class="waiting"><label><input type="checkbox" class="me"> This is me</label></div>
-                    <p class="hint me-hint" hidden>Your own assistant then works with these files too. Your chat stays the same.</p>` : ''}
+                    ${mayBeMe ? `<div class="waiting"><label><input type="checkbox" class="me"> This is the admin</label></div>
+                    <p class="hint me-hint" hidden>The admin’s assistant then works with these files too. The admin’s chat stays the same.</p>` : ''}
                     <div class="them">
                     <p>They scan this with their phone, or open the link, and tap <strong>Start</strong>.</p>
                     <img class="qr" alt="QR code" src="${bot.qr}">
@@ -2186,7 +2186,7 @@ async function connectAssistant(index) {
         const d = await res.json();
         if (!res.ok) { hbToast(d.error || 'Could not connect them.', 'error'); return; }
         if (values.owner) {
-            hbToast(`Your assistant now uses ${m.name}’s files.`);
+            hbToast(`The admin’s assistant now uses ${m.name}’s files.`);
             loadHousehold();
             return;
         }
@@ -2198,8 +2198,8 @@ async function connectAssistant(index) {
 async function disconnectAssistant(index) {
     const m = _household.members[index];
     if (!await hbConfirm({
-        title: m.is_owner ? `Disconnect ${m.name}’s files from your assistant?` : `Disconnect ${m.name}’s assistant?`,
-        body: m.is_owner ? 'Your assistant keeps working, without these files.'
+        title: m.is_owner ? `Disconnect ${m.name}’s files from the admin’s assistant?` : `Disconnect ${m.name}’s assistant?`,
+        body: m.is_owner ? 'The admin’s assistant keeps working, without these files.'
             : 'It stops answering them, and their reminders stop. It remembers them if you connect it again.',
         confirm: 'Disconnect',
     })) return;

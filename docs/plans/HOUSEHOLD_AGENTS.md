@@ -26,7 +26,7 @@ then sees their Telegram name with the code that the bot showed them, and connec
 Household decides who the person is; the Telegram name is only shown. The owner can also give the code to their own agent.
 
 **The owner is also a person.** A Telegram account can talk to one agent only, and the owner's talks to `main`. So the
-owner chooses **This is me** in their own row. `main` then gets that person's files; `nc_accounts.json` marks the account
+owner chooses **This is the admin** in their own row. `main` then gets that person's files; `nc_accounts.json` marks the account
 with `owner`. There is no second chat.
 
 **The box's own services connect by themselves.** At the first boot, HomeBrain creates the agent's access to the
@@ -34,7 +34,7 @@ owner's Nextcloud and to Home Assistant. What the owner disconnects later stays 
 
 **Everybody's accounts are for their own agent.** OpenClaw does not tell an MCP server which agent calls it. So each
 member's agent has its own copy of the Nextcloud and email servers (`homebrain-email-<hash of the sign-in name>`) that
-opens only accounts with their `person`, and of the browser, with their own website logins. `deny` keeps the other agents out: the owner's agent does not see a member's
+opens only accounts with their `person`, of the browser, with their own website logins, and of the vault. `deny` keeps the other agents out: the owner's agent does not see a member's
 servers, and no member sees the owner's Nextcloud, mail or Vault. `household_agents.write` writes both together. Members
 connect a mailbox by telling their agent (`email.setup`).
 
@@ -44,7 +44,7 @@ connect a mailbox by telling their agent (`email.setup`).
 **Agents stay free.** No approvals, no file lock, sudo as before. `config/openclaw-workspace/MEMBER.md` tells the
 agent whose files and accounts to use.
 
-**Only the owner configures HomeBrain.** A member's agent does not get the tools that change settings, backup and
+**Box settings stay with the admin's agent.** A member's agent does not get the tools that change settings, backup and
 night times, or OpenClaw itself (`OWNER_ONLY`).
 
 > [!IMPORTANT]
@@ -63,7 +63,7 @@ model must then sort correctly in every turn, and one mistake shows a private fa
 | Approval | It waits until the gateway has the new agent. The gateway loads a binding only when no agent is answering. Otherwise the first message could reach `main`. |
 | Reminders | OpenClaw's scheduler accepts only senders in `commands.ownerAllowFrom`. HomeBrain writes every connected chat there. Without it, the owner's own reminders are refused too. |
 | Pictures and pings | `media_generate` and `watcher_set` take `person`. Without it, the owner gets the result. |
-| Vault | Only the owner's agent has it. It opens the owner's vault. |
+| Vault | Each agent opens the vault of its own person, if they have one. For a member, HomeBrain opens it when the agent needs it, with the password it keeps for Files and Vault. A member who changed the vault password in the Bitwarden app keeps their agent out until both are the same again. |
 | Home Assistant | All agents share it, also the agent of a person without a Home Assistant account. |
 | Tool files | Downloads are in `~/.openclaw/media/`. A second agent may not send files from the workspace of `main`. |
 | Disconnect | The chat and the reminders stop. The memory stays, and a new connection finds it again. |
@@ -71,7 +71,7 @@ model must then sort correctly in every turn, and one mistake shows a private fa
 | Update | A chat that was paired before this change and is not the owner's is unpaired. The bot gives that person a new code. |
 | Restore | Memories come back. The chats are not in the backup, so each person connects again. |
 
-**Not now:** a member's own vault or another Nextcloud for their agent, one bot per person, a family group chat, limits per person, a shared notes file.
+**Not now:** another Nextcloud for a member's agent, one bot per person, a family group chat, limits per person, a shared notes file.
 
 ## Open
 
