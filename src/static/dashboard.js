@@ -3597,9 +3597,12 @@ async function rebootBox() {
 }
 
 async function shutdownBox() {
+    const wake = nighttimeState?.wake_alarm;
+    const back = wake ? `the box starts by itself (${new Date(wake * 1000).toLocaleString([], { timeZone: nighttimeState.config.timezone, weekday: 'long', hour: '2-digit', minute: '2-digit' })}) or you start it`
+        : 'you start it again';
     if (!await hbConfirm({
         title: 'Shut down this box?',
-        body: 'Files, vault sync, home automations and the agent stay offline until you start it again. Wait until the fans stop before you cut the power.',
+        body: `Files, vault sync, home automations and the agent stay offline until ${back}. Wait until the fans stop before you cut the power.`,
         confirm: 'Shut down',
         danger: true,
     })) return;

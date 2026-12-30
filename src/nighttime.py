@@ -160,6 +160,13 @@ def next_cycle(config, after):
     raise NighttimeError("Could not calculate the next nighttime interval.")
 
 
+def next_wake(config, after):
+    zone = ZoneInfo(config["timezone"])
+    day = datetime.fromtimestamp(after, zone).date()
+    return next(wake for wake in (wall_time(day + timedelta(days=n), config["end"], zone) for n in range(3))
+                if wake > after)
+
+
 def trusted(state):
     return state.get("verified", {}).get("fingerprint") == fingerprint()
 
@@ -171,7 +178,7 @@ def status():
     backup_time = f"{int(env.get('BACKUP_HOUR', '3')):02}:{int(env.get('BACKUP_MINUTE', '0')):02}"
     return {"config": config, "capability": capability(), "verified": trusted(state),
             "backup_time": backup_time, "backup_timezone": datetime.now().astimezone().tzname(),
-            "next": state.get("next") if config["enabled"] else None,
+            "next": state.get("next") if config["enabled"] else None, "wake_alarm": standing_alarm(state),
             "pending": state.get("pending"), "last_result": state.get("last_result"),
             "test_candidate": state.get("test_candidate"), "skip_start": state.get("skip_start")}
 
@@ -189,7 +196,9 @@ def configure(body):
             command("systemctl", "is-active", TIMER)
         state.update(config=config, next=next_cycle(config, time.time() + 60), boot_id=boot_id())
         state.pop("skip_start", None)
+        state.pop("paused", None)
         save(state)
+        keep_alarm(state)
     return status()
 
 
@@ -217,7 +226,7 @@ def test():
             raise NighttimeError(capability()["hint"])
         if state.get("pending"):
             raise NighttimeError("A wake test is already pending.")
-        preflight()
+        preflight(state)
         command("systemctl", "enable", "--now", TIMER)
         now = int(time.time())
         state.pop("test_candidate", None)
@@ -236,7 +245,12 @@ def confirm_test(body):
             raise NighttimeError("No recent successful wake test to confirm.")
         state["verified"] = {"fingerprint": fingerprint(), "at": time.time()}
         state.pop("test_candidate")
+        if state.pop("paused", False):
+            # The box paused this schedule, not the owner: the test clears it.
+            config = state["config"] = state["config"] | {"enabled": True}
+            state.update(next=next_cycle(config, time.time() + 60), boot_id=boot_id())
         save(state)
+        keep_alarm(state)
     return status()
 
 
@@ -319,15 +333,14 @@ def package_locks():
         yield
 
 
-def preflight():
+def preflight(state):
     if not (ROOT / ".setup_complete").exists() or (ROOT / ".restoring").exists():
         raise NighttimeError("Setup or restore has not finished.")
     if command("timedatectl", "show", "-p", "LocalRTC", "--value") != "no":
         raise NighttimeError("The hardware clock must use UTC before running a wake test.")
     if datetime.now(timezone.utc).year < 2026:
         raise NighttimeError("The system clock is not trustworthy.")
-    alarm = read(RTC)
-    if alarm and int(alarm) > time.time():
+    if int(read(RTC) or 0) > time.time() and not standing_alarm(state):
         raise NighttimeError("Another RTC wake alarm is already set.")
     task = json.loads(read(Path(tempfile.gettempdir()) / "homebrain_task_status.json", "{}"))
     if task.get("status") == "running":
@@ -350,11 +363,51 @@ def clear_alarm(wake):
         RTC.write_text("0")
 
 
+def set_alarm(wake):
+    command("rtcwake", "--utc", "--mode", "no", "--time", str(wake))
+    alarm = int(read(RTC) or 0)
+    # rtcwake compensates the RTC/system-clock offset. Allow its rounding,
+    # then return the exact alarm we own for cleanup.
+    if abs(alarm - wake) > 2:
+        raise NighttimeError("RTC alarm readback did not match; staying awake.")
+    return alarm
+
+
+def standing_alarm(state):
+    """The alarm keep_alarm() set, or None if it is unset or not ours."""
+    alarm = int(read(RTC) or 0)
+    return alarm if alarm and abs(alarm - state.get("alarm", 0)) <= 2 else None
+
+
+def keep_alarm(state):
+    # While the schedule is on, the next wake-up stays set. The power button
+    # is then only an early night: the box still starts at its usual time.
+    config = DEFAULT | state.get("config", {})
+    # A shutdown needs time to finish before its alarm.
+    wake = next_wake(config, time.time() + 180) if config["enabled"] else None
+    alarm = standing_alarm(state)
+    if alarm and wake and abs(alarm - wake) <= 2:
+        return
+    try:
+        if alarm:
+            clear_alarm(alarm)
+        elif int(read(RTC) or 0) > time.time():
+            return  # Someone else's alarm.
+        if wake:
+            state["alarm"] = wake
+            save(state)
+            set_alarm(wake)
+    except (NighttimeError, OSError, subprocess.SubprocessError) as e:
+        print(f"Wake alarm not set: {e}", file=sys.stderr)
+
+
 def finish(state, result, message):
     state["last_result"] = {"result": result, "message": message, "at": int(time.time())}
     state.pop("pending", None)
     state.pop("skip_start", None)
     if result in ("failed", "missed"):
+        if state.get("config", {}).get("enabled"):
+            state["paused"] = True
         state["config"] = (DEFAULT | state.get("config", {})) | {"enabled": False}
     if result == "missed":
         state["missed"] = True
@@ -366,6 +419,7 @@ def finish(state, result, message):
     state["next"] = next_cycle(config, time.time() + 60)
     state["boot_id"] = boot_id()
     save(state)
+    keep_alarm(state)
 
 
 def tick():
@@ -387,11 +441,20 @@ def tick():
             boot_at = now - float(read("/proc/uptime").split()[0])
             if abs(boot_at - pending["wake"]) > 120:
                 clear_alarm(pending.get("alarm", pending["wake"]))
+                zone = ZoneInfo((DEFAULT | state.get("config", {}))["timezone"])
+                hhmm = lambda t: datetime.fromtimestamp(t, zone).strftime("%H:%M")
+                if boot_at < pending["wake"]:
+                    # The alarm was not due yet, so the owner switched the box on.
+                    # That overrides this night only and says nothing about the alarm.
+                    early = f"HomeBrain was switched on at {hhmm(boot_at)}, before its {hhmm(pending['wake'])} start"
+                    if pending["test"]:
+                        finish(state, "cancelled", early + ". Wake test cancelled.")
+                    else:
+                        finish(state, "skipped", early + "; staying on until the next nighttime.")
+                    return
                 # A power cut and an alarm that never fired look the same from
                 # here. One miss pauses the schedule; two in a row, or a wake
                 # test, revoke the verification.
-                zone = ZoneInfo((DEFAULT | state.get("config", {}))["timezone"])
-                hhmm = lambda t: datetime.fromtimestamp(t, zone).strftime("%H:%M")
                 late = f"HomeBrain was due to start at {hhmm(pending['wake'])} but started at {hhmm(boot_at)}"
                 if pending["test"]:
                     finish(state, "failed", late + ". Check the firmware wake setting, then run a new wake test.")
@@ -434,10 +497,14 @@ def tick():
                     finish(state, "skipped", "Started during nighttime; staying on until the next nighttime.")
                 else:
                     # A restart outside nighttime is not a result: keep the last
-                    # one, and any skip the owner chose, and adopt this boot.
+                    # one, and any skip still ahead, and adopt this boot.
                     state.update(next=next_cycle(config, now + 60), boot_id=boot_id())
+                    if state.get("skip_start") != state["next"]["start"]:
+                        state.pop("skip_start", None)
                     save(state)
+                    keep_alarm(state)
                 return
+            keep_alarm(state)
             cycle = state["next"]
         if now < cycle["start"]:
             return
@@ -446,7 +513,7 @@ def tick():
             return
         try:
             with locked("power"), locked("accounts"), package_locks():
-                expected = preflight()
+                expected = preflight(state)
                 if cycle["wake"] - time.time() < 180:
                     raise NighttimeError("Too little time remains to shut down and wake safely.")
                 # Persist the intent before touching hardware. A controller crash
@@ -454,13 +521,7 @@ def tick():
                 state["pending"] = dict(cycle, test=bool(pending), phase="poweroff", boot_id=boot_id(),
                                         fingerprint=fingerprint(), containers=expected)
                 save(state)
-                command("rtcwake", "--utc", "--mode", "no", "--time", str(cycle["wake"]))
-                alarm = int(read(RTC, "0") or "0")
-                # rtcwake compensates the RTC/system-clock offset. Allow its
-                # rounding, then remember the exact alarm we own for cleanup.
-                if abs(alarm - cycle["wake"]) > 2:
-                    raise NighttimeError("RTC alarm readback did not match; staying awake.")
-                state["pending"]["alarm"] = alarm
+                state["pending"]["alarm"] = set_alarm(cycle["wake"])
                 save(state)
                 # Normal system shutdown lets Docker stop containers without
                 # marking unless-stopped containers as manually stopped.
@@ -473,6 +534,7 @@ def tick():
                     clear_alarm(state["pending"]["alarm"])
                     state.pop("pending")
                     save(state)
+                    keep_alarm(state)
                     raise NighttimeError("The system refused to shut down: "
                                          + str(e).removeprefix("systemctl failed: ")) from None
                 # Retain the barrier until systemd stops this controller.
@@ -494,6 +556,7 @@ def reset():
         pending = state.get("pending")
         if pending and pending.get("phase") == "poweroff":
             clear_alarm(pending.get("alarm", pending["wake"]))
+        clear_alarm(standing_alarm(state))
         save({"config": dict(DEFAULT)})
 
 

@@ -15,6 +15,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -280,7 +281,7 @@ def main():
             advance(poweroff_refused=True)
             blocked()
             assert api()["config"]["enabled"] and api()["verified"]
-            assert (root / "wakealarm").read_text() == "0"
+            assert api()["wake_alarm"] == int((root / "wakealarm").read_text()) > host["now"]
             assert "refused to shut down: User admin is logged in" in api()["last_result"]["message"]
             advance(poweroff_refused=False)
             advance(busy=None, alarm_fail=True, now=api()["next"]["start"] + 1)
@@ -308,8 +309,8 @@ def main():
             print("PASS: competing RTC alarm preserved and failed recovery revokes verification")
 
             def night(late):
-                # A boot `late` seconds off the alarm was started by hand: the
-                # power was cut, or the alarm never fired.
+                # A boot `late` seconds after the alarm: the power was cut, or the
+                # alarm never fired. Before it: someone pressed the power button.
                 cycle = api()["next"]
                 advance(now=cycle["start"] + 1)
                 tick()
@@ -333,7 +334,69 @@ def main():
             assert mcp("nighttime_set", config)["ok"]
             assert api()["config"]["enabled"] and health() == "ok"
             assert night(0)["last_result"]["result"] == "recovered"
-            assert night(-1800)["last_result"]["result"] == "missed"
+            # Switched on by hand two nights running: only those nights are overridden.
+            for hours, at in ((-7.9, "23:06"), (-1, "06:00")):
+                state = night(int(hours * 3600))
+                assert state["last_result"]["result"] == "skipped", state["last_result"]
+                assert f"switched on at {at}, before its 07:00 start" in state["last_result"]["message"]
+                assert state["verified"] and state["config"]["enabled"] and health() == "ok"
+                assert state["next"]["start"] > host["now"]
+            assert night(0)["last_result"]["result"] == "recovered"
+            pending = api("/test", {})["pending"]
+            advance(now=pending["start"] + 1)
+            tick()
+            advance(now=pending["start"] + 120, boot_at=pending["start"] + 60, boot_id=host["boot_id"] + "+")
+            tick()
+            state = api()
+            assert state["last_result"]["result"] == "cancelled" and not state["test_candidate"]
+            assert state["verified"] and state["config"]["enabled"]
+            print("PASS: switching on by hand overrides one night, and a running wake test, without pausing or revoking")
+
+            def switch_off(at):
+                # The power button or dashboard: nothing tells the controller.
+                advance(now=at)
+                tick()
+                return int((root / "wakealarm").read_text())
+
+            def start_at(at):
+                advance(now=at + 90, boot_at=at, boot_id=host["boot_id"] + "+")
+                tick()
+                return api()
+
+            before = api()
+            cycle = before["next"]
+            assert switch_off(cycle["start"] - 7200) == cycle["wake"]
+            state = start_at(cycle["wake"])
+            assert state["last_result"] == before["last_result"] and state["config"]["enabled"] and state["verified"]
+            assert state["next"]["start"] == cycle["start"] + 86400 and state["wake_alarm"] == cycle["wake"] + 86400
+            # On again at 23:06, off at 03:53: up at 07:00 the same morning.
+            state = night(int(-7.9 * 3600))
+            wake = state["wake_alarm"]
+            assert switch_off(wake - 11220) == wake and start_at(wake)["config"]["enabled"]
+            # An afternoon shutdown after "Skip tonight": the skip ends with that night.
+            cycle = api()["next"]
+            api("/skip", {})
+            assert switch_off(cycle["start"] - 9 * 3600) == cycle["wake"]
+            assert start_at(cycle["wake"])["skip_start"] is None
+            # Minutes before the alarm a shutdown might miss it, so it moves on a day.
+            cycle = api()["next"]
+            api("/skip", {})
+            assert switch_off(cycle["wake"] - 170) == cycle["wake"] + 86400
+            foreign = str(host["now"] + 5000)
+            (root / "wakealarm").write_text(foreign)
+            tick()
+            assert (root / "wakealarm").read_text() == foreign and api()["wake_alarm"] is None
+            (root / "wakealarm").write_text("")
+            tick()
+            assert api()["wake_alarm"]
+            api(body={"enabled": False})
+            assert (root / "wakealarm").read_text() == "0" and api()["wake_alarm"] is None
+            api(body={"enabled": True})
+            assert api()["wake_alarm"]
+            print("PASS: switched off by hand, the box still starts at the usual time, unless nighttime is off")
+
+            assert night(1800)["last_result"]["result"] == "missed"
+            assert (root / "wakealarm").read_text() == "0"
             api(body={"enabled": True})
             state = night(3600)
             assert state["last_result"]["result"] == "failed" and "second missed start" in state["last_result"]["message"]
@@ -346,8 +409,12 @@ def main():
             tick()
             assert api()["last_result"]["result"] == "failed" and not api()["test_candidate"]
             qualify()
+            assert api()["config"]["enabled"] and api()["next"]["start"] > host["now"]
+            api(body={"enabled": False})
+            qualify()
+            assert not api()["config"]["enabled"]
             print("PASS: a missed start pauses but keeps verification, agent re-enable, a good night resets the count, "
-                  "two in a row or a late wake test revoke it")
+                  "two in a row or a late wake test revoke it, a new test resumes only a schedule the box paused")
 
             advance(now=epoch("2027-03-27T21:00:00"))
             spring = api(body=config | {"start": "23:00", "end": "02:30"})["next"]
@@ -393,13 +460,23 @@ def main():
                 page.get_by_role("button", name="Test automatic wake", exact=True).click()
                 page.get_by_role("button", name="Cancel", exact=True).click()
                 assert not api()["pending"]
+
+                def shutdown_dialog(text):
+                    page.evaluate("loadNighttime().then(() => { shutdownBox(); })")
+                    page.get_by_text(text).wait_for(timeout=5000)
+                    page.get_by_role("button", name="Cancel", exact=True).click()
+
+                shutdown_dialog("stay offline until you start it again")
+                qualify()
+                api(body={"enabled": True, "start": "22:30", "end": "05:00"})
+                shutdown_dialog(re.compile(r"until the box starts by itself \(\w+day.*05:00"))
                 page.evaluate("document.querySelectorAll('.toast').forEach(el => el.remove())")
                 page.screenshot(path="/tmp/homebrain-nighttime-desktop.png", full_page=True)
                 page.set_viewport_size({"width": 390, "height": 844})
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.screenshot(path="/tmp/homebrain-nighttime-mobile.png", full_page=True)
                 browser.close()
-            print("PASS: browser settings save, verification gate, test cancellation, desktop/mobile layout")
+            print("PASS: browser settings save, verification gate, test cancellation, shutdown dialog names the next start, desktop/mobile layout")
             print("Nighttime software E2E passed. Physical RTC wake remains a separate hardware gate.")
         except Exception:
             log.flush()
