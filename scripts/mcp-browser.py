@@ -19,8 +19,11 @@ Environment:
 """
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -45,6 +48,8 @@ SERVER_BUDGET = SERVER_CHARS - SERVER_TAIL - 200
 
 # How long browser.download waits for the file after its click.
 DOWNLOAD_WAIT = 30
+# What Playwright takes at once.
+UPLOAD_MAX = 50 * 1024 * 1024
 MEDIA_TTL = 86400
 
 # Run in a tab: hand the PDF it shows to the download list. The viewer (pdf.js)
@@ -68,12 +73,13 @@ _saved: set[str] = set()  # downloads already written to the media folder
 
 
 def _req(method: str, path: str, body: dict | None = None,
-         timeout: int = 90, binary: bool = False) -> tuple[int, object]:
+         timeout: int = 90, binary: bool = False,
+         content_type: str = "application/json") -> tuple[int, object]:
     headers = {"Authorization": f"Bearer {os.environ.get('CAMOFOX_ACCESS_KEY', '')}"}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = content_type
     req = urllib.request.Request(f"{BASE_URL}{path}", data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -341,6 +347,35 @@ def t_download(args: dict) -> dict:
     return (_wait_download(before, tab, DOWNLOAD_WAIT) or _no_file()) if out["ok"] else out
 
 
+def t_upload(args: dict) -> dict:
+    tab = _tab(args)
+    if not tab:
+        return _no_tab()
+    paths = args.get("paths") or []
+    files, size = [], 0
+    for path in [paths] if isinstance(paths, str) else paths:
+        try:
+            size += os.path.getsize(path)
+            if size > UPLOAD_MAX:
+                return err("Too large: 50 MB in all.")
+            with open(path, "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+        except OSError as e:
+            return err(f"Cannot read {path}: {e.strerror}")
+        # The files that our tools save have the time in front of their name.
+        files.append({"name": re.sub(r"^\d{10}_", "", os.path.basename(path)), "data": data,
+                      "type": mimetypes.guess_type(path)[0] or "application/octet-stream"})
+    if not files:
+        return err("Give the paths of the files.")
+    code, body = _req("POST", f"/tabs/{tab}/files", {"userId": USER_ID, **_target(args), "files": files},
+                      content_type="application/octet-stream")
+    if code != 200:
+        return _fail(code, body)
+    names = [f["name"] for f in files]
+    audit("browser", "upload", files=names, bytes=size)
+    return ok(tab=tab, attached=names, next="Check with browser.snapshot, then submit the form.")
+
+
 def t_type(args: dict) -> dict:
     if "text" not in args:
         return err("Give the text to type.")
@@ -481,6 +516,12 @@ TOOLS = [
      "description": "Save a file to this box: click a download link or button by ref, "
                     "or save the PDF the page shows. Returns its path.",
      "inputSchema": _schema(_REF)},
+    {"name": "browser.upload",
+     "description": "Put files from this box into a page's upload field. ref is the field or the button "
+                    "that opens the file dialog.",
+     "inputSchema": _schema({**_REF, "paths": {"type": "array", "items": {"type": "string"},
+                                               "description": "Paths on this box, at most 50 MB in all"}},
+                            ["paths"])},
     {"name": "browser.handover",
      "description": "Let the user do what only they can in this browser: a code, an 'I am human' box, "
                     "a login you do not have. Fill in the rest first. Returns a link.",
@@ -501,6 +542,7 @@ DISPATCH = {
     "browser.wait": t_wait,
     "browser.screenshot": t_screenshot,
     "browser.download": t_download,
+    "browser.upload": t_upload,
     "browser.handover": t_handover,
     "browser.close": t_close,
 }
